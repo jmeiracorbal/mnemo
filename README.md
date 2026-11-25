@@ -58,7 +58,7 @@ Agents forget. Markdown memory drifts. Hooks race. Setup fails silently.
 | Global hooks run everywhere, or nowhere useful | Opt-in via `.mnemo`; unmarked projects are ignored |
 | Silent misconfiguration | `mnemo doctor` explains exactly what is wired; `mnemo doctor --fix` repairs it |
 
-mnemo does not claim every harness. It ships a stable memory contract that any harness can implement and validate.
+Mnemo ships a stable memory contract that any harness can implement and validate.
 
 ## Quick Start
 
@@ -94,14 +94,14 @@ The installer and `mnemo update` follow the latest published stable release (`v2
 
 ```text
 project/
-├── .mnemo      # private project ID + activated agents (excluded from Git)
+├── .mnemo      # public project ID + activated agents (ignored by default)
 ├── AGENTS.md   # shared memory authority
 ├── CLAUDE.md   # Claude rules when selected
 ├── .cursor/    # Cursor rules when selected
 └── .pi/        # Pi prompt extensions when selected
 ```
 
-**Project marker:** `.mnemo` is never intended for Git tracking. `mnemo init` adds `/.mnemo` to the project's `.gitignore` idempotently and refuses to proceed if the marker is already tracked (remove it from the index with `git rm --cached -- .mnemo`). New projects receive a random UUID v4; existing project IDs are preserved. Sharing the marker will be handled by mnemo-cloud after registration and authorization; knowing its ID grants no access.
+**Project marker:** `.mnemo` contains a public project UUID, not a credential. By default, `mnemo init` adds `/.mnemo` to `.gitignore` and refuses an already tracked marker. Use `mnemo init --track` to opt into tracking it when collaborators need local cloud sync. Cloud access requires a signed-in user with project membership as owner or a granted member; knowing the UUID grants no access. Cloud-only review does not require tracking `.mnemo`.
 
 See [Durable Events](https://github.com/jmeiracorbal/mnemo/wiki/Durable-Events) for delivery and failure semantics.
 

@@ -58,7 +58,7 @@
 | 全局 hooks 到处运行，或几乎无用 | 通过 `.mnemo` 显式启用；无标记项目会被忽略 |
 | 静默配置错误 | `mnemo doctor` 明确说明当前接线状态；`mnemo doctor --fix` 进行修复 |
 
-mnemo 并不声称支持每一种 harness。它提供稳定的记忆契约，任何 harness 都可以实现并验证。
+Mnemo 提供稳定的记忆契约，任何 harness 都可以实现并验证。
 
 ## 快速开始
 
@@ -94,14 +94,14 @@ mnemo search "SQLite" --project "$(mnemo json id < .mnemo)"
 
 ```text
 project/
-├── .mnemo      # 项目 ID + 已启用的代理（不纳入 Git）
+├── .mnemo      # 公开项目 UUID + 已启用的代理（默认忽略）
 ├── AGENTS.md   # 共享记忆权威
 ├── CLAUDE.md   # 选择 Claude 时的专用规则
 ├── .cursor/    # 选择 Cursor 时的规则
 └── .pi/        # 选择 Pi 时的 prompt 扩展
 ```
 
-**项目标记：** `.mnemo` 不应纳入 Git 版本控制。执行 `mnemo init` 时会幂等地将 `/.mnemo` 添加到项目的 `.gitignore`；如果该文件已被 Git 跟踪，必须先执行 `git rm --cached -- .mnemo`。新项目采用随机 UUID v4，已有项目保留原有 ID。未来由 mnemo-cloud 在认证和授权后分发标记；仅知道 UUID 不代表获得访问权限。
+**项目标记：** `.mnemo` 包含公开项目 UUID，不是凭证。默认情况下，`mnemo init` 会将 `/.mnemo` 添加到 `.gitignore`，并拒绝已被 Git 跟踪的标记。如果协作者需要在本地进行 cloud 同步，请使用 `mnemo init --track` 选择跟踪该文件。访问需要用户登录并具有项目成员身份（所有者或获授权的成员）；仅知道 UUID 不会授予访问权限。仅在 cloud 中查看不需要跟踪 `.mnemo`。
 
 投递保证与故障行为见 [Durable Events](https://github.com/jmeiracorbal/mnemo/wiki/Durable-Events)。
 

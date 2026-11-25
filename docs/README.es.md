@@ -60,7 +60,7 @@ Los agentes olvidan. La memoria en markdown se desordena. Los hooks compiten. El
 | Los hooks globales corren en todas partes o en ninguna útil | Opt-in con `.mnemo`; proyectos sin marca se ignoran |
 | Fallos silenciosos de configuración | `mnemo doctor` explica exactamente qué está cableado; `mnemo doctor --fix` lo repara |
 
-mnemo no afirma soportar todo harness. Ofrece un contrato de memoria estable que cualquier harness puede implementar y validar.
+Mnemo ofrece un contrato de memoria estable que cualquier harness puede implementar y validar.
 
 <a id="inicio-rapido"></a>
 
@@ -100,14 +100,14 @@ El instalador y `mnemo update` siguen la última versión estable publicada (`v2
 
 ```text
 project/
-├── .mnemo      # ID privado de proyecto + agentes activados (excluido de Git)
+├── .mnemo      # UUID público del proyecto + agentes activados (ignorado por defecto)
 ├── AGENTS.md   # autoridad de memoria compartida
 ├── CLAUDE.md   # reglas de Claude cuando se selecciona
 ├── .cursor/    # reglas de Cursor cuando se selecciona
 └── .pi/        # extensiones de prompt de Pi cuando se selecciona
 ```
 
-**Marcador de proyecto:** `.mnemo` no debe versionarse en Git. `mnemo init` añade `/.mnemo` a `.gitignore` de forma idempotente y rechaza un marcador ya versionado (retíralo del índice con `git rm --cached -- .mnemo`). Los proyectos nuevos obtienen un UUID v4 aleatorio y los existentes conservan su identificador. mnemo-cloud se encargará de distribuir el marcador tras el registro y la autorización; conocer el UUID no concede acceso.
+**Marcador de proyecto:** `.mnemo` contiene un UUID público, no una credencial. Por defecto, `mnemo init` añade `/.mnemo` a `.gitignore` y rechaza un marcador ya versionado. Usa `mnemo init --track` para versionarlo si los colaboradores necesitan sincronizar localmente con cloud. El acceso requiere iniciar sesión y pertenecer al proyecto como propietario o miembro autorizado; conocer el UUID no concede acceso. La consulta cloud sin descarga local no requiere versionar `.mnemo`.
 
 Consulta [Durable Events](https://github.com/jmeiracorbal/mnemo/wiki/Durable-Events) para entrega y errores.
 
