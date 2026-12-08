@@ -11,6 +11,24 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
+// InstallExtensionSchemas applies the startup configuration atomically.
+// Historical definitions are retained for existing observations and archives.
+// No public RPC can register a schema from an arbitrary configuration file.
+func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
+	if len(schemas) == 0 {
+		return nil
+	}
+	return s.withTx(func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		for _, schema := range schemas {
+			if err := registerExtensionSchema(ctx, q, schema); err != nil {
+				return fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
+			}
+		}
+		return nil
+	})
+}
+
 func extensionConflict(message string)error{
 	return &protocol.Error{Code:protocol.CodeConflict,Message:message}
 }

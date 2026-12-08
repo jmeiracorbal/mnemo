@@ -12,11 +12,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/nats-io/nats.go"
 )
 
 type transportTestStore struct {
 	applied chan DurableEvent
+}
+
+func (*transportTestStore) InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error {
+	return nil
 }
 
 func (s *transportTestStore) ApplyDurableEvent(event DurableEvent) error {

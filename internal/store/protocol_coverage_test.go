@@ -42,5 +42,5 @@ func TestPublicProtocolCatalogHasCompleteControllerDispatch(t *testing.T) {
 		if name == "OperationEventPublish" { continue } // typed durable event stream
 		if !actual[name] { t.Errorf("%s is declared but no controller handler exists", name) }
 	}
-	if len(declared) != 39 { t.Fatalf("unexpected public catalog count: %d", len(declared)) }
+	if len(declared) != 38 { t.Fatalf("unexpected public catalog count: %d", len(declared)) }
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -52,6 +53,7 @@ type DurableEvent struct {
 // ControllerStore is the internal persistence boundary of the Mnemo controller.
 // Public callers interact only through the versioned protocol and never own SQLite.
 type ControllerStore interface {
+	InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error
 	ApplyDurableEvent(DurableEvent) error
 	ApplyCommand(id string, payload json.RawMessage) (json.RawMessage, error)
 	ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error)
@@ -101,6 +103,12 @@ type tomlGlobalConfig struct {
 	Events struct {
 		Port int `toml:"port"`
 	} `toml:"events"`
+	Extensions map[string]tomlExtensionSchema `toml:"extensions"`
+}
+
+type tomlExtensionSchema struct {
+	Version int64 `toml:"version"`
+	Fields map[string]protocol.ExtensionField `toml:"fields"`
 }
 
 // Config is global because mnemo's SQLite store is global; one controller owns
@@ -108,6 +116,7 @@ type tomlGlobalConfig struct {
 type Config struct {
 	Port    int
 	DataDir string
+	Extensions []protocol.ExtensionSchema
 }
 
 // EnsureConfig creates the global controller configuration exactly once.
@@ -139,13 +148,29 @@ func LoadConfig(dataDir string) (Config, error) {
 		return Config{}, fmt.Errorf("read global config.toml: %w", err)
 	}
 	var file tomlGlobalConfig
-	if err := toml.Unmarshal(content, &file); err != nil {
+	decoder := toml.NewDecoder(strings.NewReader(string(content)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&file); err != nil {
 		return Config{}, fmt.Errorf("parse global config.toml: %w", err)
 	}
 	if file.Events.Port < 1 || file.Events.Port > 65535 {
 		return Config{}, fmt.Errorf("config.toml [events].port must be between 1 and 65535")
 	}
-	return Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events")}, nil
+	cfg := Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events")}
+	names := make([]string, 0, len(file.Extensions))
+	for name := range file.Extensions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		definition := file.Extensions[name]
+		schema := protocol.ExtensionSchema{Namespace: name, Version: definition.Version, Fields: definition.Fields}
+		if err := schema.Validate(); err != nil {
+			return Config{}, fmt.Errorf("config.toml extensions.%s: %w", name, err)
+		}
+		cfg.Extensions = append(cfg.Extensions, schema)
+	}
+	return cfg, nil
 }
 
 func (c Config) URL() string                          { return fmt.Sprintf("nats://127.0.0.1:%d", c.Port) }
@@ -218,6 +243,13 @@ func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
 	if err := controller.ensureStream(); err != nil {
 		controller.Close()
 		return nil, err
+	}
+	// The controller has acquired the listener but has not started processing
+	// events or RPCs. Apply the installation configuration as one transaction.
+	// Editing config.toml cannot change the active registry until restart.
+	if err := memory.InstallExtensionSchemas(context.Background(), cfg.Extensions); err != nil {
+		controller.Close()
+		return nil, fmt.Errorf("register configured extension schemas: %w", err)
 	}
 	return controller, nil
 }

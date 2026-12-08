@@ -19,22 +19,47 @@ func extensionCode(t *testing.T, err error, code protocol.ErrorCode) {
 	}
 }
 
+const inventoryExtensionConfig = `[extensions.inventory]
+version = 1
+
+[extensions.inventory.fields.serial]
+kind = "string"
+required = true
+indexed = true
+unique = true
+
+[extensions.inventory.fields.count]
+kind = "integer"
+indexed = true
+
+[extensions.inventory.fields.parent]
+kind = "reference"
+indexed = true
+
+[extensions.inventory.fields.active]
+kind = "boolean"
+
+[extensions.audit]
+version = 1
+
+[extensions.audit.fields.serial]
+kind = "string"
+indexed = true
+`
+
+const relationsExtensionConfig = `[extensions.relations]
+version = 1
+
+[extensions.relations.fields.parent]
+kind = "reference"
+required = true
+indexed = true
+`
+
 func TestPublicExtensionsLifecycle(t *testing.T) {
-	_, api, _ := newProtocolFixture(t)
+	_, api, _ := newProtocolFixtureWithConfig(t, inventoryExtensionConfig)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	schema := protocol.ExtensionSchema{Namespace:"inventory", Version:1, Fields:map[string]protocol.ExtensionField{
-		"serial":{Kind:protocol.FieldString, Required:true, Indexed:true, Unique:true},
-		"count":{Kind:protocol.FieldInteger, Indexed:true},
-		"parent":{Kind:protocol.FieldReference, Indexed:true},
-		"active":{Kind:protocol.FieldBoolean},
-	}}
-	if _,err:=api.RegisterExtensionSchema(ctx,"schema-1",schema);err!=nil { t.Fatal(err) }
-	if _,err:=api.RegisterExtensionSchema(ctx,"schema-1-repeated",schema);err!=nil { t.Fatal(err) }
-	other:=protocol.ExtensionSchema{Namespace:"audit",Version:1,Fields:map[string]protocol.ExtensionField{
-		"serial":{Kind:protocol.FieldString,Indexed:true},
-	}}
-	if _,err:=api.RegisterExtensionSchema(ctx,"audit-1",other);err!=nil { t.Fatal(err) }
 	parent,err:=api.Create(ctx,"parent",protocol.ObservationCreateInput{ProjectID:"stock",Type:"note",Title:"Warehouse",Content:"Warehouse record"})
 	if err!=nil { t.Fatal(err) }
 	refJSON,err:=json.Marshal(parent)
@@ -103,31 +128,19 @@ func TestPublicExtensionsLifecycle(t *testing.T) {
 	unchanged,err:=api.Get(ctx,ref)
 	if err!=nil||unchanged.Content!=input.Content||unchanged.RevisionCount!=updated.RevisionCount { t.Fatalf("partial update: %+v %v",unchanged,err) }
 
-	next:=schema
-	next.Version=2
-	next.Fields=map[string]protocol.ExtensionField{}
-	for k,v:=range schema.Fields { next.Fields[k]=v }
-	next.Fields["location"]=protocol.ExtensionField{Kind:protocol.FieldString,Indexed:true}
-	if _,err:=api.RegisterExtensionSchema(ctx,"schema-2",next);err!=nil { t.Fatal(err) }
-	incompatible:=next
-	incompatible.Version=3
-	incompatible.Fields=map[string]protocol.ExtensionField{"serial":{Kind:protocol.FieldInteger}}
-	_,err=api.RegisterExtensionSchema(ctx,"incompatible",incompatible)
-	extensionCode(t,err,protocol.CodeInvalidRequest)
 	schemas,err:=api.ListExtensionSchemas(ctx)
-	if err!=nil||len(schemas)!=3 { t.Fatalf("schemas: %+v %v",schemas,err) }
+	if err!=nil||len(schemas)!=2 { t.Fatalf("schemas: %+v %v",schemas,err) }
 	empty:=protocol.Extensions{}
 	cleared,err:=api.Update(ctx,"clear",protocol.ObservationUpdateInput{Ref:ref,Changes:protocol.ObservationChanges{Extensions:&empty}})
 	if err!=nil||len(cleared.Extensions)!=0 { t.Fatalf("clear: %+v %v",cleared,err) }
 }
 
 func TestPublicExtensionsArchiveAndNativeReferences(t *testing.T) {
-	_, source, _ := newProtocolFixture(t)
+	_, source, _ := newProtocolFixtureWithConfig(t, relationsExtensionConfig)
 	_, destination, _ := newProtocolFixture(t)
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
 	defer cancel()
 	schema:=protocol.ExtensionSchema{Namespace:"relations",Version:1,Fields:map[string]protocol.ExtensionField{"parent":{Kind:protocol.FieldReference,Required:true,Indexed:true}}}
-	if _,err:=source.RegisterExtensionSchema(ctx,"relations-1",schema);err!=nil { t.Fatal(err) }
 	parent,err:=source.Create(ctx,"parent",protocol.ObservationCreateInput{ProjectID:"archive",Type:"note",Title:"Parent",Content:"Parent memory"})
 	if err!=nil { t.Fatal(err) }
 	raw,err:=json.Marshal(parent)

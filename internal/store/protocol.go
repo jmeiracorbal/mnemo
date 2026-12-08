@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -59,16 +58,6 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			TotalPrompts: stats.TotalPrompts,
 			Projects: stats.Projects,
 		}
-	case protocol.OperationExtensionSchemaRegister:
-		var input protocol.ExtensionSchema
-		decoder:=json.NewDecoder(bytes.NewReader(request.Payload))
-		decoder.DisallowUnknownFields()
-		if err:=decoder.Decode(&input);err!=nil {
-			response.Error=&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"invalid extension schema"}
-			break
-		}
-		if err:=s.withTx(func(tx *sql.Tx)error{return registerExtensionSchema(ctx,s.q.WithTx(tx),input)});err!=nil { return nil,err }
-		result=input
 	case protocol.OperationExtensionSchemaList:
 		schemas,err:=listExtensionSchemas(ctx,s.q)
 		if err!=nil { return nil,err }

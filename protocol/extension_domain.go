@@ -21,10 +21,10 @@ const (
 )
 
 type ExtensionField struct {
-	Kind FieldKind `json:"kind"`
-	Required bool `json:"required,omitempty"`
-	Indexed bool `json:"indexed,omitempty"`
-	Unique bool `json:"unique,omitempty"`
+	Kind FieldKind `json:"kind" toml:"kind"`
+	Required bool `json:"required,omitempty" toml:"required"`
+	Indexed bool `json:"indexed,omitempty" toml:"indexed"`
+	Unique bool `json:"unique,omitempty" toml:"unique"`
 }
 
 // ExtensionSchema is an immutable installation-level definition. New versions

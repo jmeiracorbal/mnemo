@@ -27,7 +27,7 @@ func TestRootCommandNestedMenu(t *testing.T) {
 	root := newRootCommand()
 	checks := map[string][]string{
 		"db":       {"migrate"},
-		"extensions":{"register","list"},
+		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
 		"projects": {"list", "merge", "rename"},
 		"memories": {"review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},

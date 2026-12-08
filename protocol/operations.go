@@ -24,7 +24,6 @@ type OperationSpec struct {
 const (
 	OperationHealth Operation = "health"
 	OperationLimitsGet Operation = "limits.get"
-	OperationExtensionSchemaRegister Operation = "extension.schema.register"
 	OperationExtensionSchemaList Operation = "extension.schema.list"
 	OperationObservationCreate Operation = "observation.create"
 	OperationObservationGet Operation = "observation.get"
@@ -66,7 +65,6 @@ const (
 var operationCatalog = [...]OperationSpec{
 	{Name: OperationHealth, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationLimitsGet, Kind: KindQuery, RequiresPayload: false},
-	{Name: OperationExtensionSchemaRegister, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationExtensionSchemaList, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationObservationCreate, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationObservationGet, Kind: KindQuery, RequiresPayload: true},

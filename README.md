@@ -185,4 +185,4 @@ Star the repo if mnemo helps your agent workflow — it signals that local, agen
 
 ## Extensible observation metadata
 
-Mnemo supports installation-defined, typed and indexed observation extensions through the public `mnemo/1` protocol. Register schemas with `mnemo extensions register schema.json` and inspect them with `mnemo extensions list`. Extension fields remain separate from observation content. See [Observation extensions](docs/EXTENSIONS.md) for schema evolution, filtering, conditional writes and archive portability.
+Mnemo supports installation-defined, typed and indexed observation extensions through the public `mnemo/1` protocol. Declare schemas in the installation's existing `~/.mnemo/config.toml` and restart the Mnemo controller after adding or changing extensions. Inspect the registered versions with `mnemo extensions list`. Extension fields remain separate from observation content. See [Observation extensions](docs/EXTENSIONS.md) for schema evolution, filtering, conditional writes and archive portability.

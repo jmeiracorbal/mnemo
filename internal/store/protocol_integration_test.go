@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,11 @@ import (
 
 func newProtocolFixture(t *testing.T) (*store.Store, *client.Client, events.Config) {
 	t.Helper()
+	return newProtocolFixtureWithConfig(t, "")
+}
+
+func newProtocolFixtureWithConfig(t *testing.T, extensionConfig string) (*store.Store, *client.Client, events.Config) {
+	t.Helper()
 	memory, err := store.New(store.FallbackConfig(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -28,33 +34,42 @@ func newProtocolFixture(t *testing.T) (*store.Store, *client.Client, events.Conf
 	t.Cleanup(func() { _ = memory.Close() })
 	root := t.TempDir()
 	port := freePort(t)
-	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n", port)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n%s", port, extensionConfig)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := events.LoadConfig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	api, _ := startProtocolController(t, root, memory, cfg)
+	return memory, api, cfg
+}
+
+func startProtocolController(t *testing.T, root string, memory *store.Store, cfg events.Config) (*client.Client, func()) {
+	t.Helper()
 	controller, err := events.NewController(cfg, memory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(controller.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	done := make(chan error, 1)
 	go func() { done <- controller.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("controller: %v", err)
+	var once sync.Once
+	stopController := func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("controller: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("controller did not stop")
 			}
-		case <-time.After(5 * time.Second):
-			t.Error("controller did not stop")
-		}
-	})
+			controller.Close()
+		})
+	}
+	t.Cleanup(stopController)
 	api, err := client.New(root)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +86,7 @@ func newProtocolFixture(t *testing.T) (*store.Store, *client.Client, events.Conf
 		case <-time.After(30 * time.Millisecond):
 		}
 	}
-	return memory, api, cfg
+	return api, stopController
 }
 
 func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {

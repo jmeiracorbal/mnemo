@@ -94,12 +94,6 @@ func (c *Client) Import(ctx context.Context, requestID string, input protocol.Ar
 	return output, err
 }
 
-func (c *Client) RegisterExtensionSchema(ctx context.Context,requestID string,schema protocol.ExtensionSchema)(protocol.ExtensionSchema,error){
-	var output protocol.ExtensionSchema
-	err:=c.invoke(ctx,protocol.OperationExtensionSchemaRegister,requestID,schema,&output)
-	return output,err
-}
-
 func (c *Client) ListExtensionSchemas(ctx context.Context)([]protocol.ExtensionSchema,error){
 	var output protocol.ExtensionSchemaListOutput
 	err:=c.invoke(ctx,protocol.OperationExtensionSchemaList,"",nil,&output)
