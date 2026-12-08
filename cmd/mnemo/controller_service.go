@@ -339,7 +339,7 @@ func stopWindowsController(home string) error {
 	for {
 		if err := confirmManagedControllerStopped(home); err == nil { return nil }
 		select {
-		case <-ctx.Done(): return fmt.Errorf("Windows controller did not stop: %w", ctx.Err())
+		case <-ctx.Done(): return fmt.Errorf("controller did not stop on Windows: %w", ctx.Err())
 		case <-ticker.C:
 		}
 	}

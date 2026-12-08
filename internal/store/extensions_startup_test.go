@@ -19,7 +19,9 @@ func TestConfiguredExtensionsRequireControllerRestart(t *testing.T) {
 	root:=t.TempDir()
 	memory,err:=store.New(store.FallbackConfig(root))
 	if err!=nil { t.Fatal(err) }
-	defer memory.Close()
+	defer func() {
+		if err := memory.Close(); err != nil { t.Errorf("close store: %v", err) }
+	}()
 	port:=freePort(t)
 	path:=filepath.Join(root,"config.toml")
 	writeConfig:=func(definition string){

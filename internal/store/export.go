@@ -18,12 +18,13 @@ func (s *Store) Export() (*ExportData, error) {
 		ExportedAt: Now(),
 	}
 
-	var err error
-	data.ExtensionSchemas,err=listExtensionSchemas(context.Background(),s.q)
-	if err!=nil { return nil,err }
 	rows, err := s.q.ExportSessions(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("export sessions: %w", err)
+	}
+	data.ExtensionSchemas, err = listExtensionSchemas(context.Background(), s.q)
+	if err != nil {
+		return nil, fmt.Errorf("export extension schemas: %w", err)
 	}
 	for _, row := range rows {
 		sess := Session{
