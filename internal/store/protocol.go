@@ -58,6 +58,18 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			TotalPrompts: stats.TotalPrompts,
 			Projects: stats.Projects,
 		}
+	case protocol.OperationExtensionSchemaRegister:
+		var input protocol.ExtensionSchema
+		if err:=json.Unmarshal(request.Payload,&input);err!=nil {
+			response.Error=&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"invalid extension schema"}
+			break
+		}
+		if err:=s.withTx(func(tx *sql.Tx)error{return registerExtensionSchema(ctx,s.q.WithTx(tx),input)});err!=nil { return nil,err }
+		result=input
+	case protocol.OperationExtensionSchemaList:
+		schemas,err:=listExtensionSchemas(ctx,s.q)
+		if err!=nil { return nil,err }
+		result=protocol.ExtensionSchemaListOutput{Schemas:schemas}
 	case protocol.OperationObservationSearch:
 		var input protocol.ObservationSearchInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {
@@ -67,7 +79,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		rows, err := s.Search(input.Query, SearchOptions{
 			Project: input.ProjectID, Type: input.Type, Scope: input.Scope,
 			TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
-			Limit: input.Limit,
+			Limit: input.Limit, ExtensionFilters:input.ExtensionFilters,
 		})
 		if err != nil { return nil, err }
 		found := make([]protocol.ObservationMatch, 0, len(rows))
@@ -96,13 +108,14 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		change := input.Changes
 		if change.Type == nil && change.Title == nil && change.Content == nil &&
-			change.Scope == nil && change.TopicKey == nil && change.Tags == nil {
+			change.Scope == nil && change.TopicKey == nil && change.Tags == nil && change.Extensions==nil {
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "observation.update requires at least one change"}
 			break
 		}
 		updated, err := s.UpdateObservation(id, UpdateObservationParams{
 			Type: change.Type, Title: change.Title, Content: change.Content,
 			Scope: change.Scope, TopicKey: change.TopicKey, Tags: change.Tags,
+			Extensions:change.Extensions,ExpectedRevision:input.ExpectedRevision,
 		})
 		if err != nil { return nil, err }
 		result = protocol.ObservationGetOutput{Observation: projectObservation(input.Ref, updated)}
@@ -628,6 +641,8 @@ func (s *Store) protocolGetObservation(ctx context.Context, ref protocol.Resourc
 	if err := s.loadTagsForObservation(&obs); err != nil {
 		return protocol.Observation{}, protocol.CodeInternal, err
 	}
+	obs.Extensions,err=readExtensions(ctx,s.q,obs.ID,ref.ProjectID)
+	if err!=nil { return protocol.Observation{},protocol.CodeInternal,err }
 	return projectObservation(ref, &obs), "", nil
 }
 
@@ -663,7 +678,7 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 	id, err := s.AddObservation(AddObservationParams{
 		SessionID: sessionID, Project: input.ProjectID, Type: input.Type,
 		Title: input.Title, Content: input.Content, Scope: input.Scope,
-		TopicKey: input.TopicKey, Tags: input.Tags,
+		TopicKey: input.TopicKey, Tags: input.Tags, Extensions:input.Extensions,
 		Provenance: ProvenanceInput{
 			AgentID: input.Provenance.AgentID, SourceKindID: input.Provenance.SourceKindID,
 			ToolID: input.Provenance.ToolID, ModelID: input.Provenance.ModelID,
@@ -696,7 +711,7 @@ func projectObservation(ref protocol.ResourceRef, obs *Observation) protocol.Obs
 	return protocol.Observation{
 		Ref: ref, SessionID: obs.SessionID,
 		Type: obs.Type, Title: obs.Title, Content: obs.Content, ToolName: toolName,
-		Scope: obs.Scope, TopicKey: topic, Tags: obs.Tags,
+		Scope: obs.Scope, TopicKey: topic, Tags: obs.Tags,Extensions:obs.Extensions,
 		RevisionCount: obs.RevisionCount, DuplicateCount: obs.DuplicateCount,
 		CreatedAt: obs.CreatedAt, UpdatedAt: obs.UpdatedAt,
 	}
@@ -718,7 +733,7 @@ func projectTimelineObservation(ref protocol.ResourceRef, entry *TimelineEntry) 
 	topic, tool := "", ""
 	if entry.TopicKey != nil { topic = *entry.TopicKey }
 	if entry.ToolName != nil { tool = *entry.ToolName }
-	return protocol.Observation{
+	return protocol.Observation{Extensions:entry.Extensions,
 		Ref: ref, SessionID: entry.SessionID, Type: entry.Type,
 		Title: entry.Title, Content: entry.Content, ToolName: tool,
 		Scope: entry.Scope, TopicKey: topic,

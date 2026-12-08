@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
 
 type Project struct {
 	ID        string `json:"id"`
@@ -33,6 +37,7 @@ type Session struct {
 }
 
 type Observation struct {
+	Extensions protocol.Extensions `json:"extensions,omitempty"`
 	ID             int64       `json:"id"`
 	SyncID         string      `json:"sync_id"`
 	SessionID      string      `json:"session_id"`
@@ -115,6 +120,7 @@ type Stats struct {
 }
 
 type TimelineEntry struct {
+	Extensions protocol.Extensions `json:"extensions,omitempty"`
 	ID             int64       `json:"id"`
 	SessionID      string      `json:"session_id"`
 	Type           string      `json:"type"`
@@ -143,6 +149,7 @@ type TimelineResult struct {
 }
 
 type SearchOptions struct {
+	ExtensionFilters []protocol.ExtensionFilter `json:"extension_filters,omitempty"`
 	Type       string   `json:"type,omitempty"`
 	Project    string   `json:"project,omitempty"`
 	Scope      string   `json:"scope,omitempty"`
@@ -160,6 +167,7 @@ type ContextOptions struct {
 }
 
 type AddObservationParams struct {
+	Extensions protocol.Extensions `json:"extensions,omitempty"`
 	SessionID  string          `json:"session_id"`
 	Type       string          `json:"type"`
 	Title      string          `json:"title"`
@@ -173,6 +181,8 @@ type AddObservationParams struct {
 }
 
 type UpdateObservationParams struct {
+	Extensions *protocol.Extensions `json:"extensions,omitempty"`
+	ExpectedRevision *int `json:"expected_revision,omitempty"`
 	Type     *string   `json:"type,omitempty"`
 	Title    *string   `json:"title,omitempty"`
 	Content  *string   `json:"content,omitempty"`

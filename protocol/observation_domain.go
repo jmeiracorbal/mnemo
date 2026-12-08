@@ -3,6 +3,7 @@ package protocol
 // ObservationSearchInput scopes a search to a Mnemo project when ProjectID is
 // present; an omitted project explicitly requests an installation-wide search.
 type ObservationSearchInput struct {
+	ExtensionFilters []ExtensionFilter `json:"extension_filters,omitempty"`
 	Query      string   `json:"query"`
 	ProjectID  string   `json:"project_id,omitempty"`
 	Type       string   `json:"type,omitempty"`
@@ -26,6 +27,8 @@ type ObservationSearchOutput struct {
 // identity is intentionally not writable here; cross-project moves belong to
 // project-level operations, never an accidental observation patch.
 type ObservationChanges struct {
+	// Omit to preserve attached namespaces; an empty map removes all.
+	Extensions *Extensions `json:"extensions,omitempty"`
 	Type     *string   `json:"type,omitempty"`
 	Title    *string   `json:"title,omitempty"`
 	Content  *string   `json:"content,omitempty"`
@@ -35,6 +38,7 @@ type ObservationChanges struct {
 }
 
 type ObservationUpdateInput struct {
+	ExpectedRevision *int `json:"expected_revision,omitempty"`
 	Ref     ResourceRef        `json:"ref"`
 	Changes ObservationChanges `json:"changes"`
 }

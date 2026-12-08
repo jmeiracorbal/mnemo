@@ -68,5 +68,9 @@ func (s *Store) ApplyCommand(id string, payload json.RawMessage) (json.RawMessag
 		result = computed
 		return nil
 	})
+	if err!=nil {
+		var coded *protocol.Error
+		if errors.As(err,&coded) { return protocolFailure(coded.Code,coded.Message),nil }
+	}
 	return result, err
 }
