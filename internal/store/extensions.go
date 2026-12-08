@@ -15,9 +15,8 @@ import (
 // Historical definitions are retained for existing observations and archives.
 // No public RPC can register a schema from an arbitrary configuration file.
 func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
-	if len(schemas) == 0 {
-		return nil
-	}
+	needed, err := s.extensionChangesRequired(ctx, schemas)
+	if err != nil || !needed { return err }
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		for _, schema := range schemas {
@@ -57,27 +56,58 @@ func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,ve
 	return schema,schema.Validate()
 }
 
-func registerExtensionSchema(ctx context.Context,q *dbgen.Queries,schema protocol.ExtensionSchema)error{
-	if err:=schema.Validate();err!=nil { return err }
-	raw,err:=json.Marshal(schema)
-	if err!=nil { return err }
-	all,err:=listExtensionSchemas(ctx,q)
-	if err!=nil { return err }
-	var previous *protocol.ExtensionSchema
-	for _,existing:=range all {
-		if existing.Namespace!=schema.Namespace { continue }
-		if existing.Version==schema.Version {
-			prior,err:=json.Marshal(existing)
-			if err!=nil { return err }
-			if string(raw)!=string(prior) { return extensionConflict("extension schema version is immutable") }
-			return nil
-		}
-		if existing.Version<schema.Version { v:=existing;previous=&v }
+// ValidateExtensionSchemas checks startup compatibility without installing
+// anything. The installation transaction repeats this check before writing.
+func (s *Store) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
+	_, err := s.extensionChangesRequired(ctx, schemas)
+	return err
+}
+
+func (s *Store) extensionChangesRequired(ctx context.Context, schemas []protocol.ExtensionSchema) (bool, error) {
+	if len(schemas) == 0 { return false, nil }
+	all, err := listExtensionSchemas(ctx, s.q)
+	if err != nil { return false, err }
+	needed := false
+	for _, schema := range schemas {
+		insert, err := extensionRegistrationRequired(schema, all)
+		if err != nil { return false, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err) }
+		needed = needed || insert
 	}
-	if previous==nil {
-		if schema.Version!=1 { return &protocol.Error{Code:protocol.CodeInvalidRequest,Message:"first extension schema version must be 1"} }
-	} else if err:=schema.ValidateSuccessor(*previous);err!=nil { return err }
-	return q.InsertExtensionSchema(ctx,dbgen.InsertExtensionSchemaParams{Namespace:schema.Namespace,Version:schema.Version,Definition:string(raw)})
+	return needed, nil
+}
+
+func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protocol.ExtensionSchema) (bool, error) {
+	if err := schema.Validate(); err != nil { return false, err }
+	raw, err := json.Marshal(schema)
+	if err != nil { return false, err }
+	var previous *protocol.ExtensionSchema
+	for _, existing := range all {
+		if existing.Namespace != schema.Namespace { continue }
+		if existing.Version == schema.Version {
+			prior, err := json.Marshal(existing)
+			if err != nil { return false, err }
+			if string(raw) != string(prior) { return false, extensionConflict("extension schema version is immutable") }
+			return false, nil
+		}
+		if existing.Version < schema.Version && (previous == nil || existing.Version > previous.Version) {
+			v := existing
+			previous = &v
+		}
+	}
+	if previous == nil {
+		if schema.Version != 1 { return false, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "first extension schema version must be 1"} }
+	} else if err := schema.ValidateSuccessor(*previous); err != nil { return false, err }
+	return true, nil
+}
+
+func registerExtensionSchema(ctx context.Context, q *dbgen.Queries, schema protocol.ExtensionSchema) error {
+	all, err := listExtensionSchemas(ctx, q)
+	if err != nil { return err }
+	needed, err := extensionRegistrationRequired(schema, all)
+	if err != nil || !needed { return err }
+	raw, err := json.Marshal(schema)
+	if err != nil { return err }
+	return q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw)})
 }
 
 // References are stored by the native observation sync identity. The

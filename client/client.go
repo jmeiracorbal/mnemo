@@ -13,17 +13,14 @@ import (
 )
 
 type Client struct {
-	config events.Config
+	dataDir string
 }
 
 // New loads the installed Mnemo controller settings from the Mnemo data root.
 // Consumers never open SQLite or connect to JetStream themselves.
 func New(dataDir string) (*Client, error) {
-	config, err := events.LoadConfig(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	return &Client{config: config}, nil
+	if _, err := events.LoadActiveConfig(dataDir); err != nil { return nil, err }
+	return &Client{dataDir: dataDir}, nil
 }
 
 func (c *Client) call(ctx context.Context, request protocol.Request, output any) error {
@@ -33,8 +30,10 @@ func (c *Client) call(ctx context.Context, request protocol.Request, output any)
 	if err := request.Validate(); err != nil {
 		return err
 	}
+	config, err := events.LoadActiveConfig(c.dataDir)
+	if err != nil { return err }
 	var response protocol.Response
-	if err := events.Call(ctx, c.config, request, &response); err != nil {
+	if err := events.Call(ctx, config, request, &response); err != nil {
 		return fmt.Errorf("mnemo controller request: %w", err)
 	}
 	if response.Version != protocol.Version {
@@ -233,7 +232,9 @@ func (c *Client) MergeTags(ctx context.Context, requestID string, input protocol
 func (c *Client) PublishEvent(ctx context.Context, event protocol.Event) error {
 	if c == nil { return fmt.Errorf("mnemo client is nil") }
 	if err := event.Validate(); err != nil { return err }
-	return events.Publish(ctx, c.config, events.Event{
+	config, err := events.LoadActiveConfig(c.dataDir)
+	if err != nil { return err }
+	return events.Publish(ctx, config, events.Event{
 		ID: event.ID, Type: event.Type, Project: event.ProjectID,
 		ExecutionKey: event.ExecutionKey, Agent: agents.Agent(event.AgentID),
 		NativeID: event.NativeID, Payload: event.Payload, OccurredAt: event.OccurredAt,

@@ -34,15 +34,21 @@ kind = "boolean"
 kind = "number"
 ```
 
-**Restart the Mnemo controller after adding or changing extensions in config.toml.** The configuration is applied once at controller startup, in a single transaction before serving memory requests. Editing the file alone does not register schemas. Restart the managed service using the command for your installation:
+**Configuration changes trigger a controlled controller restart.** Mnemo compares the normalized configuration with the fingerprint of the active generation. Comment and formatting changes do not restart the controller. A changed configuration must be stable and pass TOML, schema-version, and port validation before the controller stops. Invalid edits are reported while the existing generation continues to serve requests. No extension is registered in the live controller.
 
-- macOS: `launchctl kickstart -k "gui/$(id -u)/com.jmeiracorbal.mnemo.controller"`
-- Linux: `systemctl --user restart mnemo-controller.service`
-- Windows: stop and start the `MnemoController` scheduled task with `schtasks /End /TN MnemoController` and `schtasks /Run /TN MnemoController`.
+```bash
+mnemo controller status
+mnemo controller restart
+mnemo controller status --json
+```
+
+The same generation lifecycle is used by automatic and explicit restarts. The managed process closes its existing consumers, waits for in-flight store access, closes JetStream and SQLite, and reconstructs them using the validated configuration. Durable event and command streams, consumer identities, acknowledgment progress, and SQLite request identities are preserved. Previously persisted work is redelivered when necessary. The status reports `recovering` until work that existed at generation startup is acknowledged, then `running`. Release maintenance defers automatic restarts and rejects manual ones.
+
+`mnemo controller start` and `mnemo controller stop` manage the installed native service; no systemctl, launchctl, or scheduled-task commands are required. The restart command verifies that a new generation reaches running state before reporting success. Clients resolve the active controller endpoint from installation runtime metadata, not an unapplied TOML edit. A request that arrives during the restart gap can fail; retry a logical write using its original request ID. The runtime status file is operational metadata, not an alternate configuration file.
 
 Verify the registered schemas using `mnemo extensions list`. This is a read-only discovery command; the Go client exposes the same discovery through `ListExtensionSchemas`. There is no JSON configuration file or public schema-registration RPC.
 
-The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict and prevents controller startup. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. To evolve a schema, increment its version in config.toml and restart. Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
+The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict; a running controller rejects the edit before restarting, and a cold start with an invalid definition fails explicitly. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. To evolve a schema, increment its version in config.toml; the controller applies it through a validated restart. Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
 
 Names are lowercase identifiers (letters, digits and underscore, starting with a letter). Types are string, signed 64-bit integer, finite IEEE-754 number, boolean and canonical Mnemo observation reference. Null, unregistered fields and wrong types are rejected. Required fields must be present in any attached namespace. A reference must resolve to an observation in the same project when written. Mnemo uses the stable observation sync identity internally; the public reference is reconstructed with the current project identity. Soft-deleted target observations retain historical identity, but normal reads of their content remain unavailable.
 
@@ -79,6 +85,6 @@ Read the observation revision using Get. Pass that number as `ExpectedRevision` 
 
 ## Portability
 
-The existing archive export includes extension schema versions and structured observation attachments. Import restores the definitions bundled with archived memories, then imports all observation identities before validating their references. This is data restoration, not a separate configuration interface; adding or changing locally configured extensions still requires a controller restart. A conflicting schema, reference or existing attachment rejects the archive transaction rather than silently dropping metadata. Importing the same archive is idempotent. Transfer requires installations supporting the extension contract. This is archive-based transfer, not continuous cross-installation replication or distributed locking; no new synchronization service is introduced.
+The existing archive export includes extension schema versions and structured observation attachments. Import restores the definitions bundled with archived memories, then imports all observation identities before validating their references. This is data restoration, not a separate configuration interface; adding or changing locally configured extensions still uses the controlled restart lifecycle. A conflicting schema, reference or existing attachment rejects the archive transaction rather than silently dropping metadata. Importing the same archive is idempotent. Transfer requires installations supporting the extension contract. This is archive-based transfer, not continuous cross-installation replication or distributed locking; no new synchronization service is introduced.
 
 The database migration adds generic registry and field tables, lookup and uniqueness indexes. The original observation content and identifiers are not rewritten.

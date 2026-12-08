@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
-	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -40,7 +39,7 @@ func newRootCommand() *cobra.Command {
 		command("memories", "Review and curate memories", runMemories),
 		command("session", "Manage memory sessions", runSession),
 		command("events", "Publish durable agent events", runEvents),
-		storeCommand("controller", "Run the installation-wide event controller", runController),
+		&cobra.Command{Use: "controller", Short: "Manage the installation-wide controller", RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }},
 		command("json [KEY ...]", "Extract fields from JSON on stdin", runJSON),
 		command("json-merge <file>", "Deep-merge JSON from stdin into a file", runJSONMerge),
 		command("extract-transcript <file>", "Extract assistant text from a JSONL transcript", runExtractTranscript),
@@ -69,31 +68,6 @@ func command(use, short string, run func()) *cobra.Command {
 			run()
 		},
 	}
-}
-
-func storeCommand(use, short string, run func(*store.Store) error) *cobra.Command {
-	cmd := command(use, short, func() {})
-	cmd.Run = nil
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if hasHelpArg(args) {
-			return cmd.Help()
-		}
-		cfg, err := store.DefaultConfig()
-		if err != nil {
-			return fmt.Errorf("mnemo: config error: %w", err)
-		}
-		if cmd.Name()=="serve" && cmd.Parent()!=nil && cmd.Parent().Name()=="controller" {
-			if err:=recoverControllerStartup();err!=nil{return err}
-			cfg.AllowUpgradeMaintenance=true
-		}
-		s, err := store.New(cfg)
-		if err != nil {
-			return fmt.Errorf("mnemo: failed to open store: %w", err)
-		}
-		defer func() { _ = s.Close() }()
-		return run(s)
-	}
-	return cmd
 }
 
 func hasHelpArg(args []string) bool {
@@ -137,14 +111,17 @@ func addCommandTree(root *cobra.Command) {
 		command("project-obs-count ID", "Count project observations", runSession),
 	)
 	addChildren(root, "controller",
-		storeCommand("serve", "Run the installation-wide controller", runController),
+		&cobra.Command{Use: "serve", Short: "Run the installation-wide controller", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return runController() }},
+		controllerStatusCommand(),
+		&cobra.Command{Use: "start", Short: "Start the managed controller", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return runControllerStart(cmd.OutOrStdout()) }},
+		&cobra.Command{Use: "restart", Short: "Restart the controller and verify recovery", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return runControllerRestart(cmd.OutOrStdout()) }},
 		&cobra.Command{Use: "preflight", Short: "Verify no durable messages remain pending before upgrade", RunE: func(*cobra.Command, []string) error {
 			return runControllerPreflight()
 		}},
 		&cobra.Command{Use: "verify", Short: "Verify controller, SQLite and durable processing after upgrade", RunE: func(*cobra.Command, []string) error {
 			return runControllerVerify()
 		}},
-		&cobra.Command{Use: "stop", Short: "Stop the managed controller for database maintenance", RunE: func(*cobra.Command, []string) error {
+		&cobra.Command{Use: "stop", Short: "Stop the managed controller", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 			return runControllerStop()
 		}},
 		&cobra.Command{Use:"transaction",Short:"Coordinate a persistent release transaction",DisableFlagParsing:true,RunE:func(cmd *cobra.Command,args []string)error{

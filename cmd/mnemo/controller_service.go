@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/xml"
@@ -11,8 +12,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
+	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 )
 
 const controllerLaunchLabel = "com.jmeiracorbal.mnemo.controller"
@@ -140,7 +143,10 @@ func controllerStamp(unit, mnemoBin string) string {
 // uninstallControllerService removes the installation-owned controller. It is
 // intentionally coupled to setup uninstall: removing an agent integration must
 // not leave a background process owning the user's database.
-func uninstallControllerService(home string) (string, error) {
+func uninstallControllerService(home string) (path string, result error) {
+	defer func() {
+		if result == nil { result = removeIfExists(filepath.Join(home, ".mnemo", events.ControllerStateFilename)) }
+	}()
 	if err := removeIfExists(filepath.Join(home, ".mnemo", controllerStampName)); err != nil {
 		return "", err
 	}
@@ -246,6 +252,8 @@ func stopControllerService(home string) error {
 			return fmt.Errorf("systemd controller remains active after stop")
 		}
 		return nil
+	case "windows":
+		return stopWindowsController(home)
 	default:
 		return fmt.Errorf("controller stop is unsupported on %s", runtime.GOOS)
 	}
@@ -282,5 +290,57 @@ func confirmManagedControllerStopped(home string) error {
 		return fmt.Errorf("windows controller task state is unknown: %s",output)
 	default:
 		return fmt.Errorf("controller service state verification unsupported on %s", runtime.GOOS)
+	}
+}
+
+
+// startControllerService starts the already installed native service; setup
+// remains the sole owner of its service definition and binary stamp.
+func startControllerService(home string) error {
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		domain := "gui/" + strconv.Itoa(os.Getuid())
+		path := filepath.Join(home, "Library", "LaunchAgents", controllerLaunchLabel+".plist")
+		if _, err := os.Stat(path); err != nil { return err }
+		name = "launchctl"
+		out, err := exec.Command(name, "print", domain+"/"+controllerLaunchLabel).CombinedOutput()
+		if err == nil {
+			args = []string{"kickstart", domain+"/"+controllerLaunchLabel}
+		} else if strings.Contains(strings.ToLower(string(out)), "could not find service") {
+			args = []string{"bootstrap", domain, path}
+		} else { return fmt.Errorf("inspect launchd controller: %w: %s", err, out) }
+	case "linux":
+		name = "systemctl"
+		args = []string{"--user", "start", controllerSystemdName}
+	case "windows":
+		name = "schtasks"
+		args = []string{"/Run", "/TN", controllerWindowsTask}
+	default:
+		return fmt.Errorf("controller start is unsupported on %s", runtime.GOOS)
+	}
+	if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("start controller service: %w: %s", err, out)
+	}
+	return nil
+}
+
+func stopWindowsController(home string) error {
+	if err := confirmManagedControllerStopped(home); err == nil { return nil }
+	root := filepath.Join(home, ".mnemo")
+	state, err := events.ReadControllerState(root)
+	if err != nil { return err }
+	ctx, cancel := context.WithTimeout(context.Background(), controllerLifecycleTimeout)
+	defer cancel()
+	if err := events.RequestLifecycle(ctx, root, state, events.ActionStop); err != nil { return err }
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := confirmManagedControllerStopped(home); err == nil { return nil }
+		select {
+		case <-ctx.Done(): return fmt.Errorf("Windows controller did not stop: %w", ctx.Err())
+		case <-ticker.C:
+		}
 	}
 }
