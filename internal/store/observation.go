@@ -137,10 +137,12 @@ func (s *Store) recentObservations(project, scope string, limit int, opts Contex
 	if err := s.attachObservationsProvenance(results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservations(results); err != nil {
-		return nil, err
+	if err := s.loadTagsForObservations(results); err != nil { return nil,err }
+	for i:=range results {
+		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		if err!=nil { return nil,err }
 	}
-	return results, nil
+	return results,nil
 }
 
 func (s *Store) GetObservation(id int64) (*Observation, error) {

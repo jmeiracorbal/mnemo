@@ -242,6 +242,7 @@ type Provenance struct {
 }
 
 type ExportData struct {
+	ExtensionSchemas []protocol.ExtensionSchema `json:"extension_schemas,omitempty"`
 	Version      string        `json:"version"`
 	ExportedAt   string        `json:"exported_at"`
 	Sessions     []Session     `json:"sessions"`

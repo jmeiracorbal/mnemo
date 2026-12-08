@@ -81,7 +81,11 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
 			Limit: input.Limit, ExtensionFilters:input.ExtensionFilters,
 		})
-		if err != nil { return nil, err }
+		if err != nil {
+			var coded *protocol.Error
+			if errors.As(err,&coded) { response.Error=coded;break }
+			return nil,err
+		}
 		found := make([]protocol.ObservationMatch, 0, len(rows))
 		for _, item := range rows {
 			if item.Project == nil {
@@ -496,7 +500,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 	case protocol.OperationArchiveExport:
 		data, err := s.Export()
 		if err != nil { return nil, err }
-		out := protocol.ArchiveExportOutput{Version: protocol.Version, ExportedAt: data.ExportedAt}
+		out := protocol.ArchiveExportOutput{Version: protocol.Version, ExportedAt: data.ExportedAt,ExtensionSchemas:data.ExtensionSchemas}
 		for _, sess := range data.Sessions {
 			out.Sessions = append(out.Sessions, protocol.ArchiveSession{
 				SessionID: sess.ID, ProjectID: sess.Project, Directory: sess.Directory,
@@ -511,7 +515,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			ref, err := protocol.NewObservationRef(*obs.Project, obs.SyncID)
 			if err != nil { return nil, err }
 			out.Observations = append(out.Observations, protocol.ArchiveObservation{
-				Ref: ref, SessionID: obs.SessionID, Type: obs.Type,
+				Ref: ref, SessionID: obs.SessionID, Type: obs.Type,Extensions:obs.Extensions,
 				Title: obs.Title, Content: obs.Content, ToolName: obs.ToolName,
 				Scope: obs.Scope, TopicKey: obs.TopicKey, Tags: obs.Tags,
 				RevisionCount: obs.RevisionCount, DuplicateCount: obs.DuplicateCount,
@@ -538,7 +542,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeUnsupportedVersion, Message: "unsupported Mnemo archive version"}
 			break
 		}
-		data := &ExportData{Version: input.Archive.Version, ExportedAt: input.Archive.ExportedAt}
+		data := &ExportData{Version: input.Archive.Version, ExportedAt: input.Archive.ExportedAt,ExtensionSchemas:input.Archive.ExtensionSchemas}
 		for _, sess := range input.Archive.Sessions {
 			data.Sessions = append(data.Sessions, Session{
 				ID: sess.SessionID, Project: sess.ProjectID, Directory: sess.Directory,
@@ -554,7 +558,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			}
 			project := obs.Ref.ProjectID
 			data.Observations = append(data.Observations, Observation{
-				SyncID: obs.Ref.SyncID, SessionID: obs.SessionID, Project: &project,
+				SyncID: obs.Ref.SyncID, SessionID: obs.SessionID, Project: &project,Extensions:obs.Extensions,
 				Type: obs.Type, Title: obs.Title, Content: obs.Content,
 				ToolName: obs.ToolName, Scope: obs.Scope, TopicKey: obs.TopicKey,
 				Tags: obs.Tags, RevisionCount: obs.RevisionCount,
