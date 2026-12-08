@@ -52,7 +52,7 @@ func installLaunchdController(home, mnemoBin string) (string, bool, error) {
 		return err == nil && strings.Contains(string(out), "state = running")
 	}
 	restart := func() error {
-		_ = exec.Command("launchctl", "bootout", domain, path).Run()
+		if err := unloadLaunchdController(domain, path); err != nil { return err }
 		if out, err := exec.Command("launchctl", "bootstrap", domain, path).CombinedOutput(); err != nil {
 			return fmt.Errorf("bootstrap controller service: %w: %s", err, out)
 		}
@@ -86,7 +86,11 @@ func installWindowsController(home, mnemoBin string) (string, bool, error) {
 		return err == nil && strings.Contains(string(out), "Running")
 	}
 	restart := func() error {
-		_ = exec.Command("schtasks", "/End", "/TN", controllerWindowsTask).Run()
+		out, err := exec.Command("schtasks", "/Query", "/TN", controllerWindowsTask, "/FO", "LIST").CombinedOutput()
+		if err != nil && !strings.Contains(strings.ToLower(string(out)), "cannot find") { return fmt.Errorf("inspect controller task: %w: %s", err, out) }
+		if err == nil {
+			if err := stopWindowsController(home); err != nil { return err }
+		}
 		if out, err := exec.Command("schtasks", "/Create", "/TN", controllerWindowsTask, "/XML", path, "/F").CombinedOutput(); err != nil {
 			return fmt.Errorf("register Windows controller task: %w: %s", err, out)
 		}
@@ -106,18 +110,18 @@ func ensureControllerService(home, mnemoBin, path, unit string, running func() b
 		return "", false, err
 	}
 	stampPath := filepath.Join(home, ".mnemo", controllerStampName)
-	stamp := controllerStamp(unit, mnemoBin)
-	previous, _ := os.ReadFile(stampPath)
-	if stamp != "" && string(previous) == stamp && running() {
+	stamp, err := controllerStamp(unit, mnemoBin)
+	if err != nil { return "", false, err }
+	previous, err := os.ReadFile(stampPath)
+	if err != nil && !os.IsNotExist(err) { return "", false, err }
+	if string(previous) == stamp && running() {
 		return path, false, nil
 	}
 	if err := restart(); err != nil {
 		return "", false, err
 	}
-	if stamp != "" {
-		if _, err := agentinit.WriteFileIfChanged(stampPath, []byte(stamp), 0644); err != nil {
-			return "", false, err
-		}
+	if _, err := agentinit.WriteFileIfChanged(stampPath, []byte(stamp), 0644); err != nil {
+		return "", false, err
 	}
 	return path, true, nil
 }
@@ -125,19 +129,15 @@ func ensureControllerService(home, mnemoBin, path, unit string, running func() b
 const controllerStampName = "controller.stamp"
 
 // controllerStamp identifies the service definition and binary the controller
-// was started with. An empty stamp (unreadable binary) forces a restart.
-func controllerStamp(unit, mnemoBin string) string {
+// was started with. An unreadable binary prevents service installation.
+func controllerStamp(unit, mnemoBin string) (string, error) {
 	bin, err := exec.LookPath(mnemoBin)
-	if err != nil {
-		return ""
-	}
+	if err != nil { return "", err }
 	data, err := os.ReadFile(bin)
-	if err != nil {
-		return ""
-	}
+	if err != nil { return "", err }
 	unitSum := sha256.Sum256([]byte(unit))
 	binSum := sha256.Sum256(data)
-	return fmt.Sprintf("unit %x\nbinary %x\n", unitSum, binSum)
+	return fmt.Sprintf("unit %x\nbinary %x\n", unitSum, binSum), nil
 }
 
 // uninstallControllerService removes the installation-owned controller. It is
@@ -154,7 +154,7 @@ func uninstallControllerService(home string) (path string, result error) {
 	case "darwin":
 		path := filepath.Join(home, "Library", "LaunchAgents", controllerLaunchLabel+".plist")
 		domain := "gui/" + strconv.Itoa(os.Getuid())
-		_ = exec.Command("launchctl", "bootout", domain, path).Run()
+		if err := unloadLaunchdController(domain, path); err != nil { return "", err }
 		if err := removeIfExists(path); err != nil {
 			return "", err
 		}
@@ -230,16 +230,7 @@ func stopControllerService(home string) error {
 			return fmt.Errorf("controller service definition: %w", err)
 		}
 		domain := "gui/" + strconv.Itoa(os.Getuid())
-		if output, err := exec.Command("launchctl", "bootout", domain, path).CombinedOutput(); err != nil {
-			// A migration can fail after the first stop. Stopping an already
-			// unloaded launchd job must be an idempotent operation.
-			check, printErr := exec.Command("launchctl", "print", domain+"/"+controllerLaunchLabel).CombinedOutput()
-			if printErr != nil && strings.Contains(strings.ToLower(string(check)), "could not find service") {
-				return nil
-			}
-			return fmt.Errorf("stop launchd controller: %w: %s (state: %s)", err, output, check)
-		}
-		return nil
+		return unloadLaunchdController(domain, path)
 	case "linux":
 		path := filepath.Join(home, ".config", "systemd", "user", controllerSystemdName)
 		if _, err := os.Stat(path); err != nil {
@@ -343,4 +334,19 @@ func stopWindowsController(home string) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// unloadLaunchdController uses one native stop path. A job that is already
+// absent is a successful stop; other manager errors are never ignored.
+func unloadLaunchdController(domain, path string) error {
+	target := domain + "/" + controllerLaunchLabel
+	out, err := exec.Command("launchctl", "print", target).CombinedOutput()
+	if err != nil {
+		if strings.Contains(strings.ToLower(string(out)), "could not find service") { return nil }
+		return fmt.Errorf("inspect launchd controller: %w: %s", err, out)
+	}
+	if out, err := exec.Command("launchctl", "bootout", domain, path).CombinedOutput(); err != nil {
+		return fmt.Errorf("stop launchd controller: %w: %s", err, out)
+	}
+	return nil
 }

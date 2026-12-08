@@ -137,7 +137,8 @@ func TestPublicExtensionsLifecycle(t *testing.T) {
 
 func TestPublicExtensionsArchiveAndNativeReferences(t *testing.T) {
 	_, source, _ := newProtocolFixtureWithConfig(t, relationsExtensionConfig)
-	_, destination, _ := newProtocolFixture(t)
+	_, destination, _ := newProtocolFixtureWithConfig(t, relationsExtensionConfig)
+	_, unconfigured, _ := newProtocolFixture(t)
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
 	defer cancel()
 	schema:=protocol.ExtensionSchema{Namespace:"relations",Version:1,Fields:map[string]protocol.ExtensionField{"parent":{Kind:protocol.FieldReference,Required:true,Indexed:true}}}
@@ -153,6 +154,10 @@ func TestPublicExtensionsArchiveAndNativeReferences(t *testing.T) {
 	if err!=nil||len(archive.ExtensionSchemas)!=1||len(archive.Observations)!=2 { t.Fatalf("archive: %+v %v",archive,err) }
 	// Force a forward reference in the archive and preserve the tombstone.
 	if archive.Observations[0].Ref==parent { archive.Observations[0],archive.Observations[1]=archive.Observations[1],archive.Observations[0] }
+	_, err = unconfigured.Import(ctx, "missing-config", protocol.ArchiveImportInput{Archive:archive})
+	extensionCode(t, err, protocol.CodeInvalidRequest)
+	registered, err := unconfigured.ListExtensionSchemas(ctx)
+	if err != nil || len(registered) != 0 { t.Fatalf("import registered undeclared schemas: %+v %v", registered, err) }
 	result,err:=destination.Import(ctx,"import",protocol.ArchiveImportInput{Archive:archive})
 	if err!=nil||result.ObservationsImported!=2 { t.Fatalf("import: %+v %v",result,err) }
 	recovered,err:=destination.Get(ctx,child)

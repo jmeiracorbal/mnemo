@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/client"
+	goevents "github.com/jmeiracorbal/go-events"
+	goeventsnats "github.com/jmeiracorbal/go-events/adapters/nats"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -100,4 +103,55 @@ func TestControllerLifecycleRestartsAndRetainsDurableMemory(t *testing.T) {
 	if third.AppliedFingerprint != second.AppliedFingerprint { t.Fatal("manual restart changed active configuration") }
 	if _, err := api.Get(ctx, ref); err != nil { t.Fatal(err) }
 	if err := events.CheckUpgradeReady(ctx, third.ConnectionConfig(root)); err != nil { t.Fatalf("durable consumers did not recover: %v", err) }
+}
+
+func TestControllerGenerationRecoversUnacknowledgedDurableWork(t *testing.T) {
+	root := t.TempDir()
+	port := lifecycleTestPort(t)
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n", port)), 0600); err != nil { t.Fatal(err) }
+	cfg, err := events.LoadConfig(root)
+	if err != nil { t.Fatal(err) }
+	memory, err := store.New(store.FallbackConfig(root))
+	if err != nil { t.Fatal(err) }
+	seed, err := events.NewController(cfg, memory)
+	if err != nil { _ = memory.Close(); t.Fatal(err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	first := seed.State()
+	input := protocol.ObservationCreateInput{ProjectID:"recovery", Type:"note", Title:"Pending", Content:"Persisted before the next generation"}
+	request, err := protocol.NewRequest(protocol.OperationObservationCreate, "pending-write", input)
+	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	command, err := events.NewCommand(request)
+	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	encoded, err := json.Marshal(command)
+	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	bus, err := goeventsnats.New(ctx, goeventsnats.Config{URL:cfg.URL(), Stream:"MNEMO_COMMANDS"})
+	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	err = bus.Publish(ctx, goevents.Event{ID:command.ID, Topic:"mnemo.commands", Data:encoded})
+	closeErr := bus.Close()
+	if err != nil || closeErr != nil { seed.Close(); _ = memory.Close(); t.Fatalf("persist command: %v %v", err, closeErr) }
+	event, err := events.NewEvent(events.EventHealthProbe, "recovery", "pending-event", struct{}{})
+	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	if err := events.Publish(ctx, cfg, event); err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
+	seed.Close()
+	if err := memory.Close(); err != nil { t.Fatal(err) }
+
+	done := make(chan error, 1)
+	go func() { done <- runControllerLifecycle(ctx, store.FallbackConfig(root)) }()
+	defer func() {
+		cancel()
+		select {
+		case err := <-done: if err != nil { t.Errorf("controller lifecycle: %v", err) }
+		case <-time.After(10*time.Second): t.Error("controller did not stop")
+		}
+	}()
+	recovered, err := waitControllerGeneration(ctx, root, first.Generation)
+	if err != nil { t.Fatal(err) }
+	if err := events.CheckUpgradeReady(ctx, recovered.ConnectionConfig(root)); err != nil { t.Fatal(err) }
+	api, err := client.New(root)
+	if err != nil { t.Fatal(err) }
+	matches, err := api.Search(ctx, protocol.ObservationSearchInput{ProjectID:"recovery", Query:"Persisted before the next generation"})
+	if err != nil || len(matches) != 1 { t.Fatalf("pending command not recovered exactly once: %+v %v", matches, err) }
+	ref, err := api.Create(ctx, "pending-write", input)
+	if err != nil || ref != matches[0].Observation.Ref { t.Fatalf("durable request identity lost: %v %v", ref, err) }
 }

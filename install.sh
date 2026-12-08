@@ -289,9 +289,9 @@ download_binary() {
   fi
   # Every upgrade waits for a stable, acknowledged durable queue before
   # replacing the controller executable. Active agent/Mnemo sessions stay open.
-  if [ -f "$HOME/.mnemo/config.toml" ]; then
+  if [ -f "$dest" ]; then
     info "Waiting for pending memory saves to complete before restarting the controller..."
-    if ! "$INSTALL_DOWNLOAD" controller preflight; then
+    if ! "$dest" controller preflight; then
       err "Update canceled: pending saves did not finish or the controller is unavailable. The running controller and installed binary are unchanged."
     fi
   fi

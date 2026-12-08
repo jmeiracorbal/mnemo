@@ -38,7 +38,7 @@ func (*transportTestStore) ExecuteProtocolRequest(_ context.Context, _ json.RawM
 }
 
 func TestPublishedEventRetainsWireShapeAndAddsTransportIdentity(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
 	controller, err := NewController(cfg, store)
 	if err != nil {
@@ -68,8 +68,8 @@ func TestPublishedEventRetainsWireShapeAndAddsTransportIdentity(t *testing.T) {
 	}
 }
 
-func TestUnacknowledgedLegacyMessagesBlockCutover(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+func TestPendingMessagesWithoutTransportIdentityAreRejected(t *testing.T) {
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
 	controller, err := NewController(cfg, store)
 	if err != nil {
@@ -84,13 +84,13 @@ func TestUnacknowledgedLegacyMessagesBlockCutover(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := controller.Run(ctx); err == nil || !strings.Contains(err.Error(), "unsafe go-events cutover") {
-		t.Fatalf("expected explicit cutover failure, got %v", err)
+	if err := controller.Run(ctx); err == nil || !strings.Contains(err.Error(), "invalid durable transport identity") {
+		t.Fatalf("expected explicit transport identity failure, got %v", err)
 	}
 }
 
-func TestAcknowledgedLegacyMessagesSurviveRestartWithoutReplay(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+func TestAcknowledgedHistorySurvivesRestartWithoutReplay(t *testing.T) {
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
 	old, err := NewController(cfg, store)
 	if err != nil {
@@ -177,7 +177,7 @@ func transportTestFreePort(t *testing.T) int {
 }
 
 func TestUpgradeReadinessRejectsPendingMessagesAndAcceptsDrainedDurables(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestUpgradeReadinessRejectsPendingMessagesAndAcceptsDrainedDurables(t *test
 }
 
 func TestUpgradeReadinessRejectsHistoryWithoutConsumer(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +280,7 @@ func TestTransportErrorReporterPropagatesFatalErrorsOnly(t *testing.T) {
 }
 
 func TestUpgradeGraceWaitsForBothDurablesToBeAcknowledged(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -336,7 +336,7 @@ func TestUpgradeGraceWaitsForBothDurablesToBeAcknowledged(t *testing.T) {
 }
 
 func TestUpgradeGraceDoesNotReplaceControllerWhileSavesArePending(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +363,7 @@ func TestUpgradeGraceDoesNotReplaceControllerWhileSavesArePending(t *testing.T) 
 }
 
 func TestUpgradeGraceRequiresQuietPeriodWhenQueueInitiallyEmpty(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -387,7 +387,7 @@ func TestUpgradeGraceRequiresQuietPeriodWhenQueueInitiallyEmpty(t *testing.T) {
 }
 
 func TestVerifyUpgradeProvesDurableCommandAndEventAcknowledgment(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
 		t.Fatal(err)
@@ -407,7 +407,7 @@ func TestVerifyUpgradeProvesDurableCommandAndEventAcknowledgment(t *testing.T) {
 }
 
 func TestVerifyUpgradeRejectsStoppedController(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: t.TempDir()}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if err := VerifyUpgrade(ctx, cfg); err == nil {

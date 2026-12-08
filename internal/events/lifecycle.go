@@ -114,7 +114,6 @@ func writeControllerState(root string, state ControllerState) error {
 }
 
 func (c *Controller) initializeLifecycle() error {
-	if c.cfg.rootDir == "" { return nil } // Explicit transport fixtures own no installation state.
 	c.recoveryTargets = make(map[string]uint64, 2)
 	for _, name := range []string{streamName, commandStreamName} {
 		info, err := c.js.StreamInfo(name)
@@ -130,7 +129,7 @@ func (c *Controller) initializeLifecycle() error {
 		AppliedFingerprint: c.cfg.Fingerprint(),
 		DesiredFingerprint: c.cfg.Fingerprint(),
 	}
-	if err := writeControllerState(c.cfg.rootDir, state); err != nil { return err }
+	if err := writeControllerState(filepath.Dir(c.cfg.DataDir), state); err != nil { return err }
 	c.runtimeState = state
 	return nil
 }
@@ -141,7 +140,7 @@ func (c *Controller) State() ControllerState { return c.runtimeState }
 
 func (c *Controller) SetState(state ControllerState) error {
 	if state == c.runtimeState { return nil }
-	if err := writeControllerState(c.cfg.rootDir, state); err != nil { return err }
+	if err := writeControllerState(filepath.Dir(c.cfg.DataDir), state); err != nil { return err }
 	c.runtimeState = state
 	return nil
 }

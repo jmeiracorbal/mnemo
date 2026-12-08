@@ -118,7 +118,6 @@ type Config struct {
 	Port    int
 	DataDir string
 	Extensions []protocol.ExtensionSchema
-	rootDir string
 }
 
 // EnsureConfig creates the global controller configuration exactly once.
@@ -158,7 +157,7 @@ func LoadConfig(dataDir string) (Config, error) {
 	if file.Events.Port < 1 || file.Events.Port > 65535 {
 		return Config{}, fmt.Errorf("config.toml [events].port must be between 1 and 65535")
 	}
-	cfg := Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events"), rootDir: dataDir}
+	cfg := Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events")}
 	names := make([]string, 0, len(file.Extensions))
 	for name := range file.Extensions {
 		names = append(names, name)
@@ -221,6 +220,9 @@ type Controller struct {
 }
 
 func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
+	if !filepath.IsAbs(cfg.DataDir) || filepath.Base(filepath.Clean(cfg.DataDir)) != "events" {
+		return nil, fmt.Errorf("controller requires the absolute installation events directory")
+	}
 	if memory == nil {
 		return nil, fmt.Errorf("event controller store is required")
 	}
@@ -278,9 +280,9 @@ func (c *Controller) ensureStream() error {
 	return nil
 }
 
-// preflightDurables prevents handing an unacknowledged, headerless legacy
-// delivery to go-events. It never rewrites or acknowledges stored messages.
-func (c *Controller) preflightDurables() error {
+// validatePendingTransportIdentities enforces the durable transport identity
+// contract before processing pending deliveries. It never rewrites or acknowledges messages.
+func (c *Controller) validatePendingTransportIdentities() error {
 	for _, durable := range []struct {
 		stream string
 		consumer string
@@ -318,7 +320,7 @@ func (c *Controller) preflightDurables() error {
 				return fmt.Errorf("inspect pending message in %s: %w", durable.stream, err)
 			}
 			if message.Header.Get("Nats-Msg-Id") == "" {
-				return fmt.Errorf("unsafe go-events cutover: stream %s has unacknowledged events without Nats-Msg-Id; drain them using the previous controller before upgrading", durable.stream)
+				return fmt.Errorf("invalid durable transport identity: stream %s contains unacknowledged messages without Nats-Msg-Id", durable.stream)
 			}
 		}
 	}
@@ -326,7 +328,7 @@ func (c *Controller) preflightDurables() error {
 }
 
 func (c *Controller) Run(ctx context.Context) error {
-	if err := c.preflightDurables(); err != nil {
+	if err := c.validatePendingTransportIdentities(); err != nil {
 		return err
 	}
 	if _, err := c.nc.Subscribe(rpcSubject, c.handleRPC); err != nil {
@@ -380,13 +382,11 @@ func (c *Controller) Run(ctx context.Context) error {
 		return fmt.Errorf("subscribe command stream: %w", err)
 	}
 	defer func() { _ = commandSub.Close() }()
-	if c.cfg.rootDir != "" {
-		generation := c.runtimeState.Generation
-		if _, err := c.nc.Subscribe(lifecycleSubject, func(msg *nats.Msg) { c.handleLifecycleRequest(ctx, generation, msg) }); err != nil {
-			return fmt.Errorf("subscribe controller lifecycle: %w", err)
-		}
-		if err := c.nc.Flush(); err != nil { return err }
+	generation := c.runtimeState.Generation
+	if _, err := c.nc.Subscribe(lifecycleSubject, func(msg *nats.Msg) { c.handleLifecycleRequest(ctx, generation, msg) }); err != nil {
+		return fmt.Errorf("subscribe controller lifecycle: %w", err)
 	}
+	if err := c.nc.Flush(); err != nil { return err }
 	close(c.ready)
 	select {
 	case err := <-transportErrors:

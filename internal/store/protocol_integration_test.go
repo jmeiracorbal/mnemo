@@ -27,12 +27,12 @@ func newProtocolFixture(t *testing.T) (*store.Store, *client.Client, events.Conf
 
 func newProtocolFixtureWithConfig(t *testing.T, extensionConfig string) (*store.Store, *client.Client, events.Config) {
 	t.Helper()
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	root := t.TempDir()
+	memory, err := store.New(store.FallbackConfig(root))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = memory.Close() })
-	root := t.TempDir()
 	port := freePort(t)
 	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n%s", port, extensionConfig)), 0600); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"sort"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
@@ -94,13 +93,14 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 		q := s.q.WithTx(tx)
 		r := &ImportResult{}
 		ctx:=context.Background()
-		schemas:=append([]protocol.ExtensionSchema(nil),data.ExtensionSchemas...)
-		sort.Slice(schemas,func(i,j int)bool{
-			if schemas[i].Namespace!=schemas[j].Namespace { return schemas[i].Namespace<schemas[j].Namespace }
-			return schemas[i].Version<schemas[j].Version
-		})
-		for _,schema:=range schemas {
-			if err:=registerExtensionSchema(ctx,q,schema);err!=nil { return err }
+		registered, err := listExtensionSchemas(ctx, q)
+		if err != nil { return err }
+		for _, schema := range data.ExtensionSchemas {
+			needed, err := extensionRegistrationRequired(schema, registered)
+			if err != nil { return err }
+			if needed {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("extension %s version %d must be configured before importing", schema.Namespace, schema.Version)}
+			}
 		}
 		type importedExtensions struct {
 			id int64

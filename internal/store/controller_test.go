@@ -37,7 +37,7 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 		t.Fatalf("bind execution session: %v", err)
 	}
 
-	cfg := events.Config{Port: freePort(t), DataDir: t.TempDir()}
+	cfg := events.Config{Port: freePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := events.NewController(cfg, memory)
 	if err != nil {
 		t.Fatalf("start controller: %v", err)
@@ -86,7 +86,7 @@ func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = memory.Close() })
-	cfg := events.Config{Port: freePort(t), DataDir: t.TempDir()}
+	cfg := events.Config{Port: freePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := events.NewController(cfg, memory)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = memory.Close() })
-	cfg := events.Config{Port: freePort(t), DataDir: t.TempDir()}
+	cfg := events.Config{Port: freePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := events.NewController(cfg, memory)
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestUpgradeVerificationWithRealSQLiteAndDurableStreams(t *testing.T) {
 			t.Errorf("close memory store: %v", err)
 		}
 	})
-	cfg := events.Config{Port: freePort(t), DataDir: t.TempDir()}
+	cfg := events.Config{Port: freePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := events.NewController(cfg, memory)
 	if err != nil {
 		t.Fatal(err)
