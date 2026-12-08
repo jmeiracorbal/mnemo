@@ -26,8 +26,9 @@ func newRootCommand() *cobra.Command {
 	root.SetVersionTemplate("mnemo {{.Version}}\n")
 
 	root.AddCommand(
-		command("search <query> [--type=TYPE] [--project=PROJECT] [--scope=SCOPE] [--limit=N]", "Search memories", runSearch),
+		command("search <query> [--type=TYPE] [--project=PROJECT] [--scope=SCOPE] [--limit=N] [--extension-filters=JSON]", "Search memories", runSearch),
 		command("get <mnemo://project-id/observations/sync-id>", "Read an observation using its stable Mnemo reference", runGet),
+		extensionsCommand(),
 		command("context [project]", "Show context from previous sessions", runContext),
 		command("stats", "Show memory statistics", runStats),
 		command("export [file]", "Export all memories to JSON", runExport),

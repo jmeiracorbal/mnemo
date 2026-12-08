@@ -75,6 +75,7 @@ func TestMCPSaveUsesPublicContractWithActualAgentSession(t *testing.T) {
 	request := makeProtocolToolRequest(t, "mem_save", map[string]any{
 		"title": "Decision", "content": "Persisted decision",
 		"project": "project-1", "directory": dir, "type": "decision",
+		"extensions": `{"inventory":{"version":1,"fields":{"serial":"ABC"}}}`,
 	})
 	result, err := handleSave(backend, runtime)(context.Background(), request)
 	if err != nil {
@@ -87,6 +88,9 @@ func TestMCPSaveUsesPublicContractWithActualAgentSession(t *testing.T) {
 	if input.SessionID != "mcp-session-1" || input.ProjectID != "project-1" ||
 		input.Type != "decision" || input.Title != "Decision" {
 		t.Fatalf("MCP lost session or observation fields: %+v", input)
+	}
+	if string(input.Extensions["inventory"].Fields["serial"])!=`"ABC"` {
+		t.Fatal("MCP lost extension data")
 	}
 	if input.Provenance.ToolID == "" {
 		t.Fatalf("MCP lost memory provenance: %+v", input.Provenance)

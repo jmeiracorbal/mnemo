@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/google/uuid"
@@ -21,7 +23,15 @@ func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 		topicKey, _ := args["topic_key"].(string)
 		tagsRaw, _ := args["tags"].(string)
 		preferRaw, _ := args["prefer_tags"].(string)
+		var filters []protocol.ExtensionFilter
+		if raw,ok:=args["extension_filters"];ok {
+			value,ok:=raw.(string)
+			if !ok||json.Unmarshal([]byte(value),&filters)!=nil||filters==nil {
+				return mcp.NewToolResultError("extension_filters must be a JSON array"),nil
+			}
+		}
 		results, err := s.Search(ctx, protocol.ObservationSearchInput{
+			ExtensionFilters:filters,
 			Query: query, ProjectID: project, Type: typ, Scope: scope,
 			TopicKey: topicKey, Tags: parseTags(tagsRaw),
 			PreferTags: parseTags(preferRaw), Limit: intArg(req, "limit", 10),
@@ -46,6 +56,11 @@ func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 			fmt.Fprintf(&b, "[%d] (%s) — %s\n    %s\n    ref: %s\n    %s | project: %s | scope: %s\n\n",
 				i+1, o.Type, o.Title, preview, o.Ref.String(),
 				o.CreatedAt, o.Ref.ProjectID, o.Scope)
+			if len(o.Extensions)>0 {
+				raw,err:=json.Marshal(o.Extensions)
+				if err!=nil { return mcp.NewToolResultError(err.Error()),nil }
+				fmt.Fprintf(&b,"    Extensions: %s\n\n",raw)
+			}
 		}
 		if truncated {
 			b.WriteString("---\nSearch results are previews. Use mem_get_observation(ref: <RESOURCE_REF>) to read the full memory.\n")
@@ -65,6 +80,13 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		topicKey, _ := req.GetArguments()["topic_key"].(string)
 		tagsRaw, _ := req.GetArguments()["tags"].(string)
 		tags := parseTags(tagsRaw)
+		var extensions protocol.Extensions
+		if raw,ok:=req.GetArguments()["extensions"];ok {
+			value,ok:=raw.(string)
+			if !ok||json.Unmarshal([]byte(value),&extensions)!=nil||extensions==nil {
+				return mcp.NewToolResultError("extensions must be a JSON object"),nil
+			}
+		}
 
 		if err := validateMarker(project, directory); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
@@ -90,7 +112,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		ref, err := s.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
 			SessionID: sessionID, ProjectID: project, Type: typ,
 			Title: title, Content: content, Scope: scope, TopicKey: topicKey,
-			Tags: tags,
+			Tags: tags,Extensions:extensions,
 			Provenance: provenance,
 		})
 		if err != nil {
@@ -151,13 +173,30 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 			tags := parseTags(v)
 			changes.Tags = &tags
 		}
+		if raw,ok:=req.GetArguments()["extensions"];ok {
+			var extensions protocol.Extensions
+			value,ok:=raw.(string)
+			if !ok||json.Unmarshal([]byte(value),&extensions)!=nil||extensions==nil {
+				return mcp.NewToolResultError("extensions must be a JSON object"),nil
+			}
+			changes.Extensions=&extensions
+		}
+		var expected *int
+		if raw,ok:=req.GetArguments()["expected_revision"];ok {
+			n,ok:=raw.(float64)
+			if !ok||n<1||math.Trunc(n)!=n||n>float64(1<<53-1) {
+				return mcp.NewToolResultError("expected_revision must be a positive integer"),nil
+			}
+			v:=int(n)
+			expected=&v
+		}
 		if changes.Title == nil && changes.Content == nil && changes.Type == nil &&
-			changes.Scope == nil && changes.TopicKey == nil && changes.Tags == nil {
+			changes.Scope == nil && changes.TopicKey == nil && changes.Tags == nil && changes.Extensions==nil {
 			return mcp.NewToolResultError("provide at least one field to update"), nil
 		}
 		limits, err := s.Limits(ctx)
 		if err != nil { return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil }
-		obs, err := s.Update(ctx, uuid.NewString(), protocol.ObservationUpdateInput{Ref: ref, Changes: changes})
+		obs, err := s.Update(ctx, uuid.NewString(), protocol.ObservationUpdateInput{Ref: ref, Changes: changes,ExpectedRevision:expected})
 		if err != nil { return mcp.NewToolResultError("Failed to update memory: " + err.Error()), nil }
 		msg := fmt.Sprintf("Memory updated: %s %q (%s, scope=%s)", obs.Ref.String(), obs.Title, obs.Type, obs.Scope)
 		if changes.Content != nil && len(*changes.Content) > limits.MaxObservationLength {
@@ -255,6 +294,11 @@ func handleGetObservation(s MemoryBackend) server.ToolHandlerFunc {
 			obs.SessionID, obs.Ref.ProjectID, obs.Scope, topic, tool,
 			obs.DuplicateCount, obs.RevisionCount, obs.CreatedAt,
 		)
+		if len(obs.Extensions)>0 {
+			raw,err:=json.Marshal(obs.Extensions)
+			if err!=nil { return mcp.NewToolResultError(err.Error()),nil }
+			result+="\nExtensions: "+string(raw)
+		}
 		return mcp.NewToolResultText(result), nil
 	}
 }

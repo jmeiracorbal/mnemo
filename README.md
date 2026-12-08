@@ -182,3 +182,7 @@ Star the repo if mnemo helps your agent workflow — it signals that local, agen
 ## License
 
 [Apache 2.0](LICENSE): use, modify and distribute freely; retain the copyright notice and include [NOTICE](NOTICE) in all distributions.
+
+## Extensible observation metadata
+
+Mnemo supports installation-defined, typed and indexed observation extensions through the public `mnemo/1` protocol. Register schemas with `mnemo extensions register schema.json` and inspect them with `mnemo extensions list`. Extension fields remain separate from observation content. See [Observation extensions](docs/EXTENSIONS.md) for schema evolution, filtering, conditional writes and archive portability.
