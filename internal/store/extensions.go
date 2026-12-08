@@ -1,0 +1,236 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+
+	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
+
+// InstallExtensionSchemas applies the startup configuration atomically.
+// Historical definitions are retained for existing observations and archives.
+// No public RPC can register a schema from an arbitrary configuration file.
+func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
+	needed, err := s.extensionChangesRequired(ctx, schemas)
+	if err != nil || !needed { return err }
+	return s.withTx(func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		for _, schema := range schemas {
+			if err := registerExtensionSchema(ctx, q, schema); err != nil {
+				return fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
+			}
+		}
+		return nil
+	})
+}
+
+func extensionConflict(message string)error{
+	return &protocol.Error{Code:protocol.CodeConflict,Message:message}
+}
+
+func listExtensionSchemas(ctx context.Context,q *dbgen.Queries)([]protocol.ExtensionSchema,error){
+	rows,err:=q.ListExtensionSchemas(ctx)
+	if err!=nil { return nil,err }
+	result:=make([]protocol.ExtensionSchema,0,len(rows))
+	for _,row:=range rows {
+		var schema protocol.ExtensionSchema
+		if err:=json.Unmarshal([]byte(row.Definition),&schema);err!=nil { return nil,err }
+		if schema.Namespace!=row.Namespace||schema.Version!=row.Version { return nil,fmt.Errorf("stored extension schema identity mismatch") }
+		if err:=schema.Validate();err!=nil { return nil,err }
+		result=append(result,schema)
+	}
+	return result,nil
+}
+
+func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,version int64)(protocol.ExtensionSchema,error){
+	var schema protocol.ExtensionSchema
+	raw,err:=q.GetExtensionSchema(ctx,dbgen.GetExtensionSchemaParams{Namespace:namespace,Version:version})
+	if err==sql.ErrNoRows { return schema,&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"extension schema is not registered"} }
+	if err!=nil { return schema,err }
+	if err:=json.Unmarshal([]byte(raw),&schema);err!=nil { return schema,err }
+	if schema.Namespace!=namespace||schema.Version!=version { return schema,fmt.Errorf("stored extension schema identity mismatch") }
+	return schema,schema.Validate()
+}
+
+// ValidateExtensionSchemas checks startup compatibility without installing
+// anything. The installation transaction repeats this check before writing.
+func (s *Store) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
+	_, err := s.extensionChangesRequired(ctx, schemas)
+	return err
+}
+
+func (s *Store) extensionChangesRequired(ctx context.Context, schemas []protocol.ExtensionSchema) (bool, error) {
+	if len(schemas) == 0 { return false, nil }
+	all, err := listExtensionSchemas(ctx, s.q)
+	if err != nil { return false, err }
+	needed := false
+	for _, schema := range schemas {
+		insert, err := extensionRegistrationRequired(schema, all)
+		if err != nil { return false, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err) }
+		needed = needed || insert
+	}
+	return needed, nil
+}
+
+func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protocol.ExtensionSchema) (bool, error) {
+	if err := schema.Validate(); err != nil { return false, err }
+	raw, err := json.Marshal(schema)
+	if err != nil { return false, err }
+	var previous *protocol.ExtensionSchema
+	for _, existing := range all {
+		if existing.Namespace != schema.Namespace { continue }
+		if existing.Version == schema.Version {
+			prior, err := json.Marshal(existing)
+			if err != nil { return false, err }
+			if string(raw) != string(prior) { return false, extensionConflict("extension schema version is immutable") }
+			return false, nil
+		}
+		if existing.Version < schema.Version && (previous == nil || existing.Version > previous.Version) {
+			v := existing
+			previous = &v
+		}
+	}
+	if previous == nil {
+		if schema.Version != 1 { return false, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "first extension schema version must be 1"} }
+	} else if err := schema.ValidateSuccessor(*previous); err != nil { return false, err }
+	return true, nil
+}
+
+func registerExtensionSchema(ctx context.Context, q *dbgen.Queries, schema protocol.ExtensionSchema) error {
+	all, err := listExtensionSchemas(ctx, q)
+	if err != nil { return err }
+	needed, err := extensionRegistrationRequired(schema, all)
+	if err != nil || !needed { return err }
+	raw, err := json.Marshal(schema)
+	if err != nil { return err }
+	return q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw)})
+}
+
+// References are stored by the native observation sync identity. The
+// project is derived from the source observation's current session, so
+// project identity migration does not leave embedded stale project URIs.
+func storedExtensionValue(ctx context.Context,q *dbgen.Queries,project string,field protocol.ExtensionField,raw json.RawMessage,archive bool)(string,error){
+	if field.Kind!=protocol.FieldReference { return string(raw),nil }
+	var ref protocol.ResourceRef
+	if err:=json.Unmarshal(raw,&ref);err!=nil { return "",err }
+	if ref.ProjectID!=project {
+		return "",&protocol.Error{Code:protocol.CodeProjectMismatch,Message:"extension references must belong to the same project"}
+	}
+	if archive {
+		target,err:=q.GetObservationBySyncIDIncludingDeleted(ctx,sqlNullString(ref.SyncID))
+		if err==sql.ErrNoRows { return "",&protocol.Error{Code:protocol.CodeNotFound,Message:"extension reference not found"} }
+		if err!=nil { return "",err }
+		if target.Project!=project { return "",&protocol.Error{Code:protocol.CodeProjectMismatch,Message:"extension reference project mismatch"} }
+	} else {
+		target,err:=q.GetLiveObservationBySyncID(ctx,sqlNullString(ref.SyncID))
+		if err==sql.ErrNoRows { return "",&protocol.Error{Code:protocol.CodeNotFound,Message:"extension reference not found"} }
+		if err!=nil { return "",err }
+		if target.Project!=project { return "",&protocol.Error{Code:protocol.CodeProjectMismatch,Message:"extension reference project mismatch"} }
+	}
+	encoded,err:=json.Marshal(ref.SyncID)
+	return string(encoded),err
+}
+
+func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string,extensions protocol.Extensions,archive bool)error{
+	var fields []dbgen.InsertObservationExtensionFieldParams
+	namespaces:=make([]string,0,len(extensions))
+	for name:=range extensions { namespaces=append(namespaces,name) }
+	sort.Strings(namespaces)
+	for _,namespace:=range namespaces {
+		extension:=extensions[namespace]
+		schema,err:=getExtensionSchema(ctx,q,namespace,extension.Version)
+		if err!=nil { return err }
+		normalized,err:=schema.Normalize(extension)
+		if err!=nil { return err }
+		names:=make([]string,0,len(normalized.Fields))
+		for name:=range normalized.Fields { names=append(names,name) }
+		sort.Strings(names)
+		for _,name:=range names {
+			field:=schema.Fields[name]
+			value,err:=storedExtensionValue(ctx,q,project,field,normalized.Fields[name],archive)
+			if err!=nil { return err }
+			if field.Unique {
+				owner,err:=q.FindUniqueExtensionField(ctx,dbgen.FindUniqueExtensionFieldParams{Namespace:namespace,FieldName:name,FieldValue:value})
+				if err!=nil&&err!=sql.ErrNoRows { return err }
+				if err==nil&&owner!=id { return extensionConflict("extension field value is already assigned: "+namespace+"."+name) }
+			}
+			fields=append(fields,dbgen.InsertObservationExtensionFieldParams{
+				ObservationID:id,Namespace:namespace,Version:extension.Version,FieldName:name,FieldValue:value,
+				IsIndexed:boolToInt64(field.Indexed),IsUnique:boolToInt64(field.Unique),
+			})
+		}
+	}
+	if err:=q.DeleteObservationExtensionFields(ctx,id);err!=nil { return err }
+	for _,field:=range fields {
+		if err:=q.InsertObservationExtensionField(ctx,field);err!=nil { return err }
+	}
+	return nil
+}
+
+func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string)(protocol.Extensions,error){
+	rows,err:=q.ListObservationExtensionFields(ctx,id)
+	if err!=nil||len(rows)==0 { return nil,err }
+	result:=make(protocol.Extensions)
+	schemas:=make(map[string]protocol.ExtensionSchema)
+	for _,row:=range rows {
+		schema,ok:=schemas[row.Namespace]
+		if !ok {
+			schema,err=getExtensionSchema(ctx,q,row.Namespace,row.Version)
+			if err!=nil { return nil,err }
+			schemas[row.Namespace]=schema
+		}
+		field,ok:=schema.Fields[row.FieldName]
+		if !ok||schema.Version!=row.Version||row.IsIndexed!=boolToInt64(field.Indexed)||row.IsUnique!=boolToInt64(field.Unique) {
+			return nil,fmt.Errorf("stored extension field does not match schema")
+		}
+		raw:=json.RawMessage(row.FieldValue)
+		if field.Kind==protocol.FieldReference {
+			var syncID string
+			if err:=json.Unmarshal(raw,&syncID);err!=nil { return nil,err }
+			ref,err:=protocol.NewObservationRef(project,syncID)
+			if err!=nil { return nil,err }
+			raw,err=json.Marshal(ref)
+			if err!=nil { return nil,err }
+		}
+		ext,ok:=result[row.Namespace]
+		if !ok { ext=protocol.Extension{Version:row.Version,Fields:make(map[string]json.RawMessage)} }
+		ext.Fields[row.FieldName]=raw
+		result[row.Namespace]=ext
+	}
+	for namespace,ext:=range result {
+		normalized,err:=schemas[namespace].Normalize(ext)
+		if err!=nil { return nil,err }
+		result[namespace]=normalized
+	}
+	return result,nil
+}
+
+type storedExtensionFilter struct {
+	Namespace string `json:"namespace"`
+	Version int64 `json:"version"`
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+func extensionFilterJSON(ctx context.Context,q *dbgen.Queries,opts SearchOptions)(string,error){
+	filters:=make([]storedExtensionFilter,0,len(opts.ExtensionFilters))
+	for _,filter:=range opts.ExtensionFilters {
+		schema,err:=getExtensionSchema(ctx,q,filter.Namespace,filter.Version)
+		if err!=nil { return "",err }
+		raw,err:=schema.NormalizeFilter(filter)
+		if err!=nil { return "",err }
+		field:=schema.Fields[filter.Field]
+		if field.Kind==protocol.FieldReference && opts.Project=="" {
+			return "",&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"reference filters require an explicit project"}
+		}
+		value,err:=storedExtensionValue(ctx,q,opts.Project,field,raw,true)
+		if err!=nil { return "",err }
+		filters=append(filters,storedExtensionFilter{Namespace:filter.Namespace,Version:filter.Version,Field:filter.Field,Value:value})
+	}
+	data,err:=json.Marshal(filters)
+	return string(data),err
+}

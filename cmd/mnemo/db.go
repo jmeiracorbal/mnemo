@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	dbmigrate "github.com/jmeiracorbal/mnemo/v2/internal/db/migrate"
@@ -110,33 +111,26 @@ func migrateDB(opts dbMigrateOptions) (dbmigrate.Status, error) {
 	return dbmigrate.ApplyDataDir(opts.DataDir)
 }
 
-// guardControllerNotRunning refuses the migration if the controller that owns
-// dataDir is reachable. Running migrations while the controller holds the
-// database open risks WAL-state conflicts and violates the offline-maintenance
-// contract for mnemo db migrate.
-//
-// The guard distinguishes three states:
-//   - config.toml absent → no controller has ever been started → safe
-//   - config.toml present but unreadable or invalid → uncertain → fail conservatively
-//   - config valid but controller unreachable → consult native service status; fail closed if uncertain
+// guardControllerNotRunning protects offline maintenance even while the desired
+// configuration is missing, invalid, or points to a different port.
 func guardControllerNotRunning(dataDir string) error {
-	evtCfg, err := events.LoadConfig(dataDir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil // no config.toml; no controller has been started for this data dir
-		}
-		// config.toml exists but is malformed or unreadable — cannot confirm the
-		// controller is not running.
-		return fmt.Errorf("cannot verify controller state before migrating; inspect config.toml in %s or run 'mnemo db migrate --check': %w", dataDir, err)
+	state, err := events.ReadControllerState(dataDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cannot verify controller state before migrating: %w", err)
 	}
-	if err := events.CheckHealth(context.Background(), evtCfg); err == nil {
+	if err == nil && state.Live() {
 		return fmt.Errorf("the mnemo controller is currently running and owns the database; stop it before migrating")
 	}
-	// Failed RPC does not establish that the service has stopped. Verify the
-	// native user manager before opening or replacing the database.
-	home,err:=os.UserHomeDir()
-	if err!=nil{return err}
-	return confirmManagedControllerStopped(home)
+	home, err := os.UserHomeDir()
+	if err != nil { return err }
+	root, err := filepath.Abs(dataDir)
+	if err != nil { return err }
+	if filepath.Clean(root) == filepath.Join(home, ".mnemo") {
+		// Native manager verification also protects upgrades from a release
+		// that does not publish runtime metadata.
+		return confirmManagedControllerStopped(home)
+	}
+	return nil
 }
 
 func printDBMigrationStatus(status dbmigrate.Status, check bool) {

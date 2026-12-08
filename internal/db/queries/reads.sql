@@ -79,6 +79,17 @@ WHERE o.is_deleted = 0
       HAVING COUNT(DISTINCT ot.tag) = sqlc.arg('tag_count')
     )
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(sqlc.arg('extension_filters_json')) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version = json_extract(f.value, '$.version')
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND e.field_value = json_extract(f.value, '$.value')
+    )
+  )
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
 LIMIT sqlc.arg('result_limit');
 
@@ -104,6 +115,17 @@ WHERE o.is_deleted = 0
       WHERE ot.is_deleted = 0 AND ot.tag IN (SELECT value FROM json_each(sqlc.arg('tags_json')))
       GROUP BY ot.observation_id
       HAVING COUNT(DISTINCT ot.tag) = sqlc.arg('tag_count')
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(sqlc.arg('extension_filters_json')) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version = json_extract(f.value, '$.version')
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND e.field_value = json_extract(f.value, '$.value')
     )
   )
 ORDER BY relevance

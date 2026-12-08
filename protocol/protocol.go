@@ -118,6 +118,7 @@ type ObservationGetInput struct {
 
 // Observation is the public view of a stored Mnemo memory.
 type Observation struct {
+	Extensions Extensions `json:"extensions,omitempty"`
 	Ref            ResourceRef `json:"ref"`
 	SessionID      string      `json:"session_id,omitempty"`
 	Type           string      `json:"type"`
@@ -156,6 +157,7 @@ type Provenance struct {
 // Mnemo session so memory attribution and provenance remain intact.
 // No SQLite row ID, transport detail, or harness identity is exposed.
 type ObservationCreateInput struct {
+	Extensions Extensions `json:"extensions,omitempty"`
 	ProjectID  string     `json:"project_id"`
 	SessionID  string     `json:"session_id,omitempty"`
 	Type       string     `json:"type"`

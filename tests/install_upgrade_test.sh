@@ -12,6 +12,7 @@ printf '[events]\nport = 4222\n' > "$fixture/home/.mnemo/config.toml"
 cat > "$fixture/old" <<'OLD'
 #!/usr/bin/env bash
 case "$1/$2" in
+  controller/preflight) printf 'preflight\n' >> "$MOCK_LOG"; [ "${MOCK_PREFLIGHT_RESULT:-ok}" = ok ] ;;
   setup/refresh) printf old > "$HOME/active-controller" ;;
   stats/) [ "$(cat "$HOME/active-controller" 2>/dev/null)" = old ] ;;
   version/) printf 'mnemo v1.1.0\n' ;;

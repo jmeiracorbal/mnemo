@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
@@ -17,6 +20,10 @@ func (s *Store) Export() (*ExportData, error) {
 	rows, err := s.q.ExportSessions(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("export sessions: %w", err)
+	}
+	data.ExtensionSchemas, err = listExtensionSchemas(context.Background(), s.q)
+	if err != nil {
+		return nil, fmt.Errorf("export extension schemas: %w", err)
 	}
 	for _, row := range rows {
 		sess := Session{
@@ -47,6 +54,8 @@ func (s *Store) Export() (*ExportData, error) {
 		if err := s.attachObservationProvenance(&o, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("export observation provenance: %w", err)
 		}
+		o.Extensions,err=readExtensions(context.Background(),s.q,o.ID,derefString(o.Project))
+		if err!=nil { return nil,err }
 		data.Observations = append(data.Observations, o)
 	}
 	if err := s.loadTagsForObservations(data.Observations); err != nil {
@@ -83,6 +92,22 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 	if err := s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		r := &ImportResult{}
+		ctx:=context.Background()
+		registered, err := listExtensionSchemas(ctx, q)
+		if err != nil { return err }
+		for _, schema := range data.ExtensionSchemas {
+			needed, err := extensionRegistrationRequired(schema, registered)
+			if err != nil { return err }
+			if needed {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("extension %s version %d must be configured before importing", schema.Namespace, schema.Version)}
+			}
+		}
+		type importedExtensions struct {
+			id int64
+			project string
+			fields protocol.Extensions
+		}
+		var pending []importedExtensions
 
 		for _, sess := range data.Sessions {
 			if err := s.ensureProjectTx(tx, sess.Project); err != nil {
@@ -112,14 +137,27 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 
 		for _, obs := range data.Observations {
 			if obs.SyncID != "" {
-				_, err := q.GetObservationBySyncIDIncludingDeleted(context.Background(), sqlNullString(obs.SyncID))
+				existing, err := q.GetObservationBySyncIDIncludingDeleted(ctx, sqlNullString(obs.SyncID))
 				if err == nil {
+					if existing.Project!=derefString(obs.Project) {
+						return &protocol.Error{Code:protocol.CodeProjectMismatch,Message:"archive observation project mismatch"}
+					}
+					stored,err:=readExtensions(ctx,q,existing.ID,existing.Project)
+					if err!=nil { return err }
+					if len(stored)!=0||len(obs.Extensions)!=0 {
+						left,err:=json.Marshal(stored);if err!=nil { return err }
+						right,err:=json.Marshal(obs.Extensions);if err!=nil { return err }
+						if string(left)!=string(right) { return extensionConflict("archive extension values conflict with existing observation") }
+					}
 					continue
 				}
 				if err != sql.ErrNoRows {
 					return fmt.Errorf("import observation check %d: %w", obs.ID, err)
 				}
 			} else {
+				if len(obs.Extensions)!=0 {
+					return &protocol.Error{Code:protocol.CodeInvalidReference,Message:"archive extended observation requires a stable reference"}
+				}
 				count, err := q.CountObservationsByHash(context.Background(), sqlNullString(hashNormalized(obs.Content)))
 				if err != nil {
 					return fmt.Errorf("import observation check %d: %w", obs.ID, err)
@@ -157,7 +195,16 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 					return fmt.Errorf("import observation %d: tags: %w", obs.ID, err)
 				}
 			}
+			if len(obs.Extensions)!=0 {
+				pending=append(pending,importedExtensions{id:newID,project:derefString(obs.Project),fields:obs.Extensions})
+			}
 			r.ObservationsImported++
+		}
+
+		// All referenced observations now exist, including forward references
+		// and tombstones. A conflict rolls back the complete archive.
+		for _,item:=range pending {
+			if err:=replaceExtensions(ctx,q,item.id,item.project,item.fields,true);err!=nil { return err }
 		}
 
 		for _, p := range data.Prompts {

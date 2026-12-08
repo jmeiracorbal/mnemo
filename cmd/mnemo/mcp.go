@@ -19,7 +19,7 @@ func runMCP() {
 		fmt.Fprintf(os.Stderr, "mnemo: config error: %v\n", err)
 		os.Exit(1)
 	}
-	cfg, err := events.LoadConfig(storeConfig.DataDir)
+	cfg, err := events.LoadActiveConfig(storeConfig.DataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo: event config: %v\n", err)
 		os.Exit(1)

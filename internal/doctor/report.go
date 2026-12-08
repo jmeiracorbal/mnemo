@@ -229,13 +229,18 @@ func checkStoreReadOnly(dataDir string) Check {
 
 func checkControllerHealth(dataDir, agent string) Check {
 	configPath := filepath.Join(dataDir, "config.toml")
-	cfg, err := events.LoadConfig(dataDir)
-	if err != nil {
+	if _, err := events.LoadConfig(dataDir); err != nil {
 		check := errorCheck("controller", "load controller configuration: "+err.Error(), configPath)
 		check.Fix = controllerHealthFix(agent)
 		return check
 	}
 
+	cfg, err := events.LoadActiveConfig(dataDir)
+	if err != nil {
+		check := errorCheck("controller", "Mnemo controller is unavailable: "+err.Error(), configPath)
+		check.Fix = controllerHealthFix(agent)
+		return check
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := events.CheckHealth(ctx, cfg); err != nil {

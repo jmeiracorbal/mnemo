@@ -40,6 +40,11 @@ func runSearch() {
 		fmt.Printf("[%d] (%s) — %s\n    %s\n    ref: %s\n    %s | project: %s | scope: %s\n\n",
 			i+1, o.Type, o.Title, content, o.Ref.String(),
 			o.CreatedAt, o.Ref.ProjectID, o.Scope)
+		if len(o.Extensions)>0 {
+			raw,err:=json.Marshal(o.Extensions)
+			if err!=nil { fmt.Fprintln(os.Stderr,err);os.Exit(1) }
+			fmt.Printf("    Extensions: %s\n\n",raw)
+		}
 	}
 }
 
@@ -58,6 +63,10 @@ func parseSearchArgs(args []string) (protocol.ObservationSearchInput, error) {
 			input.ProjectID = strings.TrimPrefix(arg, "--project=")
 		case strings.HasPrefix(arg, "--scope="):
 			input.Scope = strings.TrimPrefix(arg, "--scope=")
+		case strings.HasPrefix(arg,"--extension-filters="):
+			if err:=json.Unmarshal([]byte(strings.TrimPrefix(arg,"--extension-filters=")),&input.ExtensionFilters);err!=nil||input.ExtensionFilters==nil {
+				return input,fmt.Errorf("invalid --extension-filters: expected JSON array")
+			}
 		case strings.HasPrefix(arg, "--limit="):
 			n, err := strconv.Atoi(strings.TrimPrefix(arg, "--limit="))
 			if err != nil || n <= 0 { return input, fmt.Errorf("invalid --limit %q", arg) }
@@ -98,6 +107,12 @@ func runGet() {
 		observation.Ref.String(), observation.Type, observation.Title,
 		observation.Content, observation.Ref.ProjectID,
 		observation.SessionID, observation.Scope, observation.CreatedAt)
+	fmt.Printf("Revisions: %d\n",observation.RevisionCount)
+	if len(observation.Extensions)>0 {
+		raw,err:=json.Marshal(observation.Extensions)
+		if err!=nil { fmt.Fprintln(os.Stderr,err);os.Exit(1) }
+		fmt.Printf("Extensions: %s\n",raw)
+	}
 }
 
 // runContext routes through the controller. It deliberately does not open a

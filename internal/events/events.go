@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
+	"sync"
 	"strings"
 	"time"
 
@@ -52,6 +54,7 @@ type DurableEvent struct {
 // ControllerStore is the internal persistence boundary of the Mnemo controller.
 // Public callers interact only through the versioned protocol and never own SQLite.
 type ControllerStore interface {
+	InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error
 	ApplyDurableEvent(DurableEvent) error
 	ApplyCommand(id string, payload json.RawMessage) (json.RawMessage, error)
 	ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error)
@@ -101,6 +104,12 @@ type tomlGlobalConfig struct {
 	Events struct {
 		Port int `toml:"port"`
 	} `toml:"events"`
+	Extensions map[string]tomlExtensionSchema `toml:"extensions"`
+}
+
+type tomlExtensionSchema struct {
+	Version int64 `toml:"version"`
+	Fields map[string]protocol.ExtensionField `toml:"fields"`
 }
 
 // Config is global because mnemo's SQLite store is global; one controller owns
@@ -108,6 +117,7 @@ type tomlGlobalConfig struct {
 type Config struct {
 	Port    int
 	DataDir string
+	Extensions []protocol.ExtensionSchema
 }
 
 // EnsureConfig creates the global controller configuration exactly once.
@@ -139,13 +149,29 @@ func LoadConfig(dataDir string) (Config, error) {
 		return Config{}, fmt.Errorf("read global config.toml: %w", err)
 	}
 	var file tomlGlobalConfig
-	if err := toml.Unmarshal(content, &file); err != nil {
+	decoder := toml.NewDecoder(strings.NewReader(string(content)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&file); err != nil {
 		return Config{}, fmt.Errorf("parse global config.toml: %w", err)
 	}
 	if file.Events.Port < 1 || file.Events.Port > 65535 {
 		return Config{}, fmt.Errorf("config.toml [events].port must be between 1 and 65535")
 	}
-	return Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events")}, nil
+	cfg := Config{Port: file.Events.Port, DataDir: filepath.Join(dataDir, "events")}
+	names := make([]string, 0, len(file.Extensions))
+	for name := range file.Extensions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		definition := file.Extensions[name]
+		schema := protocol.ExtensionSchema{Namespace: name, Version: definition.Version, Fields: definition.Fields}
+		if err := schema.Validate(); err != nil {
+			return Config{}, fmt.Errorf("config.toml extensions.%s: %w", name, err)
+		}
+		cfg.Extensions = append(cfg.Extensions, schema)
+	}
+	return cfg, nil
 }
 
 func (c Config) URL() string                          { return fmt.Sprintf("nats://127.0.0.1:%d", c.Port) }
@@ -185,9 +211,18 @@ type Controller struct {
 	server *natsserver.Server
 	nc     *nats.Conn
 	js     nats.JetStreamContext
+	gate sync.RWMutex
+	closed bool
+	ready chan struct{}
+	requests chan LifecycleRequest
+	runtimeState ControllerState
+	recoveryTargets map[string]uint64
 }
 
 func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
+	if !filepath.IsAbs(cfg.DataDir) || filepath.Base(filepath.Clean(cfg.DataDir)) != "events" {
+		return nil, fmt.Errorf("controller requires the absolute installation events directory")
+	}
 	if memory == nil {
 		return nil, fmt.Errorf("event controller store is required")
 	}
@@ -214,8 +249,19 @@ func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
 		srv.Shutdown()
 		return nil, fmt.Errorf("open embedded JetStream: %w", err)
 	}
-	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js}
+	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js, ready: make(chan struct{}), requests: make(chan LifecycleRequest, 1)}
 	if err := controller.ensureStream(); err != nil {
+		controller.Close()
+		return nil, err
+	}
+	// The controller has acquired the listener but has not started processing
+	// events or RPCs. Apply the installation configuration as one transaction.
+	// A new controller generation is the only place to install schemas.
+	if err := memory.InstallExtensionSchemas(context.Background(), cfg.Extensions); err != nil {
+		controller.Close()
+		return nil, fmt.Errorf("register configured extension schemas: %w", err)
+	}
+	if err := controller.initializeLifecycle(); err != nil {
 		controller.Close()
 		return nil, err
 	}
@@ -234,9 +280,9 @@ func (c *Controller) ensureStream() error {
 	return nil
 }
 
-// preflightDurables prevents handing an unacknowledged, headerless legacy
-// delivery to go-events. It never rewrites or acknowledges stored messages.
-func (c *Controller) preflightDurables() error {
+// validatePendingTransportIdentities enforces the durable transport identity
+// contract before processing pending deliveries. It never rewrites or acknowledges messages.
+func (c *Controller) validatePendingTransportIdentities() error {
 	for _, durable := range []struct {
 		stream string
 		consumer string
@@ -274,7 +320,7 @@ func (c *Controller) preflightDurables() error {
 				return fmt.Errorf("inspect pending message in %s: %w", durable.stream, err)
 			}
 			if message.Header.Get("Nats-Msg-Id") == "" {
-				return fmt.Errorf("unsafe go-events cutover: stream %s has unacknowledged events without Nats-Msg-Id; drain them using the previous controller before upgrading", durable.stream)
+				return fmt.Errorf("invalid durable transport identity: stream %s contains unacknowledged messages without Nats-Msg-Id", durable.stream)
 			}
 		}
 	}
@@ -282,7 +328,7 @@ func (c *Controller) preflightDurables() error {
 }
 
 func (c *Controller) Run(ctx context.Context) error {
-	if err := c.preflightDurables(); err != nil {
+	if err := c.validatePendingTransportIdentities(); err != nil {
 		return err
 	}
 	if _, err := c.nc.Subscribe(rpcSubject, c.handleRPC); err != nil {
@@ -336,6 +382,12 @@ func (c *Controller) Run(ctx context.Context) error {
 		return fmt.Errorf("subscribe command stream: %w", err)
 	}
 	defer func() { _ = commandSub.Close() }()
+	generation := c.runtimeState.Generation
+	if _, err := c.nc.Subscribe(lifecycleSubject, func(msg *nats.Msg) { c.handleLifecycleRequest(ctx, generation, msg) }); err != nil {
+		return fmt.Errorf("subscribe controller lifecycle: %w", err)
+	}
+	if err := c.nc.Flush(); err != nil { return err }
+	close(c.ready)
 	select {
 	case err := <-transportErrors:
 		return fmt.Errorf("durable transport failure: %w", err)
@@ -361,6 +413,9 @@ func transportErrorReporter(ctx context.Context, failures chan<- error) func(err
 }
 
 func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) error {
+	c.gate.RLock()
+	defer c.gate.RUnlock()
+	if c.closed { return errRetryableDelivery }
 	var event Event
 	if err := json.Unmarshal(delivery.Data, &event); err != nil {
 		return fmt.Errorf("decode durable event: %w", err)
@@ -393,6 +448,9 @@ func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) err
 }
 
 func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) error {
+	c.gate.RLock()
+	defer c.gate.RUnlock()
+	if c.closed { return errRetryableDelivery }
 	var command Command
 	if err := json.Unmarshal(delivery.Data, &command); err != nil {
 		return nil // malformed durable envelope cannot be retried usefully
@@ -406,14 +464,17 @@ func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) e
 	}
 	raw, err := c.store.ApplyCommand(command.ID, command.Payload)
 	if err != nil {
-		c.replyProtocolError(command.Reply, protocol.CodeInternal, err.Error())
-		return nil
+		// A failed transaction has no recorded outcome. Keep the delivery durable.
+		return fmt.Errorf("%w: %v", errRetryableDelivery, err)
 	}
 	c.replyTo(command.Reply, raw)
 	return nil
 }
 
 func (c *Controller) handleRPC(message *nats.Msg) {
+	c.gate.RLock()
+	defer c.gate.RUnlock()
+	if c.closed { return }
 	var request protocol.Request
 	if err := json.Unmarshal(message.Data, &request); err != nil {
 		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, "invalid Mnemo request envelope")
@@ -453,6 +514,12 @@ func (c *Controller) replyTo(subject string, payload json.RawMessage) {
 }
 
 func (c *Controller) Close() {
+	// The adapter stops subscriptions without joining an executing handler.
+	// Fence and join every store access before the owner can close SQLite.
+	c.gate.Lock()
+	if c.closed { c.gate.Unlock(); return }
+	c.closed = true
+	c.gate.Unlock()
 	if c.nc != nil {
 		c.nc.Close()
 	}

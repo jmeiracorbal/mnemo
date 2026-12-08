@@ -26,6 +26,7 @@ type Querier interface {
 	CountSessionObservationsByScope(ctx context.Context, arg CountSessionObservationsByScopeParams) (int64, error)
 	CountSessionProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountSessions(ctx context.Context) (int64, error)
+	DeleteObservationExtensionFields(ctx context.Context, observationID int64) error
 	DeleteObservationTagByName(ctx context.Context, tag string) error
 	DeleteObservationTags(ctx context.Context, observationID int64) error
 	DeleteProjectByID(ctx context.Context, id string) (int64, error)
@@ -40,8 +41,10 @@ type Querier interface {
 	FindObservationByHashAndProject(ctx context.Context, arg FindObservationByHashAndProjectParams) (int64, error)
 	FindObservationByTopic(ctx context.Context, arg FindObservationByTopicParams) (int64, error)
 	FindPromptBySyncID(ctx context.Context, syncID sql.NullString) (int64, error)
+	FindUniqueExtensionField(ctx context.Context, arg FindUniqueExtensionFieldParams) (int64, error)
 	GetExecutionSessionEndedAt(ctx context.Context, arg GetExecutionSessionEndedAtParams) (sql.NullString, error)
 	GetExecutionSessionID(ctx context.Context, arg GetExecutionSessionIDParams) (string, error)
+	GetExtensionSchema(ctx context.Context, arg GetExtensionSchemaParams) (string, error)
 	GetLiveObservation(ctx context.Context, id int64) (GetLiveObservationRow, error)
 	GetLiveObservationBySyncID(ctx context.Context, syncID sql.NullString) (GetLiveObservationBySyncIDRow, error)
 	GetObservation(ctx context.Context, id int64) (GetObservationRow, error)
@@ -57,8 +60,10 @@ type Querier interface {
 	ImportPrompt(ctx context.Context, arg ImportPromptParams) error
 	ImportSession(ctx context.Context, arg ImportSessionParams) (int64, error)
 	InsertExecutionSessionIfMissing(ctx context.Context, arg InsertExecutionSessionIfMissingParams) error
+	InsertExtensionSchema(ctx context.Context, arg InsertExtensionSchemaParams) error
 	InsertMCPInstanceSession(ctx context.Context, arg InsertMCPInstanceSessionParams) error
 	InsertObservation(ctx context.Context, arg InsertObservationParams) (int64, error)
+	InsertObservationExtensionField(ctx context.Context, arg InsertObservationExtensionFieldParams) error
 	InsertObservationTag(ctx context.Context, arg InsertObservationTagParams) error
 	InsertProcessedEvent(ctx context.Context, arg InsertProcessedEventParams) (int64, error)
 	InsertProcessedMCPCommand(ctx context.Context, arg InsertProcessedMCPCommandParams) error
@@ -66,7 +71,9 @@ type Querier interface {
 	InsertProvenanceContext(ctx context.Context, arg InsertProvenanceContextParams) (int64, error)
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
 	InsertSessionTag(ctx context.Context, arg InsertSessionTagParams) error
+	ListExtensionSchemas(ctx context.Context) ([]ExtensionSchema, error)
 	ListMemoryReviewCandidates(ctx context.Context, arg ListMemoryReviewCandidatesParams) ([]ListMemoryReviewCandidatesRow, error)
+	ListObservationExtensionFields(ctx context.Context, observationID int64) ([]ObservationExtensionField, error)
 	ListObservationIDsByTopic(ctx context.Context, arg ListObservationIDsByTopicParams) ([]int64, error)
 	ListObservationProjects(ctx context.Context) ([]string, error)
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)

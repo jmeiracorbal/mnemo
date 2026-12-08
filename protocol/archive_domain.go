@@ -15,6 +15,7 @@ type ArchiveSession struct {
 	Provenance *Provenance `json:"provenance,omitempty"`
 }
 type ArchiveObservation struct {
+	Extensions Extensions `json:"extensions,omitempty"`
 	Ref ResourceRef `json:"ref"`
 	SessionID string `json:"session_id"`
 	Type string `json:"type"`
@@ -42,6 +43,7 @@ type ArchivePrompt struct {
 	Provenance *Provenance `json:"provenance,omitempty"`
 }
 type ArchiveExportOutput struct {
+	ExtensionSchemas []ExtensionSchema `json:"extension_schemas,omitempty"`
 	Version string `json:"version"`
 	ExportedAt string `json:"exported_at"`
 	Sessions []ArchiveSession `json:"sessions"`

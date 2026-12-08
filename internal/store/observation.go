@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
@@ -47,6 +48,9 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 					return err
 				}
 				observationID = existingID
+				if p.Extensions!=nil {
+					if err:=replaceExtensions(context.Background(),q,existingID,sessionProject,p.Extensions,false);err!=nil { return err }
+				}
 				if len(p.Tags) > 0 {
 					if err := s.setTagsForObservationTx(tx, existingID, p.Tags); err != nil {
 						return err
@@ -59,6 +63,7 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 			}
 		}
 
+		if len(p.Extensions)==0 {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
 		existingID, err := q.FindDuplicateObservation(context.Background(), dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
@@ -75,6 +80,7 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 			return err
 		}
 
+		}
 		syncID := newSyncID("obs")
 		observationID, err = q.InsertObservation(context.Background(), dbgen.InsertObservationParams{
 			SyncID: sqlNullString(syncID), SessionID: p.SessionID, Type: p.Type, Title: title, Content: content,
@@ -83,6 +89,9 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 		})
 		if err != nil {
 			return err
+		}
+		if p.Extensions!=nil {
+			if err:=replaceExtensions(context.Background(),q,observationID,sessionProject,p.Extensions,false);err!=nil { return err }
 		}
 		if len(p.Tags) > 0 {
 			if err := s.setTagsForObservationTx(tx, observationID, p.Tags); err != nil {
@@ -128,10 +137,12 @@ func (s *Store) recentObservations(project, scope string, limit int, opts Contex
 	if err := s.attachObservationsProvenance(results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservations(results); err != nil {
-		return nil, err
+	if err := s.loadTagsForObservations(results); err != nil { return nil,err }
+	for i:=range results {
+		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		if err!=nil { return nil,err }
 	}
-	return results, nil
+	return results,nil
 }
 
 func (s *Store) GetObservation(id int64) (*Observation, error) {
@@ -145,10 +156,10 @@ func (s *Store) GetObservation(id int64) (*Observation, error) {
 	if err := s.attachObservationProvenance(&o, row.ProvenanceID); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservation(&o); err != nil {
-		return nil, err
-	}
-	return &o, nil
+	if err := s.loadTagsForObservation(&o); err != nil { return nil,err }
+	o.Extensions,err=readExtensions(context.Background(),s.q,o.ID,derefString(o.Project))
+	if err!=nil { return nil,err }
+	return &o,nil
 }
 
 func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observation, error) {
@@ -160,6 +171,9 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 			return err
 		}
 
+		if p.ExpectedRevision!=nil && (*p.ExpectedRevision<1 || obs.RevisionCount!=*p.ExpectedRevision) {
+			return &protocol.Error{Code:protocol.CodeConflict,Message:"observation revision does not match"}
+		}
 		typ := obs.Type
 		title := obs.Title
 		content := obs.Content
@@ -198,6 +212,9 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 			return err
 		}
 
+		if p.Extensions!=nil {
+			if err:=replaceExtensions(context.Background(),q,id,project,*p.Extensions,false);err!=nil { return err }
+		}
 		if p.Tags != nil {
 			if err := s.setTagsForObservationTx(tx, id, *p.Tags); err != nil {
 				return err
@@ -209,10 +226,10 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 	if err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservation(updated); err != nil {
-		return nil, err
-	}
-	return updated, nil
+	if err := s.loadTagsForObservation(updated); err != nil { return nil,err }
+	updated.Extensions,err=readExtensions(context.Background(),s.q,updated.ID,derefString(updated.Project))
+	if err!=nil { return nil,err }
+	return updated,nil
 }
 
 func (s *Store) DeleteObservation(id int64) error {
@@ -261,6 +278,8 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 		if err := s.attachTimelineEntryProvenance(&entry, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("timeline: before provenance: %w", err)
 		}
+		entry.Extensions,err=readExtensions(context.Background(),s.q,entry.ID,derefString(entry.Project))
+		if err!=nil { return nil,err }
 		beforeEntries = append(beforeEntries, entry)
 	}
 	for i, j := 0, len(beforeEntries)-1; i < j; i, j = i+1, j-1 {
@@ -285,6 +304,8 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 		if err := s.attachTimelineEntryProvenance(&entry, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("timeline: after provenance: %w", err)
 		}
+		entry.Extensions,err=readExtensions(context.Background(),s.q,entry.ID,derefString(entry.Project))
+		if err!=nil { return nil,err }
 		afterEntries = append(afterEntries, entry)
 	}
 
@@ -315,12 +336,14 @@ func (s *Store) Search(query string, opts SearchOptions) ([]SearchResult, error)
 }
 
 func (s *Store) searchByFilter(opts SearchOptions, limit int) ([]SearchResult, error) {
+	filters,err:=extensionFilterJSON(context.Background(),s.q,opts)
+	if err!=nil { return nil,err }
 	tags := normalizeTagList(opts.Tags)
 	rows, err := s.q.SearchObservationsByFilter(context.Background(), dbgen.SearchObservationsByFilterParams{
 		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)),
 		Type:           opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
-		ResultLimit: int64(limit),
+		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
@@ -337,17 +360,23 @@ func (s *Store) searchByFilter(opts SearchOptions, limit int) ([]SearchResult, e
 	if err := s.loadTagsForSearchResults(results); err != nil {
 		return nil, err
 	}
-	return results, nil
+	for i:=range results {
+		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		if err!=nil { return nil,err }
+	}
+	return results,nil
 }
 
 func (s *Store) searchFTS(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
+	filters,err:=extensionFilterJSON(context.Background(),s.q,opts)
+	if err!=nil { return nil,err }
 	ftsQuery := sanitizeFTS(query)
 	tags := normalizeTagList(opts.Tags)
 	rows, err := s.q.SearchObservationsFTS(context.Background(), dbgen.SearchObservationsFTSParams{
 		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)), FtsQuery: ftsQuery,
 		Type: opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
-		ResultLimit: int64(limit),
+		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
@@ -364,7 +393,11 @@ func (s *Store) searchFTS(query string, opts SearchOptions, limit int) ([]Search
 	if err := s.loadTagsForSearchResults(results); err != nil {
 		return nil, err
 	}
-	return results, nil
+	for i:=range results {
+		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		if err!=nil { return nil,err }
+	}
+	return results,nil
 }
 
 func (s *Store) AddPrompt(p AddPromptParams) (int64, error) {

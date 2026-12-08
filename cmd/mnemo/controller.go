@@ -4,52 +4,20 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
-	"github.com/jmeiracorbal/mnemo/v2/internal/procstate"
-	"github.com/jmeiracorbal/mnemo/v2/internal/sessionreaper"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 )
 
-// runController is the installation-owned singleton service. It is never
-// started by an MCP runtime.
-func runController(s *store.Store) error {
-	if len(os.Args) < 3 || os.Args[2] != "serve" {
-		return fmt.Errorf("usage: mnemo controller serve")
-	}
-	cfg, err := events.LoadConfig(s.DataDir())
-	if err != nil {
-		return err
-	}
-	controller, err := events.NewController(cfg, s)
-	if err != nil {
-		return err
-	}
-	defer controller.Close()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go sessionreaper.Reaper{
-		Store:    s,
-		Alive: func(pid int) bool {
-			return events.UpgradeMaintenance(cfg) || procstate.Alive(pid)
-		},
-		Interval: orphanedSessionSweepInterval,
-		Log:      os.Stderr,
-	}.Run(ctx)
-	return controller.Run(ctx)
-}
-
-// runControllerPreflight is a read-only verification that is safe to run
-// against the previous binary's live JetStream before the installer replaces it.
+// runControllerPreflight checks the live controller owned by the installed
+// binary before the installer replaces it.
 func runControllerPreflight() error {
 	storeConfig, err := store.DefaultConfig()
 	if err != nil {
 		return err
 	}
-	cfg, err := events.LoadConfig(storeConfig.DataDir)
+	cfg, err := events.LoadActiveConfig(storeConfig.DataDir)
 	if err != nil {
 		return err
 	}
@@ -65,15 +33,14 @@ func runControllerVerify() error {
 	if err != nil {
 		return err
 	}
-	cfg, err := events.LoadConfig(storeConfig.DataDir)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var lastErr error
 	for {
-		if err := events.VerifyUpgrade(ctx, cfg); err == nil {
+		cfg, loadErr := events.LoadActiveConfig(storeConfig.DataDir)
+		if loadErr != nil {
+			lastErr = loadErr
+		} else if err := events.VerifyUpgrade(ctx, cfg); err == nil {
 			// When SQLite can be restored, legitimate user events remain queued
 			// until commit. Re-test durable processing after a short stability
 			// observation; do not require the deliberately deferred queue to drain.

@@ -53,6 +53,7 @@ WHERE o.normalized_hash = sqlc.arg('normalized_hash')
   AND o.type = sqlc.arg('type')
   AND o.title = sqlc.arg('title')
   AND o.is_deleted = 0
+  AND NOT EXISTS (SELECT 1 FROM observation_extension_fields e WHERE e.observation_id = o.id)
   AND datetime(o.created_at) >= datetime('now', sqlc.arg('window'))
 ORDER BY o.id DESC LIMIT 1;
 

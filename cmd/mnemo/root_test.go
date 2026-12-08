@@ -13,7 +13,7 @@ func TestRootCommandContainsEveryMenuCommand(t *testing.T) {
 
 	want := []string{
 		"mcp", "search", "get", "context", "session", "stats", "export", "import",
-		"projects", "memories", "doctor", "db", "update", "setup", "init", "install-instructions",
+		"projects", "memories", "extensions", "doctor", "db", "update", "setup", "init", "install-instructions",
 		"migrate", "json", "json-merge", "extract-transcript", "version",
 	}
 	for _, name := range want {
@@ -27,6 +27,8 @@ func TestRootCommandNestedMenu(t *testing.T) {
 	root := newRootCommand()
 	checks := map[string][]string{
 		"db":       {"migrate"},
+		"controller": {"serve", "status", "start", "stop", "restart"},
+		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
 		"projects": {"list", "merge", "rename"},
 		"memories": {"review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
