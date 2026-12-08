@@ -23,6 +23,12 @@ type ExecutionSession struct {
 	CreatedAt    string `json:"created_at"`
 }
 
+type ExtensionSchema struct {
+	Namespace  string `json:"namespace"`
+	Version    int64  `json:"version"`
+	Definition string `json:"definition"`
+}
+
 type McpClient struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -58,6 +64,16 @@ type Observation struct {
 	UpdatedAt      string         `json:"updated_at"`
 	IsDeleted      int64          `json:"is_deleted"`
 	ProvenanceID   sql.NullInt64  `json:"provenance_id"`
+}
+
+type ObservationExtensionField struct {
+	ObservationID int64  `json:"observation_id"`
+	Namespace     string `json:"namespace"`
+	Version       int64  `json:"version"`
+	FieldName     string `json:"field_name"`
+	FieldValue    string `json:"field_value"`
+	IsIndexed     int64  `json:"is_indexed"`
+	IsUnique      int64  `json:"is_unique"`
 }
 
 type ObservationReview struct {

@@ -373,19 +373,31 @@ WHERE o.is_deleted = 0
       HAVING COUNT(DISTINCT ot.tag) = ?6
     )
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(?8) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version = json_extract(f.value, '$.version')
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND e.field_value = json_extract(f.value, '$.value')
+    )
+  )
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
-LIMIT ?8
+LIMIT ?9
 `
 
 type SearchObservationsByFilterParams struct {
-	PreferTagsJson interface{} `json:"prefer_tags_json"`
-	Type           interface{} `json:"type"`
-	Project        interface{} `json:"project"`
-	Scope          interface{} `json:"scope"`
-	TopicKey       interface{} `json:"topic_key"`
-	TagCount       interface{} `json:"tag_count"`
-	TagsJson       interface{} `json:"tags_json"`
-	ResultLimit    int64       `json:"result_limit"`
+	PreferTagsJson       interface{} `json:"prefer_tags_json"`
+	Type                 interface{} `json:"type"`
+	Project              interface{} `json:"project"`
+	Scope                interface{} `json:"scope"`
+	TopicKey             interface{} `json:"topic_key"`
+	TagCount             interface{} `json:"tag_count"`
+	TagsJson             interface{} `json:"tags_json"`
+	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
+	ResultLimit          int64       `json:"result_limit"`
 }
 
 type SearchObservationsByFilterRow struct {
@@ -418,6 +430,7 @@ func (q *Queries) SearchObservationsByFilter(ctx context.Context, arg SearchObse
 		arg.TopicKey,
 		arg.TagCount,
 		arg.TagsJson,
+		arg.ExtensionFiltersJson,
 		arg.ResultLimit,
 	)
 	if err != nil {
@@ -484,20 +497,32 @@ WHERE o.is_deleted = 0
       HAVING COUNT(DISTINCT ot.tag) = ?7
     )
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(?9) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version = json_extract(f.value, '$.version')
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND e.field_value = json_extract(f.value, '$.value')
+    )
+  )
 ORDER BY relevance
-LIMIT ?9
+LIMIT ?10
 `
 
 type SearchObservationsFTSParams struct {
-	PreferTagsJson interface{} `json:"prefer_tags_json"`
-	FtsQuery       interface{} `json:"fts_query"`
-	Type           interface{} `json:"type"`
-	Project        interface{} `json:"project"`
-	Scope          interface{} `json:"scope"`
-	TopicKey       interface{} `json:"topic_key"`
-	TagCount       interface{} `json:"tag_count"`
-	TagsJson       interface{} `json:"tags_json"`
-	ResultLimit    int64       `json:"result_limit"`
+	PreferTagsJson       interface{} `json:"prefer_tags_json"`
+	FtsQuery             interface{} `json:"fts_query"`
+	Type                 interface{} `json:"type"`
+	Project              interface{} `json:"project"`
+	Scope                interface{} `json:"scope"`
+	TopicKey             interface{} `json:"topic_key"`
+	TagCount             interface{} `json:"tag_count"`
+	TagsJson             interface{} `json:"tags_json"`
+	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
+	ResultLimit          int64       `json:"result_limit"`
 }
 
 type SearchObservationsFTSRow struct {
@@ -531,6 +556,7 @@ func (q *Queries) SearchObservationsFTS(ctx context.Context, arg SearchObservati
 		arg.TopicKey,
 		arg.TagCount,
 		arg.TagsJson,
+		arg.ExtensionFiltersJson,
 		arg.ResultLimit,
 	)
 	if err != nil {
