@@ -11,7 +11,9 @@ import (
 
 type Querier interface {
 	BindExecutionSessionKey(ctx context.Context, arg BindExecutionSessionKeyParams) error
+	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
 	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error
+	CompleteProcessedMCPCommand(ctx context.Context, arg CompleteProcessedMCPCommandParams) (int64, error)
 	CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) error
 	CopySessionTag(ctx context.Context, arg CopySessionTagParams) error
 	CountLiveObservations(ctx context.Context) (int64, error)
@@ -66,7 +68,6 @@ type Querier interface {
 	InsertObservationExtensionField(ctx context.Context, arg InsertObservationExtensionFieldParams) error
 	InsertObservationTag(ctx context.Context, arg InsertObservationTagParams) error
 	InsertProcessedEvent(ctx context.Context, arg InsertProcessedEventParams) (int64, error)
-	InsertProcessedMCPCommand(ctx context.Context, arg InsertProcessedMCPCommandParams) error
 	InsertPrompt(ctx context.Context, arg InsertPromptParams) (int64, error)
 	InsertProvenanceContext(ctx context.Context, arg InsertProvenanceContextParams) (int64, error)
 	InsertSession(ctx context.Context, arg InsertSessionParams) error

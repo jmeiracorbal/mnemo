@@ -146,8 +146,21 @@ func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {
 // then retry through the public client. This exercises a genuinely lost reply
 // while the second JetStream delivery uses a distinct transport message ID.
 func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
-	memory, api, cfg := newProtocolFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	root := t.TempDir()
+	memory, err := store.New(store.FallbackConfig(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = memory.Close() })
+	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n", freePort(t))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := events.LoadConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stopController := startProtocolController(t, root, memory, cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	input := protocol.ObservationCreateInput{
 		ProjectID: "project-lost-reply", Type: "instruction", Mode: protocol.CreateStrict,
@@ -171,7 +184,11 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = bus.Close() }()
+	defer func() {
+		if bus != nil {
+			_ = bus.Close()
+		}
+	}()
 	if err := bus.Publish(ctx, goevents.Event{ID: command.ID, Topic: "mnemo.commands", Data: encoded}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +204,20 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 		case <-time.After(30 * time.Millisecond):
 		}
 	}
+	// Stop the actual controller and reopen the database before retrying.
+	if err := bus.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bus = nil
+	stopController()
+	if err := memory.Close(); err != nil {
+		t.Fatal(err)
+	}
+	memory, err = store.New(store.FallbackConfig(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, _ := startProtocolController(t, root, memory, cfg)
 	recovered, err := api.Create(ctx, request.RequestID, input)
 	if err != nil {
 		t.Fatalf("retry after missing response: %v", err)
