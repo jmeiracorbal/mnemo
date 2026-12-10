@@ -48,12 +48,20 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	defer func() {
+		if err := first.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	}()
 	second, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer second.Close()
+	defer func() {
+		if err := second.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	}()
 	input := protocol.ObservationCreateInput{
 		Mode: protocol.CreateStrict, ProjectID: "strict-project", Type: "asset",
 		TopicKey: "Asset/One", Title: "original", Content: "original content", Tags: []string{"original-tag"},
@@ -123,7 +131,11 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	}()
 	for i, r := range results {
 		replayed, err := reopened.ApplyCommand("replayed-delivery", payloads[i])
 		if err != nil || string(replayed) != string(r.raw) {
@@ -166,7 +178,11 @@ func TestStrictCreationScopeAndConsolidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	}()
 	create := func(id string, input protocol.ObservationCreateInput) protocol.Response {
 		return strictResponse(t, s, id, mustPublicRequest(t, protocol.OperationObservationCreate, id, input))
 	}
