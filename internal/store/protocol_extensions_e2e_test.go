@@ -173,3 +173,112 @@ func TestPublicExtensionsArchiveAndNativeReferences(t *testing.T) {
 	_,err=destination.Import(ctx,"conflicting-archive",protocol.ArchiveImportInput{Archive:archive})
 	extensionCode(t,err,protocol.CodeConflict)
 }
+
+func TestPublicExtensionFiltersAcrossVersions(t *testing.T) {
+	const definitions = `[[extensions.records]]
+version = 1
+[extensions.records.fields.status]
+kind = "string"
+indexed = true
+[extensions.records.fields.parent]
+kind = "reference"
+indexed = true
+[extensions.records.fields.private_note]
+kind = "string"
+[[extensions.records]]
+version = 2
+[extensions.records.fields.status]
+kind = "string"
+indexed = true
+[extensions.records.fields.parent]
+kind = "reference"
+indexed = true
+[extensions.records.fields.private_note]
+kind = "string"
+[extensions.records.fields.priority]
+kind = "integer"
+indexed = true
+`
+	_, api, _ := newProtocolFixtureWithConfig(t, definitions)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	parent, err := api.Create(ctx, "parent-record", protocol.ObservationCreateInput{
+		ProjectID: "records", Type: "note", Title: "Parent", Content: "Parent record",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawParent, err := json.Marshal(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(id string, version int64, status string, priority bool) protocol.ResourceRef {
+		t.Helper()
+		fields := map[string]json.RawMessage{
+			"status": json.RawMessage(status), "parent": rawParent,
+			"private_note": json.RawMessage(`"internal"`),
+		}
+		if priority {
+			fields["priority"] = json.RawMessage("9007199254740993")
+		}
+		ref, err := api.Create(ctx, id, protocol.ObservationCreateInput{
+			ProjectID: "records", Type: "asset", Title: id, Content: "Searchable inventory record",
+			Extensions: protocol.Extensions{"records": {Version: version, Fields: fields}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	first := create("first-record", 1, `"open"`, false)
+	second := create("second-record", 2, `"open"`, true)
+	create("closed-record", 2, `"closed"`, false)
+
+	status := protocol.ExtensionFilter{Namespace: "records", Field: "status", Value: json.RawMessage(`"open"`)}
+	priority := protocol.ExtensionFilter{Namespace: "records", Field: "priority", Value: json.RawMessage("9007199254740993")}
+	parentFilter := protocol.ExtensionFilter{Namespace: "records", Field: "parent", Value: rawParent}
+	check := func(query string, filters []protocol.ExtensionFilter, want ...protocol.ResourceRef) {
+		t.Helper()
+		matches, err := api.Search(ctx, protocol.ObservationSearchInput{
+			ProjectID: "records", Query: query, ExtensionFilters: filters,
+		})
+		if err != nil || len(matches) != len(want) {
+			t.Fatalf("query %q: %+v %v", query, matches, err)
+		}
+		expected := make(map[protocol.ResourceRef]bool, len(want))
+		for _, ref := range want {
+			expected[ref] = true
+		}
+		for _, match := range matches {
+			if !expected[match.Observation.Ref] {
+				t.Fatalf("unexpected or duplicate reference: %v", match.Observation.Ref)
+			}
+			delete(expected, match.Observation.Ref)
+		}
+	}
+	for _, query := range []string{"", "inventory"} {
+		check(query, []protocol.ExtensionFilter{status}, first, second)
+		exact := status
+		exact.Version = 1
+		check(query, []protocol.ExtensionFilter{exact}, first)
+		exact.Version = 2
+		check(query, []protocol.ExtensionFilter{exact}, second)
+		check(query, []protocol.ExtensionFilter{priority}, second)
+		check(query, []protocol.ExtensionFilter{status, priority, parentFilter}, second)
+	}
+	for _, invalid := range []protocol.ExtensionFilter{
+		{Namespace: "records", Field: "private_note", Value: json.RawMessage(`"internal"`)},
+		{Namespace: "records", Field: "missing", Value: json.RawMessage("true")},
+		{Namespace: "records", Field: "priority", Value: json.RawMessage(`"2"`)},
+		{Namespace: "records", Version: 1, Field: "priority", Value: json.RawMessage("2")},
+		{Namespace: "records", Version: -1, Field: "status", Value: json.RawMessage(`"open"`)},
+		{Namespace: "records", Version: 3, Field: "status", Value: json.RawMessage(`"open"`)},
+	} {
+		_, err := api.Search(ctx, protocol.ObservationSearchInput{ProjectID: "records", ExtensionFilters: []protocol.ExtensionFilter{invalid}})
+		extensionCode(t, err, protocol.CodeInvalidRequest)
+	}
+	_, err = api.Search(ctx, protocol.ObservationSearchInput{ExtensionFilters: []protocol.ExtensionFilter{parentFilter}})
+	extensionCode(t, err, protocol.CodeInvalidRequest)
+	_, err = api.Search(ctx, protocol.ObservationSearchInput{ProjectID: "other", ExtensionFilters: []protocol.ExtensionFilter{parentFilter}})
+	extensionCode(t, err, protocol.CodeProjectMismatch)
+}

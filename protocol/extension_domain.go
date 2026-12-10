@@ -42,9 +42,11 @@ type Extension struct {
 
 type Extensions map[string]Extension
 
+// ExtensionFilter selects an indexed field. Version zero (omitted) selects
+// every registered version containing the same compatible field definition.
 type ExtensionFilter struct {
 	Namespace string `json:"namespace"`
-	Version int64 `json:"version"`
+	Version int64 `json:"version,omitempty"`
 	Field string `json:"field"`
 	Value json.RawMessage `json:"value"`
 }
@@ -160,7 +162,7 @@ func (s ExtensionSchema) Normalize(ext Extension) (Extension,error) {
 }
 
 func (s ExtensionSchema) NormalizeFilter(filter ExtensionFilter) (json.RawMessage,error) {
-	if filter.Namespace!=s.Namespace||filter.Version!=s.Version {
+	if filter.Namespace != s.Namespace || (filter.Version != 0 && filter.Version != s.Version) {
 		return nil,extensionError("filter must identify the registered schema version")
 	}
 	field,ok:=s.Fields[filter.Field]

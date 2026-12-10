@@ -232,27 +232,69 @@ func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string
 }
 
 type storedExtensionFilter struct {
-	Namespace string `json:"namespace"`
-	Version int64 `json:"version"`
-	Field string `json:"field"`
-	Value string `json:"value"`
+	Namespace string  `json:"namespace"`
+	Versions  []int64 `json:"versions"`
+	Field     string  `json:"field"`
+	Value     string  `json:"value"`
 }
 
-func extensionFilterJSON(ctx context.Context,q *dbgen.Queries,opts SearchOptions)(string,error){
-	filters:=make([]storedExtensionFilter,0,len(opts.ExtensionFilters))
-	for _,filter:=range opts.ExtensionFilters {
-		schema,err:=getExtensionSchema(ctx,q,filter.Namespace,filter.Version)
-		if err!=nil { return "",err }
-		raw,err:=schema.NormalizeFilter(filter)
-		if err!=nil { return "",err }
-		field:=schema.Fields[filter.Field]
-		if field.Kind==protocol.FieldReference && opts.Project=="" {
-			return "",&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"reference filters require an explicit project"}
-		}
-		value,err:=storedExtensionValue(ctx,q,opts.Project,field,raw,true)
-		if err!=nil { return "",err }
-		filters=append(filters,storedExtensionFilter{Namespace:filter.Namespace,Version:filter.Version,Field:filter.Field,Value:value})
+// resolveExtensionFilter selects compatible registered definitions without
+// changing historical observations. Missing fields are excluded, not coerced.
+func resolveExtensionFilter(schemas []protocol.ExtensionSchema, filter protocol.ExtensionFilter) ([]int64, protocol.ExtensionField, error) {
+	var versions []int64
+	var definition protocol.ExtensionField
+	if filter.Version < 0 {
+		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter version must be nonnegative"}
 	}
-	data,err:=json.Marshal(filters)
-	return string(data),err
+	for _, schema := range schemas {
+		if schema.Namespace != filter.Namespace || (filter.Version != 0 && schema.Version != filter.Version) {
+			continue
+		}
+		field, ok := schema.Fields[filter.Field]
+		if !ok {
+			continue
+		}
+		if !field.Indexed {
+			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter field is not indexed"}
+		}
+		if len(versions) != 0 && field != definition {
+			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "incompatible extension filter field definitions"}
+		}
+		definition = field
+		versions = append(versions, schema.Version)
+	}
+	if len(versions) == 0 {
+		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter requires a registered indexed field"}
+	}
+	return versions, definition, nil
+}
+
+func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptions) (string, error) {
+	filters := make([]storedExtensionFilter, 0, len(opts.ExtensionFilters))
+	if len(opts.ExtensionFilters) != 0 {
+		schemas, err := listExtensionSchemas(ctx, q)
+		if err != nil {
+			return "", err
+		}
+		for _, filter := range opts.ExtensionFilters {
+			versions, field, err := resolveExtensionFilter(schemas, filter)
+			if err != nil {
+				return "", err
+			}
+			raw, err := field.Normalize(filter.Value)
+			if err != nil {
+				return "", err
+			}
+			if field.Kind == protocol.FieldReference && opts.Project == "" {
+				return "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "reference filters require an explicit project"}
+			}
+			value, err := storedExtensionValue(ctx, q, opts.Project, field, raw, true)
+			if err != nil {
+				return "", err
+			}
+			filters = append(filters, storedExtensionFilter{Namespace: filter.Namespace, Versions: versions, Field: filter.Field, Value: value})
+		}
+	}
+	data, err := json.Marshal(filters)
+	return string(data), err
 }

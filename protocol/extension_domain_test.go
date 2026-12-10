@@ -61,4 +61,7 @@ func TestExtensionRequiredFieldsAndIndexedFilters(t *testing.T) {
 		t.Fatal("unindexed filter accepted")
 	}
 	if _,err:=s.NormalizeFilter(ExtensionFilter{Namespace:s.Namespace,Version:1,Field:"serial",Value:json.RawMessage(`"ABC"`)});err!=nil { t.Fatal(err) }
+	if _, err := s.NormalizeFilter(ExtensionFilter{Namespace: s.Namespace, Field: "serial", Value: json.RawMessage(`"ABC"`)}); err != nil {
+		t.Fatal(err)
+	}
 }
