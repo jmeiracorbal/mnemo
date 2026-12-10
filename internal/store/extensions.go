@@ -235,7 +235,9 @@ type storedExtensionFilter struct {
 	Namespace string  `json:"namespace"`
 	Versions  []int64 `json:"versions"`
 	Field     string  `json:"field"`
-	Value     string  `json:"value"`
+	Kind protocol.FieldKind `json:"kind"`
+	Values []string `json:"values"`
+	Comparisons []int `json:"comparisons"`
 }
 
 // resolveExtensionFilter selects compatible registered definitions without
@@ -281,20 +283,67 @@ func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptio
 			if err != nil {
 				return "", err
 			}
-			raw, err := field.Normalize(filter.Value)
+			resolved, err := normalizeStoredExtensionFilter(ctx, q, opts.Project, filter, versions, field)
 			if err != nil {
 				return "", err
 			}
-			if field.Kind == protocol.FieldReference && opts.Project == "" {
-				return "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "reference filters require an explicit project"}
-			}
-			value, err := storedExtensionValue(ctx, q, opts.Project, field, raw, true)
-			if err != nil {
-				return "", err
-			}
-			filters = append(filters, storedExtensionFilter{Namespace: filter.Namespace, Versions: versions, Field: filter.Field, Value: value})
+			filters = append(filters, resolved)
 		}
 	}
 	data, err := json.Marshal(filters)
 	return string(data), err
+}
+
+func normalizeStoredExtensionFilter(ctx context.Context, q *dbgen.Queries, project string, filter protocol.ExtensionFilter, versions []int64, field protocol.ExtensionField) (storedExtensionFilter, error) {
+	out := storedExtensionFilter{
+		Namespace: filter.Namespace, Versions: versions, Field: filter.Field, Kind: field.Kind,
+		Values: make([]string, 0), Comparisons: make([]int, 0),
+	}
+	invalid := func(message string) (storedExtensionFilter, error) {
+		return out, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: message}
+	}
+	var rawValues []json.RawMessage
+	switch filter.Operator {
+	case protocol.FilterIn:
+		if len(filter.Value) != 0 || len(filter.Values) == 0 || len(filter.Values) > 100 {
+			return invalid("in requires 1 to 100 values and no value")
+		}
+		rawValues = filter.Values
+	case "", protocol.FilterEqual, protocol.FilterGreater, protocol.FilterGreaterEqual, protocol.FilterLess, protocol.FilterLessEqual:
+		if len(filter.Value) == 0 || len(filter.Values) != 0 {
+			return invalid("operator requires exactly one value")
+		}
+		rawValues = []json.RawMessage{filter.Value}
+		switch filter.Operator {
+		case protocol.FilterGreater:
+			out.Comparisons = []int{1}
+		case protocol.FilterGreaterEqual:
+			out.Comparisons = []int{0, 1}
+		case protocol.FilterLess:
+			out.Comparisons = []int{-1}
+		case protocol.FilterLessEqual:
+			out.Comparisons = []int{-1, 0}
+		}
+	default:
+		return invalid("unsupported extension filter operator")
+	}
+	if len(out.Comparisons) != 0 && field.Kind != protocol.FieldInteger && field.Kind != protocol.FieldNumber && field.Kind != protocol.FieldString {
+		return invalid("ordered comparisons require an integer, number or string field")
+	}
+	if field.Kind == protocol.FieldReference && project == "" {
+		return invalid("reference filters require an explicit project")
+	}
+	for _, raw := range rawValues {
+		normalized, err := field.Normalize(raw)
+		if err != nil {
+			return out, err
+		}
+		value, err := storedExtensionValue(ctx, q, project, field, normalized, true)
+		if err != nil {
+			return out, err
+		}
+		out.Values = append(out.Values, value)
+	}
+	sort.Strings(out.Values)
+	return out, nil
 }

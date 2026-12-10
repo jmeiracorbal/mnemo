@@ -1,5 +1,29 @@
 package protocol
 
+// ObservationListInput enumerates live observations without textual ranking.
+// The fixed order is created_at DESC, stable observation identity DESC.
+// Temporal bounds use RFC3339 instants: from is inclusive, before exclusive.
+type ObservationListInput struct {
+	ProjectID string `json:"project_id,omitempty"`
+	Type string `json:"type,omitempty"`
+	Scope string `json:"scope,omitempty"`
+	TopicKey string `json:"topic_key,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	ExtensionFilters []ExtensionFilter `json:"extension_filters,omitempty"`
+	CreatedFrom string `json:"created_from,omitempty"`
+	CreatedBefore string `json:"created_before,omitempty"`
+	UpdatedFrom string `json:"updated_from,omitempty"`
+	UpdatedBefore string `json:"updated_before,omitempty"`
+	Limit int `json:"limit,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+type ObservationListOutput struct {
+	Observations []Observation `json:"observations"`
+	TotalCount int64 `json:"total_count"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 // ObservationSearchInput scopes a search to a Mnemo project when ProjectID is
 // present; an omitted project explicitly requests an installation-wide search.
 type ObservationSearchInput struct {

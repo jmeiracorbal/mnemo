@@ -1,0 +1,164 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
+
+// pageCursor is an opaque continuation position, not an authorization token.
+type pageCursor struct {
+	Query string `json:"query"`
+	Created string `json:"created"`
+	SyncID string `json:"sync_id"`
+}
+
+func invalidPage(message string) error {
+	return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: message}
+}
+
+func normalizePageTimes(from, before *string) error {
+	var bounds [2]time.Time
+	for i, value := range []*string{from, before} {
+		if *value == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, *value)
+		if err != nil {
+			return invalidPage("temporal bounds must use RFC3339")
+		}
+		bounds[i] = t
+		*value = t.UTC().Format(time.RFC3339Nano)
+	}
+	if *from != "" && *before != "" && !bounds[0].Before(bounds[1]) {
+		return invalidPage("temporal from must precede before")
+	}
+	return nil
+}
+
+// ListObservationPage reads the count, identities and complete observations
+// from one SQLite snapshot. The next request obtains a fresh snapshot.
+func (s *Store) ListObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
+	var out protocol.ObservationListOutput
+	if input.Scope != "" && input.Scope != "project" && input.Scope != "personal" {
+		return out, invalidPage("invalid observation scope")
+	}
+	if input.Limit < 0 || input.Limit > s.cfg.MaxSearchResults {
+		return out, invalidPage(fmt.Sprintf("limit must be between 1 and %d", s.cfg.MaxSearchResults))
+	}
+	if input.Limit == 0 {
+		input.Limit = min(10, s.cfg.MaxSearchResults)
+	}
+	if input.Limit < 1 {
+		return out, fmt.Errorf("invalid store page limit")
+	}
+	if err := normalizePageTimes(&input.CreatedFrom, &input.CreatedBefore); err != nil {
+		return out, err
+	}
+	if err := normalizePageTimes(&input.UpdatedFrom, &input.UpdatedBefore); err != nil {
+		return out, err
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	reader := *s
+	reader.q = s.q.WithTx(tx)
+	out, err = reader.readObservationPage(ctx, input)
+	if err != nil {
+		return out, err
+	}
+	if err := tx.Commit(); err != nil {
+		return protocol.ObservationListOutput{}, err
+	}
+	return out, nil
+}
+
+func (s *Store) readObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
+	out := protocol.ObservationListOutput{Observations: make([]protocol.Observation, 0)}
+	filters, err := extensionFilterJSON(ctx, s.q, SearchOptions{Project: input.ProjectID, ExtensionFilters: input.ExtensionFilters})
+	if err != nil {
+		return out, err
+	}
+	cursorToken := input.Cursor
+	input.Cursor = ""
+	input.Tags = normalizeTagList(input.Tags)
+	input.ExtensionFilters = nil
+	queryJSON, err := json.Marshal(struct {
+		Input protocol.ObservationListInput `json:"input"`
+		Filters string `json:"filters"`
+		Order string `json:"order"`
+	}{Input: input, Filters: filters, Order: "created_at_desc_sync_id_desc_v1"})
+	if err != nil {
+		return out, err
+	}
+	digest := sha256.Sum256(queryJSON)
+	query := hex.EncodeToString(digest[:])
+	var cursor pageCursor
+	if cursorToken != "" {
+		if len(cursorToken) > 2048 {
+			return out, invalidPage("invalid cursor")
+		}
+		raw, err := base64.RawURLEncoding.Strict().DecodeString(cursorToken)
+		if err != nil || json.Unmarshal(raw, &cursor) != nil || cursor.Query != query || cursor.Created == "" || cursor.SyncID == "" {
+			return out, invalidPage("invalid cursor or cursor belongs to a different query")
+		}
+	}
+	pageJSON, err := s.q.ListObservationPage(ctx, dbgen.ListObservationPageParams{
+		Project: input.ProjectID, Type: input.Type, Scope: input.Scope, TopicKey: input.TopicKey,
+		CreatedFrom: input.CreatedFrom, CreatedBefore: input.CreatedBefore,
+		UpdatedFrom: input.UpdatedFrom, UpdatedBefore: input.UpdatedBefore,
+		TagCount: len(input.Tags), TagsJson: jsonStrings(input.Tags),
+		ExtensionFiltersJson: filters, CursorCreated: cursor.Created, CursorSync: cursor.SyncID,
+		ResultLimit: int64(input.Limit + 1),
+	})
+	if err != nil {
+		return out, err
+	}
+	var page struct {
+		IDs []int64 `json:"ids"`
+		TotalCount int64 `json:"total_count"`
+	}
+	if err := json.Unmarshal([]byte(pageJSON), &page); err != nil {
+		return out, err
+	}
+	out.TotalCount = page.TotalCount
+	hasMore := len(page.IDs) > input.Limit
+	if hasMore {
+		page.IDs = page.IDs[:input.Limit]
+	}
+	for _, id := range page.IDs {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		item, err := s.GetObservation(id)
+		if err != nil {
+			return out, err
+		}
+		if item.Project == nil {
+			return out, fmt.Errorf("observation without project")
+		}
+		ref, err := protocol.NewObservationRef(*item.Project, item.SyncID)
+		if err != nil {
+			return out, err
+		}
+		out.Observations = append(out.Observations, projectObservation(ref, item))
+		if hasMore && len(out.Observations) == len(page.IDs) {
+			raw, err := json.Marshal(pageCursor{Query: query, Created: item.CreatedAt, SyncID: item.SyncID})
+			if err != nil {
+				return out, err
+			}
+			out.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
+		}
+	}
+	return out, nil
+}

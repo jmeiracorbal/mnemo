@@ -28,6 +28,7 @@ const (
 	OperationObservationCreate Operation = "observation.create"
 	OperationObservationGet Operation = "observation.get"
 	OperationObservationSearch Operation = "observation.search"
+	OperationObservationList Operation = "observation.list"
 	OperationObservationUpdate Operation = "observation.update"
 	OperationObservationDelete Operation = "observation.delete"
 	OperationObservationTimeline Operation = "observation.timeline"
@@ -69,6 +70,7 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationObservationCreate, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationObservationGet, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationObservationSearch, Kind: KindQuery, RequiresPayload: true},
+	{Name: OperationObservationList, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationObservationUpdate, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationObservationDelete, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationObservationTimeline, Kind: KindQuery, RequiresPayload: true},

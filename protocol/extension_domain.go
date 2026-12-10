@@ -48,8 +48,22 @@ type ExtensionFilter struct {
 	Namespace string `json:"namespace"`
 	Version int64 `json:"version,omitempty"`
 	Field string `json:"field"`
-	Value json.RawMessage `json:"value"`
+	Operator FilterOperator `json:"operator,omitempty"`
+	Value json.RawMessage `json:"value,omitempty"`
+	Values []json.RawMessage `json:"values,omitempty"`
 }
+
+// FilterOperator specifies typed equality, membership or ordering.
+type FilterOperator string
+
+const (
+	FilterEqual FilterOperator = "eq"
+	FilterIn FilterOperator = "in"
+	FilterGreater FilterOperator = "gt"
+	FilterGreaterEqual FilterOperator = "gte"
+	FilterLess FilterOperator = "lt"
+	FilterLessEqual FilterOperator = "lte"
+)
 
 type ExtensionSchemaListOutput struct {
 	Schemas []ExtensionSchema `json:"schemas"`
@@ -161,7 +175,11 @@ func (s ExtensionSchema) Normalize(ext Extension) (Extension,error) {
 	return out,nil
 }
 
+// NormalizeFilter normalizes a single equality filter against this schema.
 func (s ExtensionSchema) NormalizeFilter(filter ExtensionFilter) (json.RawMessage,error) {
+	if (filter.Operator != "" && filter.Operator != FilterEqual) || len(filter.Values) != 0 {
+		return nil, extensionError("expected a single equality filter")
+	}
 	if filter.Namespace != s.Namespace || (filter.Version != 0 && filter.Version != s.Version) {
 		return nil,extensionError("filter must identify the registered schema version")
 	}

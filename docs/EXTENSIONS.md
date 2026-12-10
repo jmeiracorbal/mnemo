@@ -112,9 +112,31 @@ ref, err := api.Create(ctx, createID, protocol.ObservationCreateInput{
 })
 ```
 
-The observation's content remains ordinary knowledge. Extension values are returned by Get, Search and Timeline. Use `ExtensionFilters` on ObservationSearchInput to combine equality filters (AND) with ordinary text, type, project, scope, topic and tags. Each filter identifies a namespace, indexed field and typed JSON scalar. Omit `version` (or use zero) to match all registered versions containing the same compatible indexed field definition. A positive version selects that exact version. Fields added in later versions exclude older observations without that field. Unknown, unindexed or incompatible definitions and invalid values are rejected. Each filter is resolved once inside Mnemo and applied as a single parameterized predicate; observations are never duplicated or rewritten. Filtering occurs in SQLite before ranking/limit. Reference filters require an explicit project. The index is generic; no runtime SQL construction or per-namespace migration is needed. A unique field must be indexed, and is unique across an installation and all versions in its namespace. Soft-deleted observations retain their unique values until those records are permanently removed. Extended observations do not use content-hash deduplication; explicit topic upserts and durable request IDs retain their existing semantics.
+The observation's content remains ordinary knowledge. Extension values are returned by Get, Search and Timeline. Use `ExtensionFilters` on ObservationSearchInput to combine typed filters (AND) with ordinary text, type, project, scope, topic and tags. Each filter identifies a namespace, indexed field and typed JSON scalar. Omit `version` (or use zero) to match all registered versions containing the same compatible indexed field definition. A positive version selects that exact version. Fields added in later versions exclude older observations without that field. Unknown, unindexed or incompatible definitions and invalid values are rejected. Each filter is resolved once inside Mnemo and applied as a single parameterized predicate; observations are never duplicated or rewritten. Filtering occurs in SQLite before ranking/limit. Reference filters require an explicit project. The index is generic; no runtime SQL construction or per-namespace migration is needed. A unique field must be indexed, and is unique across an installation and all versions in its namespace. Soft-deleted observations retain their unique values until those records are permanently removed. Extended observations do not use content-hash deduplication; explicit topic upserts and durable request IDs retain their existing semantics.
 
 MCP `mem_save` and `mem_update` accept an `extensions` JSON object (encoded as a tool argument string to preserve exact integer precision). `mem_search` accepts `extension_filters` as a JSON array string. These arguments are decoded into the public structured fields; nothing is inserted into the memory content. The CLI accepts `mnemo search "" --project=PROJECT --extension-filters='[{"namespace":"inventory","version":1,"field":"serial","value":"ABC-123"}]'`. Extension definitions are installation configuration, not an agent memory mutation. For a version-independent query use `--extension-filters='[{"namespace":"inventory","field":"serial","value":"ABC-123"}]'`. The same selector works in the Go client and MCP. The observation protocol uses JSON for data interchange, not configuration.
+
+## Structured enumeration
+
+Use the public `observation.list` operation, Go client's `ListObservations`, CLI `mnemo memories list '<JSON>'` or MCP `mem_list_observations` with its JSON `input` argument. Unlike search, this operation never uses textual ranking.
+
+```json
+{
+  "project_id": "stock",
+  "type": "asset",
+  "extension_filters": [
+    {"namespace": "inventory", "field": "quantity", "operator": "gte", "value": 2},
+    {"namespace": "inventory", "field": "quantity", "operator": "lt", "value": 10}
+  ],
+  "limit": 10
+}
+```
+
+The response contains full `observations`, `total_count` (all live matches, independent of the cursor), and `next_cursor` when more matches exist. Send the same query and limit with that cursor until it is absent. The default page size is 10, capped by the installation's search maximum (20 by default); larger or negative explicit sizes are rejected. The fixed order is native creation timestamp descending, then stable sync identity descending. A cursor is scoped to the effective filters, resolved schema versions, project, scope, page size and order. It is an opaque continuation position, not an authorization grant. Project and scope predicates are enforced on every request and its count.
+
+Each page and its count use one SQLite read snapshot. Across pages there is no snapshot guarantee: new matches before the cursor will not be seen, deleted or modified matches may disappear, and matches entering the remaining range may appear. A stable result set is enumerated without gaps or duplicates. Restart from the first page when a fresh complete enumeration is needed. No separate cache, index service or stateful cursor is maintained.
+
+The same indexed extension filters work in search and list. Omitted operator or `eq` uses one `value`; `in` uses a nonempty `values` array (up to 100); `gt`, `gte`, `lt`, `lte` use one value and support signed 64-bit integers, finite numbers and strings (SQLite binary collation on decoded strings). Ranges combine lower and upper filters with AND. Boolean and reference fields support equality and membership only. Exact integer comparison does not convert values to floating point. Optional `created_from` and `updated_from` are inclusive; `created_before` and `updated_before` are exclusive. All bounds are RFC3339 timestamps compared with SQLite's date functions (millisecond precision).
 
 ## Conditional update
 

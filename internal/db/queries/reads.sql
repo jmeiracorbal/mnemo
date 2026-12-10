@@ -87,7 +87,17 @@ WHERE o.is_deleted = 0
         AND e.namespace = json_extract(f.value, '$.namespace')
         AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
-        AND e.field_value = json_extract(f.value, '$.value')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
     )
   )
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
@@ -125,7 +135,17 @@ WHERE o.is_deleted = 0
         AND e.namespace = json_extract(f.value, '$.namespace')
         AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
-        AND e.field_value = json_extract(f.value, '$.value')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
     )
   )
 ORDER BY relevance
@@ -151,3 +171,60 @@ WHERE p.is_deleted = 0
   AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
 ORDER BY user_prompts_fts.rank
 LIMIT sqlc.arg('result_limit');
+
+-- name: ListObservationPage :one
+WITH matched AS (
+  SELECT o.id, o.created_at, o.sync_id
+  FROM observations o
+  JOIN sessions s ON s.id = o.session_id
+  WHERE o.is_deleted = 0
+    AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
+    AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
+    AND (sqlc.arg('scope') = '' OR o.scope = sqlc.arg('scope'))
+    AND (sqlc.arg('topic_key') = '' OR o.topic_key = sqlc.arg('topic_key'))
+    AND (sqlc.arg('created_from') = '' OR julianday(o.created_at) >= julianday(sqlc.arg('created_from')))
+    AND (sqlc.arg('created_before') = '' OR julianday(o.created_at) < julianday(sqlc.arg('created_before')))
+    AND (sqlc.arg('updated_from') = '' OR julianday(o.updated_at) >= julianday(sqlc.arg('updated_from')))
+    AND (sqlc.arg('updated_before') = '' OR julianday(o.updated_at) < julianday(sqlc.arg('updated_before')))
+    AND (
+      sqlc.arg('tag_count') = 0 OR o.id IN (
+        SELECT ot.observation_id
+        FROM observation_tags ot
+        WHERE ot.is_deleted = 0 AND ot.tag IN (SELECT value FROM json_each(sqlc.arg('tags_json')))
+        GROUP BY ot.observation_id
+        HAVING COUNT(DISTINCT ot.tag) = sqlc.arg('tag_count')
+      )
+    )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(sqlc.arg('extension_filters_json')) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
+    )
+  )
+), page AS (
+  SELECT id FROM matched
+  WHERE sqlc.arg('cursor_created') = ''
+     OR created_at < sqlc.arg('cursor_created')
+     OR (created_at = sqlc.arg('cursor_created') AND sync_id < sqlc.arg('cursor_sync'))
+  ORDER BY created_at DESC, sync_id DESC
+  LIMIT sqlc.arg('result_limit')
+)
+SELECT CAST(json_object(
+  'ids', json((SELECT json_group_array(id) FROM page)),
+  'total_count', (SELECT COUNT(*) FROM matched)
+) AS TEXT) AS page_json;

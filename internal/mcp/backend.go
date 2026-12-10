@@ -13,6 +13,7 @@ import (
 // No MCP consumer needs SQLite, store types or action-string RPCs.
 type MemoryBackend interface {
 	Search(context.Context, protocol.ObservationSearchInput) ([]protocol.ObservationMatch, error)
+	ListObservations(context.Context, protocol.ObservationListInput) (protocol.ObservationListOutput, error)
 	ResolveSession(context.Context, string, protocol.SessionResolveInput) (string, error)
 	CloseSession(context.Context, string, protocol.SessionCloseInput) error
 	BindExecutionSession(context.Context, string, protocol.SessionBindExecutionInput) error

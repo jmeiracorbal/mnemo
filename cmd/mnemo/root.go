@@ -99,6 +99,7 @@ func addCommandTree(root *cobra.Command) {
 		command("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),
 	)
 	addChildren(root, "memories",
+		observationListCommand(),
 		command("review [--project=PROJECT] [--scope=SCOPE] [--topic=TOPIC_KEY] [--limit=N] [--json]", "Review potential memory conflicts", runMemoriesReview),
 		command("mark-reviewed OBSERVATION_ID [--reason=TEXT]", "Mark a memory as reviewed", runMemoriesMarkReviewed),
 		command("mark-stale OBSERVATION_ID [--reason=TEXT]", "Mark a memory as stale", runMemoriesMarkStale),
