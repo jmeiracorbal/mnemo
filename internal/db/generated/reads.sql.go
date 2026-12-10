@@ -379,7 +379,7 @@ WHERE o.is_deleted = 0
       SELECT 1 FROM observation_extension_fields e
       WHERE e.observation_id = o.id AND e.is_indexed = 1
         AND e.namespace = json_extract(f.value, '$.namespace')
-        AND e.version = json_extract(f.value, '$.version')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
         AND e.field_value = json_extract(f.value, '$.value')
     )
@@ -503,7 +503,7 @@ WHERE o.is_deleted = 0
       SELECT 1 FROM observation_extension_fields e
       WHERE e.observation_id = o.id AND e.is_indexed = 1
         AND e.namespace = json_extract(f.value, '$.namespace')
-        AND e.version = json_extract(f.value, '$.version')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
         AND e.field_value = json_extract(f.value, '$.value')
     )
