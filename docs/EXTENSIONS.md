@@ -118,7 +118,20 @@ MCP `mem_save` and `mem_update` accept an `extensions` JSON object (encoded as a
 
 ## Structured enumeration
 
-Use the public `observation.list` operation, Go client's `ListObservations`, CLI `mnemo memories list '<JSON>'` or MCP `mem_list_observations` with its JSON `input` argument. Unlike search, this operation never uses textual ranking.
+Run `mnemo memories list` in a terminal to open the interactive assistant. Select a project, observation type, scope, registered extension, compatible or exact version, indexed field, condition and value. Add further extension filters as needed and move through results without copying cursors. No JSON or filter expression language is required.
+
+For non-interactive use:
+
+```sh
+mnemo memories list --project stock
+mnemo memories list --project stock --extension inventory --field quantity --min 2 --max 10
+mnemo memories list --project stock --extension inventory --field status --value active --value pending
+mnemo memories list --all --json
+```
+
+Each `--extension` starts a filter group. Supply its `--field`, optional `--version` and conditions afterwards; repeat the group for another field. The minimum and maximum are inclusive; use `--greater-than` and `--less-than` for exclusive bounds. Repeated `--value` selects any of the supplied values. Values are interpreted using the registered field type. Shell completion suggests registered project IDs, extension namespaces, versions and indexed fields. Use `--help` for other flags, `--json` for full machine-readable output, and `--cursor` to continue a scripted query with the same filters and limit.
+
+For application and agent integrations, use the public `observation.list` operation, Go client's `ListObservations` or MCP `mem_list_observations` with its JSON `input` argument. Unlike search, this operation never uses textual ranking. The protocol payload, not the CLI syntax, is:
 
 ```json
 {
