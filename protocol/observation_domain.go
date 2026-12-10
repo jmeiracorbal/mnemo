@@ -1,5 +1,50 @@
 package protocol
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+// ObservationListInput enumerates live observations without textual ranking.
+// The fixed order is created_at DESC, stable observation identity DESC.
+// Temporal bounds use RFC3339 instants: from is inclusive, before exclusive.
+type ObservationListInput struct {
+	ProjectID string `json:"project_id,omitempty"`
+	Type string `json:"type,omitempty"`
+	Scope string `json:"scope,omitempty"`
+	TopicKey string `json:"topic_key,omitempty"`
+	Tags []string `json:"tags,omitempty"`
+	ExtensionFilters []ExtensionFilter `json:"extension_filters,omitempty"`
+	CreatedFrom string `json:"created_from,omitempty"`
+	CreatedBefore string `json:"created_before,omitempty"`
+	UpdatedFrom string `json:"updated_from,omitempty"`
+	UpdatedBefore string `json:"updated_before,omitempty"`
+	Limit int `json:"limit,omitempty"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+// DecodeObservationListInput rejects unknown fields on every public surface.
+func DecodeObservationListInput(raw []byte) (ObservationListInput, error) {
+	var input ObservationListInput
+	data := bytes.TrimSpace(raw)
+	if !json.Valid(data) || len(data) == 0 || data[0] != '{' {
+		return input, &Error{Code: CodeInvalidRequest, Message: "expected a JSON observation.list object"}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return input, &Error{Code: CodeInvalidRequest, Message: fmt.Sprintf("invalid observation.list input: %v", err)}
+	}
+	return input, nil
+}
+
+type ObservationListOutput struct {
+	Observations []Observation `json:"observations"`
+	TotalCount int64 `json:"total_count"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 // ObservationSearchInput scopes a search to a Mnemo project when ProjectID is
 // present; an omitted project explicitly requests an installation-wide search.
 type ObservationSearchInput struct {

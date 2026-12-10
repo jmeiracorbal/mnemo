@@ -129,6 +129,13 @@ func (c *Client) Search(ctx context.Context, input protocol.ObservationSearchInp
 	return output.Matches, nil
 }
 
+// ListObservations enumerates observations using a bounded structured page.
+func (c *Client) ListObservations(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
+	var output protocol.ObservationListOutput
+	err := c.invoke(ctx, protocol.OperationObservationList, "", input, &output)
+	return output, err
+}
+
 func (c *Client) Update(ctx context.Context, requestID string, input protocol.ObservationUpdateInput) (protocol.Observation, error) {
 	if err := input.Ref.Validate(); err != nil { return protocol.Observation{}, err }
 	var output protocol.ObservationGetOutput

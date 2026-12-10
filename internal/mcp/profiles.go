@@ -6,6 +6,7 @@ import "strings"
 var ProfileAgent = map[string]bool{
 	"mem_save":              true,
 	"mem_search":            true,
+	"mem_list_observations": true,
 	"mem_context":           true,
 	"mem_session_summary":   true,
 	"mem_get_observation":   true,

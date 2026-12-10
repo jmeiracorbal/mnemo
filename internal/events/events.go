@@ -104,7 +104,7 @@ type tomlGlobalConfig struct {
 	Events struct {
 		Port int `toml:"port"`
 	} `toml:"events"`
-	Extensions map[string]tomlExtensionSchema `toml:"extensions"`
+	Extensions map[string][]tomlExtensionSchema `toml:"extensions"`
 }
 
 type tomlExtensionSchema struct {
@@ -164,12 +164,23 @@ func LoadConfig(dataDir string) (Config, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		definition := file.Extensions[name]
-		schema := protocol.ExtensionSchema{Namespace: name, Version: definition.Version, Fields: definition.Fields}
-		if err := schema.Validate(); err != nil {
-			return Config{}, fmt.Errorf("config.toml extensions.%s: %w", name, err)
+		definitions := file.Extensions[name]
+		if len(definitions) == 0 {
+			return Config{}, fmt.Errorf("config.toml extensions.%s: at least one version is required", name)
 		}
-		cfg.Extensions = append(cfg.Extensions, schema)
+		sort.Slice(definitions, func(i, j int) bool {
+			return definitions[i].Version < definitions[j].Version
+		})
+		for i, definition := range definitions {
+			schema := protocol.ExtensionSchema{Namespace: name, Version: definition.Version, Fields: definition.Fields}
+			if err := schema.Validate(); err != nil {
+				return Config{}, fmt.Errorf("config.toml extensions.%s: %w", name, err)
+			}
+			if i > 0 && definitions[i-1].Version == definition.Version {
+				return Config{}, fmt.Errorf("config.toml extensions.%s: duplicate version %d", name, definition.Version)
+			}
+			cfg.Extensions = append(cfg.Extensions, schema)
+		}
 	}
 	return cfg, nil
 }

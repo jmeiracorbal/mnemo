@@ -50,10 +50,25 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 					mcp.Description("Filter by topic key (e.g. \"auth/jwt-middleware\"). Only observations with this exact topic_key are returned."),
 				),
 				mcp.WithString("extension_filters",
-					mcp.Description("JSON array of typed equality filters: namespace, version, field, value. All filters must match."),
+					mcp.Description("JSON array of typed filters: namespace, optional version, field, operator (eq/in/gt/gte/lt/lte), value or values. All filters must match."),
 				),
 			),
 			handleSearch(s),
+		)
+	}
+
+	if shouldRegister("mem_list_observations", allowlist) {
+		srv.AddTool(
+			mcp.NewTool("mem_list_observations",
+				mcp.WithDescription("Enumerate live observations with structured filters, a bounded page, total count and continuation cursor. No textual ranking."),
+				mcp.WithTitleAnnotation("List Observations"),
+				mcp.WithReadOnlyHintAnnotation(true),
+				mcp.WithDestructiveHintAnnotation(false),
+				mcp.WithIdempotentHintAnnotation(true),
+				mcp.WithOpenWorldHintAnnotation(false),
+				mcp.WithString("input", mcp.Required(), mcp.Description("JSON observation.list input: project_id, scope, type, topic_key, tags, extension_filters, created_from, created_before, updated_from, updated_before, limit, cursor. Use {} for an installation-wide page.")),
+			),
+			handleListObservations(s),
 		)
 	}
 

@@ -10,7 +10,7 @@ Add the following to the existing installation configuration (`~/.mnemo/config.t
 [events]
 port = 4222
 
-[extensions.inventory]
+[[extensions.inventory]]
 version = 1
 
 [extensions.inventory.fields.serial]
@@ -48,7 +48,44 @@ The same generation lifecycle is used by automatic and explicit restarts. The ma
 
 Verify the registered schemas using `mnemo extensions list`. This is a read-only discovery command; the Go client exposes the same discovery through `ListExtensionSchemas`. There is no JSON configuration file or public schema-registration RPC.
 
-The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict; a running controller rejects the edit before restarting, and a cold start with an invalid definition fails explicitly. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. To evolve a schema, increment its version in config.toml; the controller applies it through a validated restart. Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
+The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict; a running controller rejects the edit before restarting, and a cold start with an invalid definition fails explicitly. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. Each namespace is an array of tables. To evolve a schema, append a new table with the next version and its complete field definitions. For example, append the following to the inventory definition above:
+
+```toml
+[[extensions.inventory]]
+version = 2
+
+[extensions.inventory.fields.serial]
+kind = "string"
+required = true
+indexed = true
+unique = true
+
+[extensions.inventory.fields.owner]
+kind = "reference"
+indexed = true
+
+[extensions.inventory.fields.quantity]
+kind = "integer"
+indexed = true
+
+[extensions.inventory.fields.active]
+kind = "boolean"
+
+[extensions.inventory.fields.weight]
+kind = "number"
+
+[extensions.inventory.fields.location]
+kind = "string"
+indexed = true
+```
+
+Versions are ordered by namespace and version before fingerprinting and registration. The controller checks the whole candidate against registered and pending versions before stopping the active generation, then repeats the check and installs all missing versions in a single transaction. Duplicate versions, gaps in the registered chain and incompatible successors are rejected without partial registration. Existing definitions need not be redeclared on an existing installation, but a fresh installation must declare the complete chain starting at version 1.
+
+### Upgrade from v2.2.0
+
+Before upgrading an installation with extensions, explicitly change each namespace header from `[extensions.inventory]` to `[[extensions.inventory]]` (using its actual namespace name). Keep the version, field tables, comments, whitespace and all other settings unchanged. The new controller accepts only arrays of tables; it does not rewrite configuration or support the old syntax. If the previous version is running during this edit, it may report the new syntax as invalid while retaining its active generation. Complete the release upgrade using the normal installation procedure. No database or observation conversion is needed.
+
+ Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
 
 Names are lowercase identifiers (letters, digits and underscore, starting with a letter). Types are string, signed 64-bit integer, finite IEEE-754 number, boolean and canonical Mnemo observation reference. Null, unregistered fields and wrong types are rejected. Required fields must be present in any attached namespace. A reference must resolve to an observation in the same project when written. Mnemo uses the stable observation sync identity internally; the public reference is reconstructed with the current project identity. Soft-deleted target observations retain historical identity, but normal reads of their content remain unavailable.
 
@@ -75,9 +112,44 @@ ref, err := api.Create(ctx, createID, protocol.ObservationCreateInput{
 })
 ```
 
-The observation's content remains ordinary knowledge. Extension values are returned by Get, Search and Timeline. Use `ExtensionFilters` on ObservationSearchInput to combine equality filters (AND) with ordinary text, type, project, scope, topic and tags. Each filter identifies a namespace, exact version, indexed field and typed JSON scalar. Filtering occurs in SQLite before ranking/limit. Reference filters require an explicit project. The index is generic; no runtime SQL construction or per-namespace migration is needed. A unique field must be indexed, and is unique across an installation and all versions in its namespace. Soft-deleted observations retain their unique values until those records are permanently removed. Extended observations do not use content-hash deduplication; explicit topic upserts and durable request IDs retain their existing semantics.
+The observation's content remains ordinary knowledge. Extension values are returned by Get, Search and Timeline. Use `ExtensionFilters` on ObservationSearchInput to combine typed filters (AND) with ordinary text, type, project, scope, topic and tags. Each filter identifies a namespace, indexed field and typed JSON scalar. Omit `version` (or use zero) to match all registered versions containing the same compatible indexed field definition. A positive version selects that exact version. Fields added in later versions exclude older observations without that field. Unknown, unindexed or incompatible definitions and invalid values are rejected. Each filter is resolved once inside Mnemo and applied as a single parameterized predicate; observations are never duplicated or rewritten. Filtering occurs in SQLite before ranking/limit. Reference filters require an explicit project. The index is generic; no runtime SQL construction or per-namespace migration is needed. A unique field must be indexed, and is unique across an installation and all versions in its namespace. Soft-deleted observations retain their unique values until those records are permanently removed. Extended observations do not use content-hash deduplication; explicit topic upserts and durable request IDs retain their existing semantics.
 
-MCP `mem_save` and `mem_update` accept an `extensions` JSON object (encoded as a tool argument string to preserve exact integer precision). `mem_search` accepts `extension_filters` as a JSON array string. These arguments are decoded into the public structured fields; nothing is inserted into the memory content. The CLI accepts `mnemo search "" --project=PROJECT --extension-filters='[{"namespace":"inventory","version":1,"field":"serial","value":"ABC-123"}]'`. Extension definitions are installation configuration, not an agent memory mutation. The observation protocol uses JSON for data interchange, not configuration.
+MCP `mem_save` and `mem_update` accept an `extensions` JSON object (encoded as a tool argument string to preserve exact integer precision). `mem_search` accepts `extension_filters` as a JSON array string. These arguments are decoded into the public structured fields; nothing is inserted into the memory content. The CLI accepts `mnemo search "" --project=PROJECT --extension-filters='[{"namespace":"inventory","version":1,"field":"serial","value":"ABC-123"}]'`. Extension definitions are installation configuration, not an agent memory mutation. For a version-independent query use `--extension-filters='[{"namespace":"inventory","field":"serial","value":"ABC-123"}]'`. The same selector works in the Go client and MCP. The observation protocol uses JSON for data interchange, not configuration.
+
+## Structured enumeration
+
+Run `mnemo memories list` in a terminal to open the interactive assistant. Select a project, observation type, scope, registered extension, compatible or exact version, indexed field, condition and value. Add further extension filters as needed and move through results without copying cursors. No JSON or filter expression language is required.
+
+For non-interactive use:
+
+```sh
+mnemo memories list --project stock
+mnemo memories list --project stock --extension inventory --field quantity --min 2 --max 10
+mnemo memories list --project stock --extension inventory --field status --value active --value pending
+mnemo memories list --all --json
+```
+
+Each `--extension` starts a filter group. Supply its `--field`, optional `--version` and conditions afterwards; repeat the group for another field. The minimum and maximum are inclusive; use `--greater-than` and `--less-than` for exclusive bounds. Repeated `--value` selects any of the supplied values. Values are interpreted using the registered field type. Shell completion suggests registered project IDs, extension namespaces, versions and indexed fields. Use `--help` for other flags, `--json` for full machine-readable output, and `--cursor` to continue a scripted query with the same filters and limit.
+
+For application and agent integrations, use the public `observation.list` operation, Go client's `ListObservations` or MCP `mem_list_observations` with its JSON `input` argument. Unlike search, this operation never uses textual ranking. The protocol payload, not the CLI syntax, is:
+
+```json
+{
+  "project_id": "stock",
+  "type": "asset",
+  "extension_filters": [
+    {"namespace": "inventory", "field": "quantity", "operator": "gte", "value": 2},
+    {"namespace": "inventory", "field": "quantity", "operator": "lt", "value": 10}
+  ],
+  "limit": 10
+}
+```
+
+The response contains full `observations`, `total_count` (all live matches, independent of the cursor), and `next_cursor` when more matches exist. Send the same query and limit with that cursor until it is absent. The default page size is 10, capped by the installation's search maximum (20 by default); larger or negative explicit sizes are rejected. The fixed order is native creation timestamp descending, then stable sync identity descending. A cursor is scoped to the effective filters, resolved schema versions, project, scope, page size and order. It is an opaque continuation position, not an authorization grant. Project and scope predicates are enforced on every request and its count.
+
+Each page and its count use one SQLite read snapshot. Across pages there is no snapshot guarantee: new matches before the cursor will not be seen, deleted or modified matches may disappear, and matches entering the remaining range may appear. A stable result set is enumerated without gaps or duplicates. Restart from the first page when a fresh complete enumeration is needed. No separate cache, index service or stateful cursor is maintained.
+
+The same indexed extension filters work in search and list. Omitted operator or `eq` uses one `value`; `in` uses a nonempty `values` array (up to 100); `gt`, `gte`, `lt`, `lte` use one value and support signed 64-bit integers, finite numbers and strings (SQLite binary collation on decoded strings). Ranges combine lower and upper filters with AND. Boolean and reference fields support equality and membership only. Exact integer comparison does not convert values to floating point. Optional `created_from` and `updated_from` are inclusive; `created_before` and `updated_before` are exclusive. All bounds are RFC3339 timestamps compared with SQLite's date functions (millisecond precision).
 
 ## Conditional update
 

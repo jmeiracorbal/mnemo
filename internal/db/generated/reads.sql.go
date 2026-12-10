@@ -10,6 +10,103 @@ import (
 	"database/sql"
 )
 
+const listObservationPage = `-- name: ListObservationPage :one
+WITH matched AS (
+  SELECT o.id, o.created_at, o.sync_id
+  FROM observations o
+  JOIN sessions s ON s.id = o.session_id
+  WHERE o.is_deleted = 0
+    AND (?1 = '' OR s.project = ?1)
+    AND (?2 = '' OR o.type = ?2)
+    AND (?3 = '' OR o.scope = ?3)
+    AND (?4 = '' OR o.topic_key = ?4)
+    AND (?5 = '' OR julianday(o.created_at) >= julianday(?5))
+    AND (?6 = '' OR julianday(o.created_at) < julianday(?6))
+    AND (?7 = '' OR julianday(o.updated_at) >= julianday(?7))
+    AND (?8 = '' OR julianday(o.updated_at) < julianday(?8))
+    AND (
+      ?9 = 0 OR o.id IN (
+        SELECT ot.observation_id
+        FROM observation_tags ot
+        WHERE ot.is_deleted = 0 AND ot.tag IN (SELECT value FROM json_each(?10))
+        GROUP BY ot.observation_id
+        HAVING COUNT(DISTINCT ot.tag) = ?9
+      )
+    )
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(?11) AS f
+    WHERE NOT EXISTS (
+      SELECT 1 FROM observation_extension_fields e
+      WHERE e.observation_id = o.id AND e.is_indexed = 1
+        AND e.namespace = json_extract(f.value, '$.namespace')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
+        AND e.field_name = json_extract(f.value, '$.field')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
+    )
+  )
+), page AS (
+  SELECT id FROM matched
+  WHERE ?12 = ''
+     OR created_at < ?12
+     OR (created_at = ?12 AND sync_id < ?13)
+  ORDER BY created_at DESC, sync_id DESC
+  LIMIT ?14
+)
+SELECT CAST(json_object(
+  'ids', json((SELECT json_group_array(id) FROM page)),
+  'total_count', (SELECT COUNT(*) FROM matched)
+) AS TEXT) AS page_json
+`
+
+type ListObservationPageParams struct {
+	Project              interface{}    `json:"project"`
+	Type                 interface{}    `json:"type"`
+	Scope                interface{}    `json:"scope"`
+	TopicKey             interface{}    `json:"topic_key"`
+	CreatedFrom          interface{}    `json:"created_from"`
+	CreatedBefore        interface{}    `json:"created_before"`
+	UpdatedFrom          interface{}    `json:"updated_from"`
+	UpdatedBefore        interface{}    `json:"updated_before"`
+	TagCount             interface{}    `json:"tag_count"`
+	TagsJson             interface{}    `json:"tags_json"`
+	ExtensionFiltersJson interface{}    `json:"extension_filters_json"`
+	CursorCreated        interface{}    `json:"cursor_created"`
+	CursorSync           sql.NullString `json:"cursor_sync"`
+	ResultLimit          int64          `json:"result_limit"`
+}
+
+func (q *Queries) ListObservationPage(ctx context.Context, arg ListObservationPageParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, listObservationPage,
+		arg.Project,
+		arg.Type,
+		arg.Scope,
+		arg.TopicKey,
+		arg.CreatedFrom,
+		arg.CreatedBefore,
+		arg.UpdatedFrom,
+		arg.UpdatedBefore,
+		arg.TagCount,
+		arg.TagsJson,
+		arg.ExtensionFiltersJson,
+		arg.CursorCreated,
+		arg.CursorSync,
+		arg.ResultLimit,
+	)
+	var page_json string
+	err := row.Scan(&page_json)
+	return page_json, err
+}
+
 const listObservations = `-- name: ListObservations :many
 SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.content,
        o.tool_name, s.project AS project, o.scope, o.topic_key, o.revision_count, o.duplicate_count,
@@ -379,9 +476,19 @@ WHERE o.is_deleted = 0
       SELECT 1 FROM observation_extension_fields e
       WHERE e.observation_id = o.id AND e.is_indexed = 1
         AND e.namespace = json_extract(f.value, '$.namespace')
-        AND e.version = json_extract(f.value, '$.version')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
-        AND e.field_value = json_extract(f.value, '$.value')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
     )
   )
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
@@ -503,9 +610,19 @@ WHERE o.is_deleted = 0
       SELECT 1 FROM observation_extension_fields e
       WHERE e.observation_id = o.id AND e.is_indexed = 1
         AND e.namespace = json_extract(f.value, '$.namespace')
-        AND e.version = json_extract(f.value, '$.version')
+        AND e.version IN (SELECT value FROM json_each(f.value, '$.versions'))
         AND e.field_name = json_extract(f.value, '$.field')
-        AND e.field_value = json_extract(f.value, '$.value')
+        AND (
+          (json_array_length(f.value, '$.comparisons') = 0
+            AND e.field_value IN (SELECT value FROM json_each(f.value, '$.values')))
+          OR (
+            json_array_length(f.value, '$.comparisons') > 0
+            AND (SELECT CASE WHEN actual < target THEN -1 WHEN actual > target THEN 1 ELSE 0 END
+                 FROM (SELECT CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(e.field_value AS INTEGER) WHEN 'number' THEN CAST(e.field_value AS REAL) WHEN 'string' THEN json_extract(e.field_value, '$') END AS actual,
+                              CASE json_extract(f.value, '$.kind') WHEN 'integer' THEN CAST(json_extract(f.value, '$.values[0]') AS INTEGER) WHEN 'number' THEN CAST(json_extract(f.value, '$.values[0]') AS REAL) WHEN 'string' THEN json_extract(json_extract(f.value, '$.values[0]'), '$') END AS target)) IN
+                (SELECT value FROM json_each(f.value, '$.comparisons'))
+          )
+        )
     )
   )
 ORDER BY relevance

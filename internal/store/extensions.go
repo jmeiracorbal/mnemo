@@ -15,12 +15,23 @@ import (
 // Historical definitions are retained for existing observations and archives.
 // No public RPC can register a schema from an arbitrary configuration file.
 func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
-	needed, err := s.extensionChangesRequired(ctx, schemas)
-	if err != nil || !needed { return err }
+	if len(schemas) == 0 {
+		return nil
+	}
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		for _, schema := range schemas {
-			if err := registerExtensionSchema(ctx, q, schema); err != nil {
+		pending, err := pendingExtensionSchemas(ctx, q, schemas)
+		if err != nil {
+			return err
+		}
+		for _, schema := range pending {
+			raw, err := json.Marshal(schema)
+			if err != nil {
+				return err
+			}
+			if err := q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{
+				Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw),
+			}); err != nil {
 				return fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
 			}
 		}
@@ -59,21 +70,42 @@ func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,ve
 // ValidateExtensionSchemas checks startup compatibility without installing
 // anything. The installation transaction repeats this check before writing.
 func (s *Store) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
-	_, err := s.extensionChangesRequired(ctx, schemas)
+	_, err := pendingExtensionSchemas(ctx, s.q, schemas)
 	return err
 }
 
-func (s *Store) extensionChangesRequired(ctx context.Context, schemas []protocol.ExtensionSchema) (bool, error) {
-	if len(schemas) == 0 { return false, nil }
-	all, err := listExtensionSchemas(ctx, s.q)
-	if err != nil { return false, err }
-	needed := false
-	for _, schema := range schemas {
-		insert, err := extensionRegistrationRequired(schema, all)
-		if err != nil { return false, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err) }
-		needed = needed || insert
+// pendingExtensionSchemas validates the complete candidate against immutable
+// registered definitions and earlier versions in the same candidate. It never writes.
+func pendingExtensionSchemas(ctx context.Context, q *dbgen.Queries, schemas []protocol.ExtensionSchema) ([]protocol.ExtensionSchema, error) {
+	if len(schemas) == 0 {
+		return nil, nil
 	}
-	return needed, nil
+	all, err := listExtensionSchemas(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	ordered := append([]protocol.ExtensionSchema(nil), schemas...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Namespace != ordered[j].Namespace {
+			return ordered[i].Namespace < ordered[j].Namespace
+		}
+		return ordered[i].Version < ordered[j].Version
+	})
+	pending := make([]protocol.ExtensionSchema, 0, len(ordered))
+	for i, schema := range ordered {
+		if i > 0 && ordered[i-1].Namespace == schema.Namespace && ordered[i-1].Version == schema.Version {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("duplicate extension %s version %d", schema.Namespace, schema.Version)}
+		}
+		insert, err := extensionRegistrationRequired(schema, all)
+		if err != nil {
+			return nil, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
+		}
+		if insert {
+			pending = append(pending, schema)
+			all = append(all, schema)
+		}
+	}
+	return pending, nil
 }
 
 func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protocol.ExtensionSchema) (bool, error) {
@@ -98,16 +130,6 @@ func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protoc
 		if schema.Version != 1 { return false, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "first extension schema version must be 1"} }
 	} else if err := schema.ValidateSuccessor(*previous); err != nil { return false, err }
 	return true, nil
-}
-
-func registerExtensionSchema(ctx context.Context, q *dbgen.Queries, schema protocol.ExtensionSchema) error {
-	all, err := listExtensionSchemas(ctx, q)
-	if err != nil { return err }
-	needed, err := extensionRegistrationRequired(schema, all)
-	if err != nil || !needed { return err }
-	raw, err := json.Marshal(schema)
-	if err != nil { return err }
-	return q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw)})
 }
 
 // References are stored by the native observation sync identity. The
@@ -210,27 +232,118 @@ func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string
 }
 
 type storedExtensionFilter struct {
-	Namespace string `json:"namespace"`
-	Version int64 `json:"version"`
-	Field string `json:"field"`
-	Value string `json:"value"`
+	Namespace string  `json:"namespace"`
+	Versions  []int64 `json:"versions"`
+	Field     string  `json:"field"`
+	Kind protocol.FieldKind `json:"kind"`
+	Values []string `json:"values"`
+	Comparisons []int `json:"comparisons"`
 }
 
-func extensionFilterJSON(ctx context.Context,q *dbgen.Queries,opts SearchOptions)(string,error){
-	filters:=make([]storedExtensionFilter,0,len(opts.ExtensionFilters))
-	for _,filter:=range opts.ExtensionFilters {
-		schema,err:=getExtensionSchema(ctx,q,filter.Namespace,filter.Version)
-		if err!=nil { return "",err }
-		raw,err:=schema.NormalizeFilter(filter)
-		if err!=nil { return "",err }
-		field:=schema.Fields[filter.Field]
-		if field.Kind==protocol.FieldReference && opts.Project=="" {
-			return "",&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"reference filters require an explicit project"}
-		}
-		value,err:=storedExtensionValue(ctx,q,opts.Project,field,raw,true)
-		if err!=nil { return "",err }
-		filters=append(filters,storedExtensionFilter{Namespace:filter.Namespace,Version:filter.Version,Field:filter.Field,Value:value})
+// resolveExtensionFilter selects compatible registered definitions without
+// changing historical observations. Missing fields are excluded, not coerced.
+func resolveExtensionFilter(schemas []protocol.ExtensionSchema, filter protocol.ExtensionFilter) ([]int64, protocol.ExtensionField, error) {
+	var versions []int64
+	var definition protocol.ExtensionField
+	if filter.Version < 0 {
+		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter version must be nonnegative"}
 	}
-	data,err:=json.Marshal(filters)
-	return string(data),err
+	for _, schema := range schemas {
+		if schema.Namespace != filter.Namespace || (filter.Version != 0 && schema.Version != filter.Version) {
+			continue
+		}
+		field, ok := schema.Fields[filter.Field]
+		if !ok {
+			continue
+		}
+		if !field.Indexed {
+			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter field is not indexed"}
+		}
+		if len(versions) != 0 && field != definition {
+			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "incompatible extension filter field definitions"}
+		}
+		definition = field
+		versions = append(versions, schema.Version)
+	}
+	if len(versions) == 0 {
+		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter requires a registered indexed field"}
+	}
+	return versions, definition, nil
+}
+
+func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptions) (string, error) {
+	filters := make([]storedExtensionFilter, 0, len(opts.ExtensionFilters))
+	if len(opts.ExtensionFilters) != 0 {
+		schemas, err := listExtensionSchemas(ctx, q)
+		if err != nil {
+			return "", err
+		}
+		for _, filter := range opts.ExtensionFilters {
+			versions, field, err := resolveExtensionFilter(schemas, filter)
+			if err != nil {
+				return "", err
+			}
+			resolved, err := normalizeStoredExtensionFilter(ctx, q, opts.Project, filter, versions, field)
+			if err != nil {
+				return "", err
+			}
+			filters = append(filters, resolved)
+		}
+	}
+	data, err := json.Marshal(filters)
+	return string(data), err
+}
+
+func normalizeStoredExtensionFilter(ctx context.Context, q *dbgen.Queries, project string, filter protocol.ExtensionFilter, versions []int64, field protocol.ExtensionField) (storedExtensionFilter, error) {
+	out := storedExtensionFilter{
+		Namespace: filter.Namespace, Versions: versions, Field: filter.Field, Kind: field.Kind,
+		Values: make([]string, 0), Comparisons: make([]int, 0),
+	}
+	invalid := func(message string) (storedExtensionFilter, error) {
+		return out, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: message}
+	}
+	var rawValues []json.RawMessage
+	switch filter.Operator {
+	case protocol.FilterIn:
+		if len(filter.Value) != 0 || len(filter.Values) == 0 || len(filter.Values) > 100 {
+			return invalid("in requires 1 to 100 values and no value")
+		}
+		rawValues = filter.Values
+	case "", protocol.FilterEqual, protocol.FilterGreater, protocol.FilterGreaterEqual, protocol.FilterLess, protocol.FilterLessEqual:
+		if len(filter.Value) == 0 || len(filter.Values) != 0 {
+			return invalid("operator requires exactly one value")
+		}
+		rawValues = []json.RawMessage{filter.Value}
+		switch filter.Operator {
+		case protocol.FilterGreater:
+			out.Comparisons = []int{1}
+		case protocol.FilterGreaterEqual:
+			out.Comparisons = []int{0, 1}
+		case protocol.FilterLess:
+			out.Comparisons = []int{-1}
+		case protocol.FilterLessEqual:
+			out.Comparisons = []int{-1, 0}
+		}
+	default:
+		return invalid("unsupported extension filter operator")
+	}
+	if len(out.Comparisons) != 0 && field.Kind != protocol.FieldInteger && field.Kind != protocol.FieldNumber && field.Kind != protocol.FieldString {
+		return invalid("ordered comparisons require an integer, number or string field")
+	}
+	if field.Kind == protocol.FieldReference && project == "" {
+		return invalid("reference filters require an explicit project")
+	}
+	for _, raw := range rawValues {
+		normalized, err := field.Normalize(raw)
+		if err != nil {
+			return out, err
+		}
+		value, err := storedExtensionValue(ctx, q, project, field, normalized, true)
+		if err != nil {
+			return out, err
+		}
+		out.Values = append(out.Values, value)
+	}
+	sort.Strings(out.Values)
+	return out, nil
 }

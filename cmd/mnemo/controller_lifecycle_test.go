@@ -35,7 +35,8 @@ func TestControllerLifecycleRestartsAndRetainsDurableMemory(t *testing.T) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(fmt.Sprintf("[events]\nport = %d\n%s", port, extra)), 0600); err != nil { t.Fatal(err) }
 	}
-	const schema = "[extensions.inventory]\nversion = 1\n[extensions.inventory.fields.status]\nkind = \"string\"\nindexed = true\n"
+	const schema = "[[extensions.inventory]]\nversion = 1\n[extensions.inventory.fields.status]\nkind = \"string\"\nindexed = true\n" +
+		"[[extensions.inventory]]\nversion = 2\n[extensions.inventory.fields.status]\nkind = \"string\"\nindexed = true\n"
 	write(port, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -61,7 +62,7 @@ func TestControllerLifecycleRestartsAndRetainsDurableMemory(t *testing.T) {
 	state, err := events.ReadControllerState(root)
 	if err != nil || state.Generation != first.Generation { t.Fatalf("formatting restarted controller: %+v %v", state, err) }
 
-	write(port, "[extensions.inventory]\nversion = 0\n")
+	write(port, "[[extensions.inventory]]\nversion = 0\n")
 	waitInvalid := func(generation string) {
 		t.Helper()
 		for {
@@ -87,13 +88,17 @@ func TestControllerLifecycleRestartsAndRetainsDurableMemory(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if second.Port != newPort || second.AppliedFingerprint == first.AppliedFingerprint { t.Fatalf("configuration not applied: %+v", second) }
 	schemas, err := api.ListExtensionSchemas(ctx)
-	if err != nil || len(schemas) != 1 || schemas[0].Namespace != "inventory" { t.Fatalf("extension registry: %+v %v", schemas, err) }
+	if err != nil || len(schemas) != 2 || schemas[0].Namespace != "inventory" || schemas[0].Version != 1 || schemas[1].Version != 2 { t.Fatalf("extension registry: %+v %v", schemas, err) }
 	retry, err := api.Create(ctx, "lifecycle-write", input)
 	if err != nil || retry != ref { t.Fatalf("request identity was not retained: %v %v", retry, err) }
 
-	write(newPort, "[extensions.inventory]\nversion = 1\n[extensions.inventory.fields.status]\nkind = \"integer\"\nindexed = true\n")
+	write(newPort, "[[extensions.inventory]]\nversion = 1\n[extensions.inventory.fields.status]\nkind = \"integer\"\nindexed = true\n")
 	waitInvalid(second.Generation)
 	if err := events.RequestLifecycle(ctx, root, second, events.ActionRestart); err == nil { t.Fatal("manual restart accepted incompatible schema") }
+	if _, err := api.Get(ctx, ref); err != nil { t.Fatal(err) }
+
+	write(newPort, schema+"[[extensions.inventory]]\nversion = 4\n[extensions.inventory.fields.status]\nkind = \"string\"\nindexed = true\n")
+	waitInvalid(second.Generation)
 	if _, err := api.Get(ctx, ref); err != nil { t.Fatal(err) }
 
 	write(newPort, schema)

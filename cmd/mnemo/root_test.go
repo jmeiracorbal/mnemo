@@ -31,7 +31,7 @@ func TestRootCommandNestedMenu(t *testing.T) {
 		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
 		"projects": {"list", "merge", "rename"},
-		"memories": {"review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
+		"memories": {"list", "review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
 		"session":  {"exists", "obs-count", "project-obs-count"},
 	}
 	for parentName, children := range checks {

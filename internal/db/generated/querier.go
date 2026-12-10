@@ -75,6 +75,7 @@ type Querier interface {
 	ListMemoryReviewCandidates(ctx context.Context, arg ListMemoryReviewCandidatesParams) ([]ListMemoryReviewCandidatesRow, error)
 	ListObservationExtensionFields(ctx context.Context, observationID int64) ([]ObservationExtensionField, error)
 	ListObservationIDsByTopic(ctx context.Context, arg ListObservationIDsByTopicParams) ([]int64, error)
+	ListObservationPage(ctx context.Context, arg ListObservationPageParams) (string, error)
 	ListObservationProjects(ctx context.Context) ([]string, error)
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)
 	ListObservations(ctx context.Context, arg ListObservationsParams) ([]ListObservationsRow, error)

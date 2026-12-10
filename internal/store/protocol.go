@@ -91,6 +91,22 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			})
 		}
 		result = protocol.ObservationSearchOutput{Matches: found}
+	case protocol.OperationObservationList:
+		input, err := protocol.DecodeObservationListInput(request.Payload)
+		if err != nil {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: err.Error()}
+			break
+		}
+		page, err := s.ListObservationPage(ctx, input)
+		if err != nil {
+			var coded *protocol.Error
+			if errors.As(err, &coded) {
+				response.Error = coded
+				break
+			}
+			return nil, err
+		}
+		result = page
 	case protocol.OperationObservationUpdate:
 		var input protocol.ObservationUpdateInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {
