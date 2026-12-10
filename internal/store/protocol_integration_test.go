@@ -150,7 +150,8 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	input := protocol.ObservationCreateInput{
-		ProjectID: "project-lost-reply", Type: "instruction",
+		ProjectID: "project-lost-reply", Type: "instruction", Mode: protocol.CreateStrict,
+		TopicKey: "retained-memory",
 		Title: "Retained memory", Content: "A committed observation must survive a lost reply",
 	}
 	request, err := protocol.NewRequest(protocol.OperationObservationCreate, "request-lost-reply", input)

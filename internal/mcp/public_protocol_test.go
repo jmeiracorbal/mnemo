@@ -16,6 +16,7 @@ type recordingProtocolBackend struct {
 	MemoryBackend
 	sessionID string
 	created   protocol.ObservationCreateInput
+	requestID string
 	getRef    protocol.ResourceRef
 }
 
@@ -28,6 +29,7 @@ func (b *recordingProtocolBackend) Create(_ context.Context, id string, input pr
 		return protocol.ResourceRef{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "request ID missing"}
 	}
 	b.created = input
+	b.requestID = id
 	return protocol.NewObservationRef(input.ProjectID, "obs-recorder")
 }
 
@@ -137,5 +139,28 @@ func TestMCPSearchProvidesStableRef(t *testing.T) {
 	}
 	if !strings.Contains(text, "mnemo://project-1/observations/obs-record") {
 		t.Fatalf("MCP search omitted canonical reference: %s", text)
+	}
+}
+
+func TestMCPSaveStrictCreationRequiresStableRequestIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
+	args := map[string]any{
+		"title": "Strict", "content": "Create once", "project": "project-1",
+		"directory": dir, "mode": "strict", "topic_key": "identity/1",
+	}
+	handler := handleSave(backend, runtime)
+	result, err := handler(context.Background(), makeProtocolToolRequest(t, "mem_save", args))
+	if err != nil || result == nil || !result.IsError || backend.requestID != "" {
+		t.Fatalf("strict creation without a request ID was accepted: %+v %v", result, err)
+	}
+	args["request_id"] = "strict-save-1"
+	result, err = handler(context.Background(), makeProtocolToolRequest(t, "mem_save", args))
+	if err != nil || result == nil || result.IsError || backend.created.Mode != protocol.CreateStrict || backend.requestID != "strict-save-1" {
+		t.Fatalf("strict creation not forwarded: %+v %v, input=%+v", result, err, backend.created)
 	}
 }

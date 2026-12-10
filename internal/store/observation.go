@@ -40,6 +40,9 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 				TopicKey: sqlNullString(topicKey), Project: sessionProject, Scope: scope,
 			})
 			if err == nil {
+				if p.Strict {
+					return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
+				}
 				if err := q.UpdateObservationByTopic(context.Background(), dbgen.UpdateObservationByTopicParams{
 					Type: p.Type, Title: title, Content: content, ToolName: sqlNullString(p.ToolName),
 					TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ID: existingID,
@@ -63,7 +66,7 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 			}
 		}
 
-		if len(p.Extensions)==0 {
+		if !p.Strict && len(p.Extensions)==0 {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
 		existingID, err := q.FindDuplicateObservation(context.Background(), dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
@@ -171,8 +174,13 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 			return err
 		}
 
-		if p.ExpectedRevision!=nil && (*p.ExpectedRevision<1 || obs.RevisionCount!=*p.ExpectedRevision) {
-			return &protocol.Error{Code:protocol.CodeConflict,Message:"observation revision does not match"}
+		if p.ExpectedRevision != nil {
+			if *p.ExpectedRevision < 1 {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "expected_revision must be positive"}
+			}
+			if obs.RevisionCount != *p.ExpectedRevision {
+				return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictStaleRevision, Message: "observation revision does not match"}
+			}
 		}
 		typ := obs.Type
 		title := obs.Title

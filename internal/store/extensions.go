@@ -178,7 +178,7 @@ func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project str
 			if field.Unique {
 				owner,err:=q.FindUniqueExtensionField(ctx,dbgen.FindUniqueExtensionFieldParams{Namespace:namespace,FieldName:name,FieldValue:value})
 				if err!=nil&&err!=sql.ErrNoRows { return err }
-				if err==nil&&owner!=id { return extensionConflict("extension field value is already assigned: "+namespace+"."+name) }
+				if err==nil&&owner!=id { return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "extension field value is already assigned: "+namespace+"."+name} }
 			}
 			fields=append(fields,dbgen.InsertObservationExtensionFieldParams{
 				ObservationID:id,Namespace:namespace,Version:extension.Version,FieldName:name,FieldValue:value,

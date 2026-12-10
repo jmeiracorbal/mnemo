@@ -664,11 +664,14 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 		// An MCP adapter has already resolved the agent's Mnemo session.
 		// Never redirect it into a synthetic session or another project.
 		session, err := s.GetSession(sessionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return protocol.ResourceRef{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "observation session not found"}
+		}
 		if err != nil {
 			return protocol.ResourceRef{}, fmt.Errorf("lookup observation session: %w", err)
 		}
 		if session.Project != input.ProjectID {
-			return protocol.ResourceRef{}, fmt.Errorf("observation session belongs to another project")
+			return protocol.ResourceRef{}, &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation session belongs to another project"}
 		}
 	} else {
 		// Standalone callers without an agent session use one Mnemo-owned
@@ -688,6 +691,7 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 		}
 	}
 	id, err := s.AddObservation(AddObservationParams{
+		Strict: input.Mode == protocol.CreateStrict,
 		SessionID: sessionID, Project: input.ProjectID, Type: input.Type,
 		Title: input.Title, Content: input.Content, Scope: input.Scope,
 		TopicKey: input.TopicKey, Tags: input.Tags, Extensions:input.Extensions,
