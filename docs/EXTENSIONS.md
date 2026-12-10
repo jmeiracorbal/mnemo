@@ -10,7 +10,7 @@ Add the following to the existing installation configuration (`~/.mnemo/config.t
 [events]
 port = 4222
 
-[extensions.inventory]
+[[extensions.inventory]]
 version = 1
 
 [extensions.inventory.fields.serial]
@@ -48,7 +48,44 @@ The same generation lifecycle is used by automatic and explicit restarts. The ma
 
 Verify the registered schemas using `mnemo extensions list`. This is a read-only discovery command; the Go client exposes the same discovery through `ListExtensionSchemas`. There is no JSON configuration file or public schema-registration RPC.
 
-The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict; a running controller rejects the edit before restarting, and a cold start with an invalid definition fails explicitly. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. To evolve a schema, increment its version in config.toml; the controller applies it through a validated restart. Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
+The same definition can be loaded again without changing its identity. Registering a different definition at the same namespace/version is a conflict; a running controller rejects the edit before restarting, and a cold start with an invalid definition fails explicitly. The first version is 1. Successive versions add optional fields only; existing field types, constraints and names remain immutable. Each namespace is an array of tables. To evolve a schema, append a new table with the next version and its complete field definitions. For example, append the following to the inventory definition above:
+
+```toml
+[[extensions.inventory]]
+version = 2
+
+[extensions.inventory.fields.serial]
+kind = "string"
+required = true
+indexed = true
+unique = true
+
+[extensions.inventory.fields.owner]
+kind = "reference"
+indexed = true
+
+[extensions.inventory.fields.quantity]
+kind = "integer"
+indexed = true
+
+[extensions.inventory.fields.active]
+kind = "boolean"
+
+[extensions.inventory.fields.weight]
+kind = "number"
+
+[extensions.inventory.fields.location]
+kind = "string"
+indexed = true
+```
+
+Versions are ordered by namespace and version before fingerprinting and registration. The controller checks the whole candidate against registered and pending versions before stopping the active generation, then repeats the check and installs all missing versions in a single transaction. Duplicate versions, gaps in the registered chain and incompatible successors are rejected without partial registration. Existing definitions need not be redeclared on an existing installation, but a fresh installation must declare the complete chain starting at version 1.
+
+### Upgrade from v2.2.0
+
+Before upgrading an installation with extensions, explicitly change each namespace header from `[extensions.inventory]` to `[[extensions.inventory]]` (using its actual namespace name). Keep the version, field tables, comments, whitespace and all other settings unchanged. The new controller accepts only arrays of tables; it does not rewrite configuration or support the old syntax. If the previous version is running during this edit, it may report the new syntax as invalid while retaining its active generation. Complete the release upgrade using the normal installation procedure. No database or observation conversion is needed.
+
+ Observations explicitly select a version. No implicit upgrade or conversion is performed. Multiple namespaces may coexist on an observation. Historical definitions remain registered when removed from the configuration, so existing observations and their references are not invalidated.
 
 Names are lowercase identifiers (letters, digits and underscore, starting with a letter). Types are string, signed 64-bit integer, finite IEEE-754 number, boolean and canonical Mnemo observation reference. Null, unregistered fields and wrong types are rejected. Required fields must be present in any attached namespace. A reference must resolve to an observation in the same project when written. Mnemo uses the stable observation sync identity internally; the public reference is reconstructed with the current project identity. Soft-deleted target observations retain historical identity, but normal reads of their content remain unavailable.
 

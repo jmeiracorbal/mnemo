@@ -19,7 +19,7 @@ func extensionCode(t *testing.T, err error, code protocol.ErrorCode) {
 	}
 }
 
-const inventoryExtensionConfig = `[extensions.inventory]
+const inventoryExtensionConfig = `[[extensions.inventory]]
 version = 1
 
 [extensions.inventory.fields.serial]
@@ -39,7 +39,7 @@ indexed = true
 [extensions.inventory.fields.active]
 kind = "boolean"
 
-[extensions.audit]
+[[extensions.audit]]
 version = 1
 
 [extensions.audit.fields.serial]
@@ -47,7 +47,7 @@ kind = "string"
 indexed = true
 `
 
-const relationsExtensionConfig = `[extensions.relations]
+const relationsExtensionConfig = `[[extensions.relations]]
 version = 1
 
 [extensions.relations.fields.parent]

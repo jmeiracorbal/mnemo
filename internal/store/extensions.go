@@ -15,12 +15,23 @@ import (
 // Historical definitions are retained for existing observations and archives.
 // No public RPC can register a schema from an arbitrary configuration file.
 func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
-	needed, err := s.extensionChangesRequired(ctx, schemas)
-	if err != nil || !needed { return err }
+	if len(schemas) == 0 {
+		return nil
+	}
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		for _, schema := range schemas {
-			if err := registerExtensionSchema(ctx, q, schema); err != nil {
+		pending, err := pendingExtensionSchemas(ctx, q, schemas)
+		if err != nil {
+			return err
+		}
+		for _, schema := range pending {
+			raw, err := json.Marshal(schema)
+			if err != nil {
+				return err
+			}
+			if err := q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{
+				Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw),
+			}); err != nil {
 				return fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
 			}
 		}
@@ -59,21 +70,42 @@ func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,ve
 // ValidateExtensionSchemas checks startup compatibility without installing
 // anything. The installation transaction repeats this check before writing.
 func (s *Store) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
-	_, err := s.extensionChangesRequired(ctx, schemas)
+	_, err := pendingExtensionSchemas(ctx, s.q, schemas)
 	return err
 }
 
-func (s *Store) extensionChangesRequired(ctx context.Context, schemas []protocol.ExtensionSchema) (bool, error) {
-	if len(schemas) == 0 { return false, nil }
-	all, err := listExtensionSchemas(ctx, s.q)
-	if err != nil { return false, err }
-	needed := false
-	for _, schema := range schemas {
-		insert, err := extensionRegistrationRequired(schema, all)
-		if err != nil { return false, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err) }
-		needed = needed || insert
+// pendingExtensionSchemas validates the complete candidate against immutable
+// registered definitions and earlier versions in the same candidate. It never writes.
+func pendingExtensionSchemas(ctx context.Context, q *dbgen.Queries, schemas []protocol.ExtensionSchema) ([]protocol.ExtensionSchema, error) {
+	if len(schemas) == 0 {
+		return nil, nil
 	}
-	return needed, nil
+	all, err := listExtensionSchemas(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	ordered := append([]protocol.ExtensionSchema(nil), schemas...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Namespace != ordered[j].Namespace {
+			return ordered[i].Namespace < ordered[j].Namespace
+		}
+		return ordered[i].Version < ordered[j].Version
+	})
+	pending := make([]protocol.ExtensionSchema, 0, len(ordered))
+	for i, schema := range ordered {
+		if i > 0 && ordered[i-1].Namespace == schema.Namespace && ordered[i-1].Version == schema.Version {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("duplicate extension %s version %d", schema.Namespace, schema.Version)}
+		}
+		insert, err := extensionRegistrationRequired(schema, all)
+		if err != nil {
+			return nil, fmt.Errorf("extension %s version %d: %w", schema.Namespace, schema.Version, err)
+		}
+		if insert {
+			pending = append(pending, schema)
+			all = append(all, schema)
+		}
+	}
+	return pending, nil
 }
 
 func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protocol.ExtensionSchema) (bool, error) {
@@ -98,16 +130,6 @@ func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protoc
 		if schema.Version != 1 { return false, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "first extension schema version must be 1"} }
 	} else if err := schema.ValidateSuccessor(*previous); err != nil { return false, err }
 	return true, nil
-}
-
-func registerExtensionSchema(ctx context.Context, q *dbgen.Queries, schema protocol.ExtensionSchema) error {
-	all, err := listExtensionSchemas(ctx, q)
-	if err != nil { return err }
-	needed, err := extensionRegistrationRequired(schema, all)
-	if err != nil || !needed { return err }
-	raw, err := json.Marshal(schema)
-	if err != nil { return err }
-	return q.InsertExtensionSchema(ctx, dbgen.InsertExtensionSchemaParams{Namespace: schema.Namespace, Version: schema.Version, Definition: string(raw)})
 }
 
 // References are stored by the native observation sync identity. The
