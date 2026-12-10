@@ -1,5 +1,11 @@
 package protocol
 
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
 // ObservationListInput enumerates live observations without textual ranking.
 // The fixed order is created_at DESC, stable observation identity DESC.
 // Temporal bounds use RFC3339 instants: from is inclusive, before exclusive.
@@ -16,6 +22,21 @@ type ObservationListInput struct {
 	UpdatedBefore string `json:"updated_before,omitempty"`
 	Limit int `json:"limit,omitempty"`
 	Cursor string `json:"cursor,omitempty"`
+}
+
+// DecodeObservationListInput rejects unknown fields on every public surface.
+func DecodeObservationListInput(raw []byte) (ObservationListInput, error) {
+	var input ObservationListInput
+	data := bytes.TrimSpace(raw)
+	if !json.Valid(data) || len(data) == 0 || data[0] != '{' {
+		return input, &Error{Code: CodeInvalidRequest, Message: "expected a JSON observation.list object"}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return input, &Error{Code: CodeInvalidRequest, Message: fmt.Sprintf("invalid observation.list input: %v", err)}
+	}
+	return input, nil
 }
 
 type ObservationListOutput struct {

@@ -106,3 +106,83 @@ indexed = true
 		extensionCode(t, err, protocol.CodeInvalidRequest)
 	}
 }
+
+func TestStructuredPagesAfterChangesBetweenRequests(t *testing.T) {
+	_, api, _ := newProtocolFixtureWithConfig(t, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	create := func(id string) protocol.ResourceRef {
+		t.Helper()
+		ref, err := api.Create(ctx, id, protocol.ObservationCreateInput{
+			ProjectID: "changing-pages", Type: "asset", Title: id, Content: id,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	for i := 0; i < 6; i++ {
+		create(fmt.Sprintf("initial-%d", i))
+	}
+	input := protocol.ObservationListInput{ProjectID: "changing-pages", Type: "asset", Limit: 2}
+	first, err := api.ListObservations(ctx, input)
+	if err != nil || len(first.Observations) != 2 || first.TotalCount != 6 || first.NextCursor == "" {
+		t.Fatalf("first page: %+v %v", first, err)
+	}
+	// A continuation remains valid when its boundary observation is deleted.
+	boundary := first.Observations[1]
+	if err := api.Delete(ctx, "delete-boundary", boundary.Ref); err != nil {
+		t.Fatal(err)
+	}
+	newRef := create("insert-after-first-page")
+	newObservation, err := api.Get(ctx, newRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	title := "changed title"
+	if _, err := api.Update(ctx, "update-first", protocol.ObservationUpdateInput{
+		Ref: first.Observations[0].Ref, Changes: protocol.ObservationChanges{Title: &title},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[protocol.ResourceRef]bool{first.Observations[0].Ref: true, boundary.Ref: true}
+	input.Cursor = first.NextCursor
+	for {
+		page, err := api.ListObservations(ctx, input)
+		if err != nil || page.TotalCount != 6 {
+			t.Fatalf("continuation: %+v %v", page, err)
+		}
+		for _, obs := range page.Observations {
+			if seen[obs.Ref] {
+				t.Fatalf("repeated observation after mutation: %v", obs.Ref)
+			}
+			seen[obs.Ref] = true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		input.Cursor = page.NextCursor
+	}
+	afterBoundary := newObservation.CreatedAt < boundary.CreatedAt ||
+		(newObservation.CreatedAt == boundary.CreatedAt && newRef.SyncID < boundary.Ref.SyncID)
+	if seen[newRef] != afterBoundary {
+		t.Fatal("insert did not respect documented continuation order")
+	}
+	expected := 6
+	if afterBoundary {
+		expected++
+	}
+	if len(seen) != expected {
+		t.Fatalf("continuation lost existing observations: got %d want %d", len(seen), expected)
+	}
+}
+
+func TestDecodeObservationListInputRejectsUnknownFilters(t *testing.T) {
+	for _, raw := range []string{
+		"null", "[]", "{\"projectd_id\":\"wrong\"}",
+		"{\"extension_filters\":[{\"namespace\":\"inventory\",\"operator_typo\":\"in\"}]}",
+	} {
+		_, err := protocol.DecodeObservationListInput([]byte(raw))
+		extensionCode(t, err, protocol.CodeInvalidRequest)
+	}
+}

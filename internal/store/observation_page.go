@@ -118,7 +118,7 @@ func (s *Store) readObservationPage(ctx context.Context, input protocol.Observat
 		CreatedFrom: input.CreatedFrom, CreatedBefore: input.CreatedBefore,
 		UpdatedFrom: input.UpdatedFrom, UpdatedBefore: input.UpdatedBefore,
 		TagCount: len(input.Tags), TagsJson: jsonStrings(input.Tags),
-		ExtensionFiltersJson: filters, CursorCreated: cursor.Created, CursorSync: cursor.SyncID,
+		ExtensionFiltersJson: filters, CursorCreated: cursor.Created, CursorSync: sqlNullString(cursor.SyncID),
 		ResultLimit: int64(input.Limit + 1),
 	})
 	if err != nil {

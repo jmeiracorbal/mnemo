@@ -92,9 +92,9 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		result = protocol.ObservationSearchOutput{Matches: found}
 	case protocol.OperationObservationList:
-		var input protocol.ObservationListInput
-		if err := json.Unmarshal(request.Payload, &input); err != nil {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid observation.list input"}
+		input, err := protocol.DecodeObservationListInput(request.Payload)
+		if err != nil {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: err.Error()}
 			break
 		}
 		page, err := s.ListObservationPage(ctx, input)
