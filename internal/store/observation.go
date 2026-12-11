@@ -229,15 +229,16 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 			}
 		}
 		updated, err = s.getObservationTx(tx, id)
+		if err != nil {
+			return err
+		}
+		updated.Extensions, err = readExtensions(context.Background(), q, updated.ID, derefString(updated.Project))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservation(updated); err != nil { return nil,err }
-	updated.Extensions,err=readExtensions(context.Background(),s.q,updated.ID,derefString(updated.Project))
-	if err!=nil { return nil,err }
-	return updated,nil
+	return updated, nil
 }
 
 func (s *Store) DeleteObservation(id int64) error {
