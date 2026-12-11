@@ -83,6 +83,8 @@ type ObservationChanges struct {
 }
 
 type ObservationUpdateInput struct {
+	WriteMode ObservationWriteMode `json:"write_mode,omitempty"`
+	ContentFormat ObservationContentFormat `json:"content_format,omitempty"`
 	ExpectedRevision *int `json:"expected_revision,omitempty"`
 	Ref     ResourceRef        `json:"ref"`
 	Changes ObservationChanges `json:"changes"`
@@ -121,6 +123,8 @@ type ContextBuildOutput struct {
 }
 
 type LimitsOutput struct {
+	// MaxObservationLength is the maximum UTF-8 byte length of observation
+	// content before any ordinary capture truncation marker is appended.
 	MaxObservationLength int `json:"max_observation_length"`
 }
 

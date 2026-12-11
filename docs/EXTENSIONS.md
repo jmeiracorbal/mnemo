@@ -173,6 +173,33 @@ MCP `mem_save` accepts `mode: "strict"` and requires an explicit stable `request
 
 Read the observation revision using Get. Pass that number as `ExpectedRevision` in ObservationUpdateInput. The check and the complete update share the controller's SQLite transaction. A mismatch returns conflict with reason `stale_revision` and changes no observation or extension values. A successful update increments the native revision. Retrying a successful command with its original request ID returns the recorded response. Use a new request ID for a different mutation. Omit Extensions in ObservationChanges to preserve metadata; an explicit empty map removes all attachments. Supplying a nonempty map replaces the attached namespaces atomically. MCP uses `expected_revision` for the same check. No second revision counter is introduced.
 
+## Exact content writes
+
+Set `WriteMode: protocol.WriteExact` on `ObservationCreateInput` or `ObservationUpdateInput` (wire field `write_mode: "exact"`). The default, `capture`, preserves ordinary memory sanitization, trimming, truncation and consolidation behavior.
+
+Exact writes preserve the supplied UTF-8 title and content, including whitespace, line endings and Unicode. The guarantee applies to decoded string values, not the encoding of the surrounding RPC envelope. The existing `limits.get` / `Limits` field `max_observation_length` is measured in UTF-8 **bytes** and applies to content, not the title. No limit is increased. Exact writes reject content larger than that limit rather than appending a truncation marker.
+
+Optional `ContentFormat: protocol.ContentJSON` (wire field `content_format: "json"`) validates the entire supplied content as one JSON value. This is a per-write assertion, not a persisted media type or domain schema. The original JSON text is stored without parsing it into database fields, canonicalizing it or reserializing it. Private markers are rejected in raw title/content and in decoded JSON string values and keys, including escaped markers; exact mode does not disable privacy protections.
+
+```go
+input := protocol.ObservationCreateInput{
+    ProjectID: "stock",
+    Type: "asset",
+    Title: "Inventory snapshot",
+    Content: "{\n  \"quantity\": 10\n}\n",
+    Mode: protocol.CreateStrict,
+    WriteMode: protocol.WriteExact,
+    ContentFormat: protocol.ContentJSON,
+}
+ref, err := api.Create(ctx, requestID, input)
+```
+
+Use strict identity creation when a new identity is required. Exact creation without strict mode may still consolidate an existing topic; it never uses normalized-text deduplication to return content different from what was supplied. Updates can use `ExpectedRevision` with exact mode. A rejected write leaves the observation, revision, tags, extension values and indexes unchanged. The durable ledger records the outcome; retry with the same request ID and payload.
+
+Typed failures: `content_too_large` for the byte limit, `privacy_restricted` for private markers, `invalid_content` for invalid UTF-8 or declared JSON, and `invalid_request` for incompatible write options. Existing identity and revision conflicts retain their conflict reasons. No rejected private value is included in the error message.
+
+MCP `mem_save` and `mem_update` accept `write_mode`, optional `content_format` and an explicit `request_id` for exact writes. Keep the same request ID and input when retrying.
+
 ## Portability
 
 The existing archive export includes extension schema versions and structured observation attachments. Import verifies all bundled definitions against the schemas already registered by the controller. An unknown definition is rejected; declare its version in config.toml and let the controller complete its validated restart before importing. Import then restores all observation identities before validating their references. Archives cannot register or redefine schemas. A conflicting schema, reference or existing attachment rejects the archive transaction rather than silently dropping metadata. Importing the same archive is idempotent. Transfer requires installations supporting the extension contract. This is archive-based transfer, not continuous cross-installation replication or distributed locking; no new synchronization service is introduced.

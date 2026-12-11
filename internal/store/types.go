@@ -167,6 +167,8 @@ type ContextOptions struct {
 }
 
 type AddObservationParams struct {
+	WriteMode protocol.ObservationWriteMode `json:"write_mode,omitempty"`
+	ContentFormat protocol.ObservationContentFormat `json:"content_format,omitempty"`
 	Strict bool `json:"strict,omitempty"`
 	Extensions protocol.Extensions `json:"extensions,omitempty"`
 	SessionID  string          `json:"session_id"`
@@ -182,6 +184,8 @@ type AddObservationParams struct {
 }
 
 type UpdateObservationParams struct {
+	WriteMode protocol.ObservationWriteMode `json:"write_mode,omitempty"`
+	ContentFormat protocol.ObservationContentFormat `json:"content_format,omitempty"`
 	Extensions *protocol.Extensions `json:"extensions,omitempty"`
 	ExpectedRevision *int `json:"expected_revision,omitempty"`
 	Type     *string   `json:"type,omitempty"`

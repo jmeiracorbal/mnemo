@@ -88,17 +88,13 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 			}
 			mode = protocol.ObservationCreateMode(value)
 		}
-		var requestID string
-		if raw, ok := req.GetArguments()["request_id"]; ok {
-			value, ok := raw.(string)
-			if !ok || strings.TrimSpace(value) == "" {
-				return mcp.NewToolResultError("request_id must be a nonempty string"), nil
-			}
-			requestID = value
-		} else if mode == protocol.CreateStrict {
-			return mcp.NewToolResultError("strict creation requires a stable request_id; reuse it for retries"), nil
-		} else {
-			requestID = uuid.NewString()
+		writeMode, format, err := observationWriteArguments(req.GetArguments(), &title, &content)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		requestID, err := observationWriteRequestID(req.GetArguments(), mode == protocol.CreateStrict || writeMode == protocol.WriteExact)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
 		var extensions protocol.Extensions
 		if raw,ok:=req.GetArguments()["extensions"];ok {
@@ -123,14 +119,17 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		}
 		provenance := mcpProvenance("mem_save")
 
-		limits, err := s.Limits(ctx)
-		if err != nil {
-			return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil
+		var limits protocol.LimitsOutput
+		if writeMode != protocol.WriteExact {
+			limits, err = s.Limits(ctx)
+			if err != nil {
+				return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil
+			}
 		}
-		truncated := len(content) > limits.MaxObservationLength
+		truncated := writeMode != protocol.WriteExact && len(content) > limits.MaxObservationLength
 
 		ref, err := s.Create(ctx, requestID, protocol.ObservationCreateInput{
-			Mode: mode,
+			Mode: mode, WriteMode: writeMode, ContentFormat: format,
 			SessionID: sessionID, ProjectID: project, Type: typ,
 			Title: title, Content: content, Scope: scope, TopicKey: topicKey,
 			Tags: tags,Extensions:extensions,
@@ -150,7 +149,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 			}
 		}
 		if truncated {
-			msg += fmt.Sprintf("\n⚠ WARNING: Content was truncated from %d to %d chars. Consider splitting into smaller observations.", len(content), limits.MaxObservationLength)
+			msg += fmt.Sprintf("\n⚠ WARNING: Content was truncated from %d to %d bytes. Consider splitting into smaller observations.", len(content), limits.MaxObservationLength)
 		}
 		return mcp.NewToolResultText(msg), nil
 	}
@@ -215,13 +214,27 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 			changes.Scope == nil && changes.TopicKey == nil && changes.Tags == nil && changes.Extensions==nil {
 			return mcp.NewToolResultError("provide at least one field to update"), nil
 		}
-		limits, err := s.Limits(ctx)
-		if err != nil { return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil }
-		obs, err := s.Update(ctx, uuid.NewString(), protocol.ObservationUpdateInput{Ref: ref, Changes: changes,ExpectedRevision:expected})
+		writeMode, format, err := observationWriteArguments(req.GetArguments(), changes.Title, changes.Content)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		requestID, err := observationWriteRequestID(req.GetArguments(), writeMode == protocol.WriteExact)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		var limits protocol.LimitsOutput
+		if writeMode != protocol.WriteExact && changes.Content != nil {
+			limits, err = s.Limits(ctx)
+			if err != nil { return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil }
+		}
+		obs, err := s.Update(ctx, requestID, protocol.ObservationUpdateInput{
+			Ref: ref, Changes: changes, ExpectedRevision: expected,
+			WriteMode: writeMode, ContentFormat: format,
+		})
 		if err != nil { return mcp.NewToolResultError("Failed to update memory: " + err.Error()), nil }
 		msg := fmt.Sprintf("Memory updated: %s %q (%s, scope=%s)", obs.Ref.String(), obs.Title, obs.Type, obs.Scope)
-		if changes.Content != nil && len(*changes.Content) > limits.MaxObservationLength {
-			msg += fmt.Sprintf("\nWARNING: Content was truncated from %d to %d chars.", len(*changes.Content), limits.MaxObservationLength)
+		if writeMode != protocol.WriteExact && changes.Content != nil && len(*changes.Content) > limits.MaxObservationLength {
+			msg += fmt.Sprintf("\nWARNING: Content was truncated from %d to %d bytes.", len(*changes.Content), limits.MaxObservationLength)
 		}
 		return mcp.NewToolResultText(msg), nil
 	}
