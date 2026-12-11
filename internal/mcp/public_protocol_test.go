@@ -17,6 +17,7 @@ type recordingProtocolBackend struct {
 	sessionID string
 	created   protocol.ObservationCreateInput
 	requestID string
+	updated protocol.ObservationUpdateInput
 	getRef    protocol.ResourceRef
 }
 
@@ -31,6 +32,12 @@ func (b *recordingProtocolBackend) Create(_ context.Context, id string, input pr
 	b.created = input
 	b.requestID = id
 	return protocol.NewObservationRef(input.ProjectID, "obs-recorder")
+}
+
+func (b *recordingProtocolBackend) Update(_ context.Context, id string, input protocol.ObservationUpdateInput) (protocol.Observation, error) {
+	b.requestID = id
+	b.updated = input
+	return protocol.Observation{Ref: input.Ref}, nil
 }
 
 func (b *recordingProtocolBackend) Get(_ context.Context, ref protocol.ResourceRef) (protocol.Observation, error) {
@@ -162,5 +169,46 @@ func TestMCPSaveStrictCreationRequiresStableRequestIdentity(t *testing.T) {
 	result, err = handler(context.Background(), makeProtocolToolRequest(t, "mem_save", args))
 	if err != nil || result == nil || result.IsError || backend.created.Mode != protocol.CreateStrict || backend.requestID != "strict-save-1" {
 		t.Fatalf("strict creation not forwarded: %+v %v, input=%+v", result, err, backend.created)
+	}
+}
+
+func TestMCPExactWritesForwardTextFormatAndRequestID(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
+	content := "  {\n  \"value\": \"é\"\n}\n"
+	args := map[string]any{
+		"title": " Exact ", "content": content, "project": "project-1",
+		"directory": dir, "write_mode": "exact", "content_format": "json",
+	}
+	save := handleSave(backend, runtime)
+	result, err := save(context.Background(), makeProtocolToolRequest(t, "mem_save", args))
+	if err != nil || result == nil || !result.IsError || backend.requestID != "" {
+		t.Fatalf("exact save without ID accepted: %+v %v", result, err)
+	}
+	args["request_id"] = "exact-save"
+	result, err = save(context.Background(), makeProtocolToolRequest(t, "mem_save", args))
+	if err != nil || result == nil || result.IsError || backend.created.Content != content ||
+		backend.created.Title != " Exact " || backend.created.WriteMode != protocol.WriteExact ||
+		backend.created.ContentFormat != protocol.ContentJSON || backend.requestID != "exact-save" {
+		t.Fatalf("exact save changed input: %+v %v", backend.created, err)
+	}
+	update := handleUpdate(backend)
+	args = map[string]any{"ref": "mnemo://project-1/observations/obs-recorder", "content": content,
+		"write_mode": "exact", "content_format": "json", "expected_revision": 1}
+	result, err = update(context.Background(), makeProtocolToolRequest(t, "mem_update", args))
+	if err != nil || result == nil || !result.IsError {
+		t.Fatalf("exact update without ID accepted: %+v %v", result, err)
+	}
+	args["request_id"] = "exact-update"
+	result, err = update(context.Background(), makeProtocolToolRequest(t, "mem_update", args))
+	if err != nil || result == nil || result.IsError || backend.updated.Changes.Content == nil ||
+		*backend.updated.Changes.Content != content || backend.updated.WriteMode != protocol.WriteExact ||
+		backend.updated.ContentFormat != protocol.ContentJSON || backend.requestID != "exact-update" ||
+		backend.updated.ExpectedRevision == nil || *backend.updated.ExpectedRevision != 1 {
+		t.Fatalf("exact update changed input: %+v %v", backend.updated, err)
 	}
 }

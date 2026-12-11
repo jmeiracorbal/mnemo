@@ -11,18 +11,17 @@ import (
 )
 
 func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
-	title := stripPrivateTags(p.Title)
-	content := stripPrivateTags(p.Content)
-
-	if len(content) > s.cfg.MaxObservationLength {
-		content = content[:s.cfg.MaxObservationLength] + "... [truncated]"
+	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, &p.Title, &p.Content)
+	if err != nil {
+		return 0, err
 	}
+	title, content := *prepared.title, *prepared.content
 	scope := normalizeScope(p.Scope)
 	normHash := hashNormalized(content)
 	topicKey := normalizeTopicKey(p.TopicKey)
 
 	var observationID int64
-	err := s.withTx(func(tx *sql.Tx) error {
+	err = s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		sessionProject, err := s.sessionProjectTx(tx, p.SessionID)
 		if err != nil {
@@ -66,7 +65,7 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 			}
 		}
 
-		if !p.Strict && len(p.Extensions)==0 {
+		if !p.Strict && p.WriteMode != protocol.WriteExact && len(p.Extensions)==0 {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
 		existingID, err := q.FindDuplicateObservation(context.Background(), dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
@@ -166,8 +165,12 @@ func (s *Store) GetObservation(id int64) (*Observation, error) {
 }
 
 func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observation, error) {
+	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, p.Title, p.Content)
+	if err != nil {
+		return nil, err
+	}
 	var updated *Observation
-	err := s.withTx(func(tx *sql.Tx) error {
+	err = s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		obs, err := s.getObservationTx(tx, id)
 		if err != nil {
@@ -192,14 +195,11 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 		if p.Type != nil {
 			typ = *p.Type
 		}
-		if p.Title != nil {
-			title = stripPrivateTags(*p.Title)
+		if prepared.title != nil {
+			title = *prepared.title
 		}
-		if p.Content != nil {
-			content = stripPrivateTags(*p.Content)
-			if len(content) > s.cfg.MaxObservationLength {
-				content = content[:s.cfg.MaxObservationLength] + "... [truncated]"
-			}
+		if prepared.content != nil {
+			content = *prepared.content
 		}
 		if p.Project != nil {
 			if err := validateSessionProjectMatch(project, *p.Project); err != nil {

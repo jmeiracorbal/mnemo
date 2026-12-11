@@ -138,6 +138,9 @@ func (c *Client) ListObservations(ctx context.Context, input protocol.Observatio
 
 func (c *Client) Update(ctx context.Context, requestID string, input protocol.ObservationUpdateInput) (protocol.Observation, error) {
 	if err := input.Ref.Validate(); err != nil { return protocol.Observation{}, err }
+	if err := protocol.ValidateObservationWrite(input.WriteMode, input.ContentFormat, input.Changes.Title, input.Changes.Content); err != nil {
+		return protocol.Observation{}, err
+	}
 	var output protocol.ObservationGetOutput
 	if err := c.invoke(ctx, protocol.OperationObservationUpdate, requestID, input, &output); err != nil {
 		return protocol.Observation{}, err
