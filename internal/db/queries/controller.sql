@@ -24,6 +24,11 @@ WHERE project = sqlc.arg('project') AND execution_key = sqlc.arg('execution_key'
 -- name: GetProcessedMCPCommandResult :one
 SELECT action, request_hash, result_json FROM processed_mcp_commands WHERE id = sqlc.arg('id');
 
--- name: InsertProcessedMCPCommand :exec
+-- name: ClaimProcessedMCPCommand :execrows
 INSERT INTO processed_mcp_commands (id, action, result_json, request_hash)
-VALUES (sqlc.arg('id'), sqlc.arg('action'), sqlc.arg('result_json'), sqlc.arg('request_hash'));
+VALUES (sqlc.arg('id'), sqlc.arg('action'), '', sqlc.arg('request_hash'))
+ON CONFLICT(id) DO NOTHING;
+
+-- name: CompleteProcessedMCPCommand :execrows
+UPDATE processed_mcp_commands SET result_json = sqlc.arg('result_json')
+WHERE id = sqlc.arg('id') AND result_json = '';

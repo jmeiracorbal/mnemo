@@ -93,15 +93,29 @@ const (
 	CodeInternal           ErrorCode = "internal"
 )
 
+// ConflictReason distinguishes conflict classes without changing the existing
+// conflict error code in mnemo/1.
+type ConflictReason string
+
+const (
+	ConflictIdentityExists ConflictReason = "identity_exists"
+	ConflictStaleRevision ConflictReason = "stale_revision"
+	ConflictRequestIDReuse ConflictReason = "request_id_reuse"
+)
+
 // Error represents a public protocol failure, without leaking store details.
 type Error struct {
 	Code    ErrorCode `json:"code"`
+	Reason ConflictReason `json:"reason,omitempty"`
 	Message string    `json:"message"`
 }
 
 func (e *Error) Error() string {
 	if e == nil {
 		return "<nil>"
+	}
+	if e.Reason != "" {
+		return string(e.Code) + " (" + string(e.Reason) + "): " + e.Message
 	}
 	return string(e.Code) + ": " + e.Message
 }
@@ -152,11 +166,21 @@ type Provenance struct {
 	MCPTransport     string `json:"mcp_transport,omitempty"`
 }
 
+// ObservationCreateMode distinguishes ordinary memory consolidation from a
+// new observation that must not update or reuse an existing identity.
+type ObservationCreateMode string
+
+const (
+	CreateConsolidate ObservationCreateMode = "consolidate"
+	CreateStrict ObservationCreateMode = "strict"
+)
+
 // ObservationCreateInput uses the real Mnemo project identity. SessionID is
 // optional for standalone callers; MCP adapters pass the already resolved
 // Mnemo session so memory attribution and provenance remain intact.
 // No SQLite row ID, transport detail, or harness identity is exposed.
 type ObservationCreateInput struct {
+	Mode ObservationCreateMode `json:"mode,omitempty"`
 	Extensions Extensions `json:"extensions,omitempty"`
 	ProjectID  string     `json:"project_id"`
 	SessionID  string     `json:"session_id,omitempty"`
@@ -170,6 +194,14 @@ type ObservationCreateInput struct {
 }
 
 func (i ObservationCreateInput) Validate() error {
+	switch i.Mode {
+	case "", CreateConsolidate, CreateStrict:
+	default:
+		return &Error{Code: CodeInvalidRequest, Message: "creation mode must be consolidate or strict"}
+	}
+	if i.Mode == CreateStrict && i.Scope != "" && i.Scope != "project" && i.Scope != "personal" {
+		return &Error{Code: CodeInvalidRequest, Message: "strict creation requires a valid scope"}
+	}
 	if !validResourceToken(i.ProjectID) {
 		return &Error{Code: CodeInvalidRequest, Message: "invalid project_id"}
 	}

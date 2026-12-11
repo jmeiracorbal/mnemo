@@ -1,6 +1,6 @@
 module github.com/jmeiracorbal/mnemo/v2
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/coreos/go-semver v0.3.1

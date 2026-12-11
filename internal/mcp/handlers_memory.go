@@ -80,6 +80,26 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		topicKey, _ := req.GetArguments()["topic_key"].(string)
 		tagsRaw, _ := req.GetArguments()["tags"].(string)
 		tags := parseTags(tagsRaw)
+		mode := protocol.ObservationCreateMode("")
+		if raw, ok := req.GetArguments()["mode"]; ok {
+			value, ok := raw.(string)
+			if !ok || (value != string(protocol.CreateConsolidate) && value != string(protocol.CreateStrict)) {
+				return mcp.NewToolResultError("mode must be consolidate or strict"), nil
+			}
+			mode = protocol.ObservationCreateMode(value)
+		}
+		var requestID string
+		if raw, ok := req.GetArguments()["request_id"]; ok {
+			value, ok := raw.(string)
+			if !ok || strings.TrimSpace(value) == "" {
+				return mcp.NewToolResultError("request_id must be a nonempty string"), nil
+			}
+			requestID = value
+		} else if mode == protocol.CreateStrict {
+			return mcp.NewToolResultError("strict creation requires a stable request_id; reuse it for retries"), nil
+		} else {
+			requestID = uuid.NewString()
+		}
 		var extensions protocol.Extensions
 		if raw,ok:=req.GetArguments()["extensions"];ok {
 			value,ok:=raw.(string)
@@ -109,7 +129,8 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		}
 		truncated := len(content) > limits.MaxObservationLength
 
-		ref, err := s.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
+		ref, err := s.Create(ctx, requestID, protocol.ObservationCreateInput{
+			Mode: mode,
 			SessionID: sessionID, ProjectID: project, Type: typ,
 			Title: title, Content: content, Scope: scope, TopicKey: topicKey,
 			Tags: tags,Extensions:extensions,

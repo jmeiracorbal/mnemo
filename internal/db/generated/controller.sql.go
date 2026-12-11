@@ -27,6 +27,44 @@ func (q *Queries) BindExecutionSessionKey(ctx context.Context, arg BindExecution
 	return err
 }
 
+const claimProcessedMCPCommand = `-- name: ClaimProcessedMCPCommand :execrows
+INSERT INTO processed_mcp_commands (id, action, result_json, request_hash)
+VALUES (?1, ?2, '', ?3)
+ON CONFLICT(id) DO NOTHING
+`
+
+type ClaimProcessedMCPCommandParams struct {
+	ID          string `json:"id"`
+	Action      string `json:"action"`
+	RequestHash string `json:"request_hash"`
+}
+
+func (q *Queries) ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, claimProcessedMCPCommand, arg.ID, arg.Action, arg.RequestHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const completeProcessedMCPCommand = `-- name: CompleteProcessedMCPCommand :execrows
+UPDATE processed_mcp_commands SET result_json = ?1
+WHERE id = ?2 AND result_json = ''
+`
+
+type CompleteProcessedMCPCommandParams struct {
+	ResultJson string `json:"result_json"`
+	ID         string `json:"id"`
+}
+
+func (q *Queries) CompleteProcessedMCPCommand(ctx context.Context, arg CompleteProcessedMCPCommandParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, completeProcessedMCPCommand, arg.ResultJson, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getExecutionSessionEndedAt = `-- name: GetExecutionSessionEndedAt :one
 SELECT ended_at FROM sessions
 WHERE id = ?1 AND project = ?2 AND is_deleted = 0
@@ -119,26 +157,4 @@ func (q *Queries) InsertProcessedEvent(ctx context.Context, arg InsertProcessedE
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const insertProcessedMCPCommand = `-- name: InsertProcessedMCPCommand :exec
-INSERT INTO processed_mcp_commands (id, action, result_json, request_hash)
-VALUES (?1, ?2, ?3, ?4)
-`
-
-type InsertProcessedMCPCommandParams struct {
-	ID          string `json:"id"`
-	Action      string `json:"action"`
-	ResultJson  string `json:"result_json"`
-	RequestHash string `json:"request_hash"`
-}
-
-func (q *Queries) InsertProcessedMCPCommand(ctx context.Context, arg InsertProcessedMCPCommandParams) error {
-	_, err := q.db.ExecContext(ctx, insertProcessedMCPCommand,
-		arg.ID,
-		arg.Action,
-		arg.ResultJson,
-		arg.RequestHash,
-	)
-	return err
 }

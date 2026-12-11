@@ -167,6 +167,7 @@ type ContextOptions struct {
 }
 
 type AddObservationParams struct {
+	Strict bool `json:"strict,omitempty"`
 	Extensions protocol.Extensions `json:"extensions,omitempty"`
 	SessionID  string          `json:"session_id"`
 	Type       string          `json:"type"`
