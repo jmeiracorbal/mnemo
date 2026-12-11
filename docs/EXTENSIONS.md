@@ -186,7 +186,7 @@ input := protocol.ObservationCreateInput{
     ProjectID: "stock",
     Type: "asset",
     Title: "Inventory snapshot",
-    Content: "{\\n  \\"quantity\\": 10\\n}\\n",
+    Content: "{\n  \"quantity\": 10\n}\n",
     Mode: protocol.CreateStrict,
     WriteMode: protocol.WriteExact,
     ContentFormat: protocol.ContentJSON,

@@ -101,24 +101,49 @@ func TestExactWritePreservesTextAndRejectsAtomicChanges(t *testing.T) {
 	bad.Content = "valid"
 	bad.Title = " <private>hidden</private>"
 	assertCode(create("private-title", bad), protocol.CodePrivacyRestricted)
+	bad.Title, bad.Content, bad.ContentFormat = "valid title", "{", protocol.ContentJSON
+	assertCode(create("invalid-json-create", bad), protocol.CodeInvalidContent)
 	page, err := s.ListObservationPage(ctx, protocol.ObservationListInput{ProjectID: input.ProjectID})
-	if err != nil || page.TotalCount != 1 || page.Observations[0].Ref != ref || page.Observations[0].Content != boundary {
+	if err != nil || page.TotalCount != 1 || len(page.Observations) != 1 || page.Observations[0].Ref != ref || page.Observations[0].Content != boundary {
 		t.Fatalf("rejected creates changed enumeration: %+v %v", page, err)
 	}
-	// Reopen persistent storage and replay the successful update.
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = New(cfg)
+	// Compare the native record before and after reopening, and compare the
+	// public representation separately: omitted empty fields need not have
+	// identical Go allocation state after a JSON round trip.
+	committed, _, err := s.protocolGetObservation(ctx, ref)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if committed.Title != input.Title || committed.Content != boundary ||
+		committed.RevisionCount != before.RevisionCount+1 || committed.DuplicateCount != before.DuplicateCount ||
+		!reflect.DeepEqual(committed.Tags, before.Tags) {
+		t.Fatalf("unexpected committed record: %+v", committed)
+	}
+	committedJSON, err := json.Marshal(protocol.ObservationGetOutput{Observation: committed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedJSON, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(committedJSON) != string(updatedJSON) {
+		t.Fatalf("update response differs from committed record:\nresponse: %s\nrecord: %s", updatedJSON, committedJSON)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
 	if replay := strictResponse(t, s, "after-reopen", payload); !reflect.DeepEqual(replay, updated) {
 		t.Fatal("exact update replay changed after reopen")
 	}
 	persisted, _, err := s.protocolGetObservation(ctx, ref)
-	if err != nil || !reflect.DeepEqual(persisted, out.Observation) {
-		t.Fatalf("exact content did not survive reopen: %+v %v", persisted, err)
+	if err != nil || !reflect.DeepEqual(persisted, committed) {
+		t.Fatalf("exact record changed after reopen:\nexpected: %+v\nactual: %+v\nerror: %v", committed, persisted, err)
 	}
 }
 

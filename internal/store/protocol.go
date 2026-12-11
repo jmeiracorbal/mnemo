@@ -616,8 +616,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		if err := input.Validate(); err != nil {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: err.Error()}
-			break
+			return nil, err
 		}
 		ref, err := s.protocolCreateObservation(input)
 		if err != nil {
