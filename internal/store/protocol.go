@@ -128,6 +128,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			Type: change.Type, Title: change.Title, Content: change.Content,
 			Scope: change.Scope, TopicKey: change.TopicKey, Tags: change.Tags,
 			Extensions:change.Extensions,ExpectedRevision:input.ExpectedRevision,
+			WriteMode: input.WriteMode, ContentFormat: input.ContentFormat,
 		})
 		if err != nil { return nil, err }
 		result = protocol.ObservationGetOutput{Observation: projectObservation(input.Ref, updated)}
@@ -615,8 +616,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		if err := input.Validate(); err != nil {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: err.Error()}
-			break
+			return nil, err
 		}
 		ref, err := s.protocolCreateObservation(input)
 		if err != nil {
@@ -692,6 +692,7 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 	}
 	id, err := s.AddObservation(AddObservationParams{
 		Strict: input.Mode == protocol.CreateStrict,
+		WriteMode: input.WriteMode, ContentFormat: input.ContentFormat,
 		SessionID: sessionID, Project: input.ProjectID, Type: input.Type,
 		Title: input.Title, Content: input.Content, Scope: input.Scope,
 		TopicKey: input.TopicKey, Tags: input.Tags, Extensions:input.Extensions,

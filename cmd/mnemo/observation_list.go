@@ -170,9 +170,11 @@ func listScalar(field protocol.ExtensionField, value string) (json.RawMessage, e
 func buildListFilters(schemas []protocol.ExtensionSchema, groups []listFilterSpec, project string) ([]protocol.ExtensionFilter, error) {
 	var filters []protocol.ExtensionFilter
 	for _, group := range groups {
-		field, ok := indexedListFields(schemas, group.namespace, group.version)[group.field]
-		if !ok {
-			return nil, fmt.Errorf("unknown or unindexed field %s.%s", group.namespace, group.field)
+		_, field, err := protocol.ResolveExtensionFilter(schemas, protocol.ExtensionFilter{
+			Namespace: group.namespace, Version: group.version, Field: group.field,
+		})
+		if err != nil {
+			return nil, err
 		}
 		if len(group.conditions) == 0 {
 			return nil, fmt.Errorf("provide a value or comparison for %s.%s", group.namespace, group.field)

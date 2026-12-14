@@ -91,6 +91,9 @@ const (
 	CodeConflict           ErrorCode = "conflict"
 	CodeUnavailable        ErrorCode = "unavailable"
 	CodeInternal           ErrorCode = "internal"
+	CodeContentTooLarge    ErrorCode = "content_too_large"
+	CodePrivacyRestricted  ErrorCode = "privacy_restricted"
+	CodeInvalidContent     ErrorCode = "invalid_content"
 )
 
 // ConflictReason distinguishes conflict classes without changing the existing
@@ -180,6 +183,8 @@ const (
 // Mnemo session so memory attribution and provenance remain intact.
 // No SQLite row ID, transport detail, or harness identity is exposed.
 type ObservationCreateInput struct {
+	WriteMode ObservationWriteMode `json:"write_mode,omitempty"`
+	ContentFormat ObservationContentFormat `json:"content_format,omitempty"`
 	Mode ObservationCreateMode `json:"mode,omitempty"`
 	Extensions Extensions `json:"extensions,omitempty"`
 	ProjectID  string     `json:"project_id"`
@@ -208,7 +213,7 @@ func (i ObservationCreateInput) Validate() error {
 	if strings.TrimSpace(i.Type) == "" || strings.TrimSpace(i.Title) == "" || strings.TrimSpace(i.Content) == "" {
 		return &Error{Code: CodeInvalidRequest, Message: "type, title and content are required"}
 	}
-	return nil
+	return ValidateObservationWrite(i.WriteMode, i.ContentFormat, &i.Title, &i.Content)
 }
 
 type ObservationCreateOutput struct {
