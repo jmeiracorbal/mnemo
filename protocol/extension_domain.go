@@ -175,17 +175,33 @@ func (s ExtensionSchema) Normalize(ext Extension) (Extension,error) {
 	return out,nil
 }
 
-// NormalizeFilter normalizes a single equality filter against this schema.
-func (s ExtensionSchema) NormalizeFilter(filter ExtensionFilter) (json.RawMessage,error) {
-	if (filter.Operator != "" && filter.Operator != FilterEqual) || len(filter.Values) != 0 {
-		return nil, extensionError("expected a single equality filter")
+// ResolveExtensionFilter selects compatible registered definitions without
+// changing historical observations. Missing fields are excluded, not coerced.
+func ResolveExtensionFilter(schemas []ExtensionSchema, filter ExtensionFilter) ([]int64, ExtensionField, error) {
+	var versions []int64
+	var definition ExtensionField
+	if filter.Version < 0 {
+		return nil, definition, &Error{Code: CodeInvalidRequest, Message: "extension filter version must be nonnegative"}
 	}
-	if filter.Namespace != s.Namespace || (filter.Version != 0 && filter.Version != s.Version) {
-		return nil,extensionError("filter must identify the registered schema version")
+	for _, schema := range schemas {
+		if schema.Namespace != filter.Namespace || (filter.Version != 0 && schema.Version != filter.Version) {
+			continue
+		}
+		field, ok := schema.Fields[filter.Field]
+		if !ok {
+			continue
+		}
+		if !field.Indexed {
+			return nil, definition, &Error{Code: CodeInvalidRequest, Message: "extension filter field is not indexed"}
+		}
+		if len(versions) != 0 && field != definition {
+			return nil, definition, &Error{Code: CodeInvalidRequest, Message: "incompatible extension filter field definitions"}
+		}
+		definition = field
+		versions = append(versions, schema.Version)
 	}
-	field,ok:=s.Fields[filter.Field]
-	if !ok||!field.Indexed {
-		return nil,extensionError("filter field %s.%s is not indexed",s.Namespace,filter.Field)
+	if len(versions) == 0 {
+		return nil, definition, &Error{Code: CodeInvalidRequest, Message: "extension filter requires a registered indexed field"}
 	}
-	return field.Normalize(filter.Value)
+	return versions, definition, nil
 }

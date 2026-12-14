@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/client"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/observationargs"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -36,24 +37,20 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 		if !ok { return fallback }
 		return int(value)
 	}
-	tags := func(key string) []string {
-		var out []string
-		for _, value := range strings.Split(stringArg(key), ",") {
-			if trimmed := strings.TrimSpace(value); trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-		return out
-	}
+	tags := func(key string) []string { return observationargs.Tags(stringArg(key)) }
 	// These tools only read Mnemo data; no execution session is created.
 	switch tool {
 	case "mem_search":
-		value, err := api.Search(ctx, protocol.ObservationSearchInput{
-			Query: stringArg("query"), ProjectID: stringArg("project"),
-			Type: stringArg("type"), Scope: stringArg("scope"),
-			TopicKey: stringArg("topic_key"), Tags: tags("tags"),
-			PreferTags: tags("prefer_tags"), Limit: limitArg("limit", 10),
-		})
+		// Native callers have already validated the workspace project.
+		input, err := observationargs.Search(args, project)
+		if err != nil { return "", err }
+		value, err := api.Search(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_list_observations":
+		input, err := observationargs.List(args)
+		if err != nil { return "", err }
+		value, err := api.ListObservations(ctx, input)
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_suggest_topic_key":
@@ -111,19 +108,9 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_update":
-		ref, err := protocol.ParseResourceRef(stringArg("ref"))
+		input, requestID, err := observationargs.Update(args)
 		if err != nil { return "", err }
-		changes := protocol.ObservationChanges{}
-		if value, ok := args["title"].(string); ok { changes.Title = &value }
-		if value, ok := args["content"].(string); ok { changes.Content = &value }
-		if value, ok := args["type"].(string); ok { changes.Type = &value }
-		if value, ok := args["scope"].(string); ok { changes.Scope = &value }
-		if value, ok := args["topic_key"].(string); ok { changes.TopicKey = &value }
-		if _, ok := args["tags"]; ok {
-			parsed := tags("tags")
-			changes.Tags = &parsed
-		}
-		updated, err := api.Update(ctx, uuid.NewString(), protocol.ObservationUpdateInput{Ref: ref, Changes: changes})
+		updated, err := api.Update(ctx, requestID, input)
 		if err != nil { return "", err }
 		return jsonText(updated)
 	case "mem_merge_tags":
@@ -135,6 +122,13 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 
 	}
 
+	var saveInput protocol.ObservationCreateInput
+	var saveRequestID string
+	if tool == "mem_save" {
+		var err error
+		saveInput, saveRequestID, err = observationargs.Create(args, project)
+		if err != nil { return "", err }
+	}
 	// Mutating tools resolve the real native agent execution session, preserving
 	// its identity rather than allocating an unrelated MCP session.
 	sessionID, err := api.ResolveSession(ctx, uuid.NewString(), protocol.SessionResolveInput{
@@ -144,16 +138,11 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 	provenance := protocol.Provenance{AgentID: agent, SourceKindID: "agent_adapter", ToolID: tool}
 	switch tool {
 	case "mem_save":
-		kind := stringArg("type")
-		if kind == "" { kind = "manual" }
-		title, content := stringArg("title"), stringArg("content")
-		ref, err := api.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
-			ProjectID: project, SessionID: sessionID, Type: kind,
-			Title: title, Content: content, Scope: stringArg("scope"),
-			TopicKey: stringArg("topic_key"), Tags: tags("tags"), Provenance: provenance,
-		})
+		saveInput.SessionID = sessionID
+		saveInput.Provenance = provenance
+		ref, err := api.Create(ctx, saveRequestID, saveInput)
 		if err != nil { return "", err }
-		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", title, kind, ref.String()), nil
+		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", saveInput.Title, saveInput.Type, ref.String()), nil
 	case "mem_save_prompt":
 		content := stringArg("content")
 		if err := api.CreatePrompt(ctx, uuid.NewString(), protocol.PromptCreateInput{

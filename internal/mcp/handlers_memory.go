@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/observationargs"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 		"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -16,26 +16,13 @@ import (
 func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
-		query, _ := args["query"].(string)
-		typ, _ := args["type"].(string)
 		project, _ := args["project"].(string)
-		scope, _ := args["scope"].(string)
-		topicKey, _ := args["topic_key"].(string)
-		tagsRaw, _ := args["tags"].(string)
-		preferRaw, _ := args["prefer_tags"].(string)
-		var filters []protocol.ExtensionFilter
-		if raw,ok:=args["extension_filters"];ok {
-			value,ok:=raw.(string)
-			if !ok||json.Unmarshal([]byte(value),&filters)!=nil||filters==nil {
-				return mcp.NewToolResultError("extension_filters must be a JSON array"),nil
-			}
+		input, err := observationargs.Search(args, project)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
-		results, err := s.Search(ctx, protocol.ObservationSearchInput{
-			ExtensionFilters:filters,
-			Query: query, ProjectID: project, Type: typ, Scope: scope,
-			TopicKey: topicKey, Tags: parseTags(tagsRaw),
-			PreferTags: parseTags(preferRaw), Limit: intArg(req, "limit", 10),
-		})
+		query := input.Query
+		results, err := s.Search(ctx, input)
 		if err != nil {
 			return mcp.NewToolResultError("Search error: " + err.Error()), nil
 		}
@@ -71,46 +58,20 @@ func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		title, _ := req.GetArguments()["title"].(string)
-		content, _ := req.GetArguments()["content"].(string)
-		typ, _ := req.GetArguments()["type"].(string)
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-		scope, _ := req.GetArguments()["scope"].(string)
-		topicKey, _ := req.GetArguments()["topic_key"].(string)
-		tagsRaw, _ := req.GetArguments()["tags"].(string)
-		tags := parseTags(tagsRaw)
-		mode := protocol.ObservationCreateMode("")
-		if raw, ok := req.GetArguments()["mode"]; ok {
-			value, ok := raw.(string)
-			if !ok || (value != string(protocol.CreateConsolidate) && value != string(protocol.CreateStrict)) {
-				return mcp.NewToolResultError("mode must be consolidate or strict"), nil
-			}
-			mode = protocol.ObservationCreateMode(value)
-		}
-		writeMode, format, err := observationWriteArguments(req.GetArguments(), &title, &content)
+		args := req.GetArguments()
+		project, _ := args["project"].(string)
+		directory, _ := args["directory"].(string)
+		input, requestID, err := observationargs.Create(args, project)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		requestID, err := observationWriteRequestID(req.GetArguments(), mode == protocol.CreateStrict || writeMode == protocol.WriteExact)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		var extensions protocol.Extensions
-		if raw,ok:=req.GetArguments()["extensions"];ok {
-			value,ok:=raw.(string)
-			if !ok||json.Unmarshal([]byte(value),&extensions)!=nil||extensions==nil {
-				return mcp.NewToolResultError("extensions must be a JSON object"),nil
-			}
-		}
+		title, content, typ := input.Title, input.Content, input.Type
+		topicKey, tags, writeMode := input.TopicKey, input.Tags, input.WriteMode
 
 		if err := validateMarker(project, directory); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		if typ == "" {
-			typ = "manual"
-		}
 		suggestedTopicKey := suggestTopicKey(typ, title, content)
 
 		sessionID, err := runtime.resolveSession(s, project, directory, req)
@@ -128,13 +89,9 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		}
 		truncated := writeMode != protocol.WriteExact && len(content) > limits.MaxObservationLength
 
-		ref, err := s.Create(ctx, requestID, protocol.ObservationCreateInput{
-			Mode: mode, WriteMode: writeMode, ContentFormat: format,
-			SessionID: sessionID, ProjectID: project, Type: typ,
-			Title: title, Content: content, Scope: scope, TopicKey: topicKey,
-			Tags: tags,Extensions:extensions,
-			Provenance: provenance,
-		})
+		input.SessionID = sessionID
+		input.Provenance = provenance
+		ref, err := s.Create(ctx, requestID, input)
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save: " + err.Error()), nil
 		}
@@ -180,57 +137,17 @@ func handleSuggestTopicKey() server.ToolHandlerFunc {
 
 func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		raw, _ := req.GetArguments()["ref"].(string)
-		ref, err := protocol.ParseResourceRef(raw)
-		if err != nil { return mcp.NewToolResultError("Invalid Mnemo ref: " + err.Error()), nil }
-		changes := protocol.ObservationChanges{}
-		if v, ok := req.GetArguments()["title"].(string); ok { changes.Title = &v }
-		if v, ok := req.GetArguments()["content"].(string); ok { changes.Content = &v }
-		if v, ok := req.GetArguments()["type"].(string); ok { changes.Type = &v }
-		if v, ok := req.GetArguments()["scope"].(string); ok { changes.Scope = &v }
-		if v, ok := req.GetArguments()["topic_key"].(string); ok { changes.TopicKey = &v }
-		if v, ok := req.GetArguments()["tags"].(string); ok {
-			tags := parseTags(v)
-			changes.Tags = &tags
-		}
-		if raw,ok:=req.GetArguments()["extensions"];ok {
-			var extensions protocol.Extensions
-			value,ok:=raw.(string)
-			if !ok||json.Unmarshal([]byte(value),&extensions)!=nil||extensions==nil {
-				return mcp.NewToolResultError("extensions must be a JSON object"),nil
-			}
-			changes.Extensions=&extensions
-		}
-		var expected *int
-		if raw,ok:=req.GetArguments()["expected_revision"];ok {
-			n,ok:=raw.(float64)
-			if !ok||n<1||math.Trunc(n)!=n||n>float64(1<<53-1) {
-				return mcp.NewToolResultError("expected_revision must be a positive integer"),nil
-			}
-			v:=int(n)
-			expected=&v
-		}
-		if changes.Title == nil && changes.Content == nil && changes.Type == nil &&
-			changes.Scope == nil && changes.TopicKey == nil && changes.Tags == nil && changes.Extensions==nil {
-			return mcp.NewToolResultError("provide at least one field to update"), nil
-		}
-		writeMode, format, err := observationWriteArguments(req.GetArguments(), changes.Title, changes.Content)
+		input, requestID, err := observationargs.Update(req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		requestID, err := observationWriteRequestID(req.GetArguments(), writeMode == protocol.WriteExact)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
+		writeMode, changes := input.WriteMode, input.Changes
 		var limits protocol.LimitsOutput
 		if writeMode != protocol.WriteExact && changes.Content != nil {
 			limits, err = s.Limits(ctx)
 			if err != nil { return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil }
 		}
-		obs, err := s.Update(ctx, requestID, protocol.ObservationUpdateInput{
-			Ref: ref, Changes: changes, ExpectedRevision: expected,
-			WriteMode: writeMode, ContentFormat: format,
-		})
+		obs, err := s.Update(ctx, requestID, input)
 		if err != nil { return mcp.NewToolResultError("Failed to update memory: " + err.Error()), nil }
 		msg := fmt.Sprintf("Memory updated: %s %q (%s, scope=%s)", obs.Ref.String(), obs.Title, obs.Type, obs.Scope)
 		if writeMode != protocol.WriteExact && changes.Content != nil && len(*changes.Content) > limits.MaxObservationLength {
@@ -290,7 +207,7 @@ func handleContext(s MemoryBackend) server.ToolHandlerFunc {
 		boostRaw, _ := args["prefer_tags"].(string)
 		contextText, err := s.Context(ctx, protocol.ContextBuildInput{
 			ProjectID: project, Scope: scope, TopicKey: topicKey,
-			Tags: parseTags(tagsRaw), PreferTags: parseTags(boostRaw),
+			Tags: observationargs.Tags(tagsRaw), PreferTags: observationargs.Tags(boostRaw),
 		})
 		if err != nil { return mcp.NewToolResultError("Failed to get context: " + err.Error()), nil }
 		if contextText == "" { return mcp.NewToolResultText("No previous session memories found."), nil }

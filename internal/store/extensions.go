@@ -240,37 +240,6 @@ type storedExtensionFilter struct {
 	Comparisons []int `json:"comparisons"`
 }
 
-// resolveExtensionFilter selects compatible registered definitions without
-// changing historical observations. Missing fields are excluded, not coerced.
-func resolveExtensionFilter(schemas []protocol.ExtensionSchema, filter protocol.ExtensionFilter) ([]int64, protocol.ExtensionField, error) {
-	var versions []int64
-	var definition protocol.ExtensionField
-	if filter.Version < 0 {
-		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter version must be nonnegative"}
-	}
-	for _, schema := range schemas {
-		if schema.Namespace != filter.Namespace || (filter.Version != 0 && schema.Version != filter.Version) {
-			continue
-		}
-		field, ok := schema.Fields[filter.Field]
-		if !ok {
-			continue
-		}
-		if !field.Indexed {
-			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter field is not indexed"}
-		}
-		if len(versions) != 0 && field != definition {
-			return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "incompatible extension filter field definitions"}
-		}
-		definition = field
-		versions = append(versions, schema.Version)
-	}
-	if len(versions) == 0 {
-		return nil, definition, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "extension filter requires a registered indexed field"}
-	}
-	return versions, definition, nil
-}
-
 func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptions) (string, error) {
 	filters := make([]storedExtensionFilter, 0, len(opts.ExtensionFilters))
 	if len(opts.ExtensionFilters) != 0 {
@@ -279,7 +248,7 @@ func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptio
 			return "", err
 		}
 		for _, filter := range opts.ExtensionFilters {
-			versions, field, err := resolveExtensionFilter(schemas, filter)
+			versions, field, err := protocol.ResolveExtensionFilter(schemas, filter)
 			if err != nil {
 				return "", err
 			}

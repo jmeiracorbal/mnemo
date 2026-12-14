@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -46,7 +47,7 @@ func TestExtensionScalarTypesAndCanonicalValues(t *testing.T) {
 	}
 }
 
-func TestExtensionRequiredFieldsAndIndexedFilters(t *testing.T) {
+func TestExtensionRequiredFields(t *testing.T) {
 	s:=ExtensionSchema{Namespace:"inventory",Version:1,Fields:map[string]ExtensionField{
 		"serial":{Kind:FieldString,Required:true,Indexed:true,Unique:true},
 		"quantity":{Kind:FieldInteger},
@@ -57,11 +58,41 @@ func TestExtensionRequiredFieldsAndIndexedFilters(t *testing.T) {
 	if _,err:=s.Normalize(e);err!=nil { t.Fatal(err) }
 	e.Fields["unregistered"]=json.RawMessage("true")
 	if _,err:=s.Normalize(e);err==nil { t.Fatal("unknown field accepted") }
-	if _,err:=s.NormalizeFilter(ExtensionFilter{Namespace:s.Namespace,Version:1,Field:"quantity",Value:json.RawMessage("2")});err==nil {
-		t.Fatal("unindexed filter accepted")
+}
+
+func TestResolveExtensionFilter(t *testing.T) {
+	v1 := ExtensionSchema{Namespace: "inventory", Version: 1, Fields: map[string]ExtensionField{
+		"serial": {Kind: FieldString, Indexed: true},
+		"private": {Kind: FieldString},
+	}}
+	v2 := ExtensionSchema{Namespace: "inventory", Version: 2, Fields: map[string]ExtensionField{
+		"serial": v1.Fields["serial"], "private": v1.Fields["private"],
+		"count": {Kind: FieldInteger, Indexed: true},
+	}}
+	schemas := []ExtensionSchema{v1, v2}
+	for _, tc := range []struct {
+		filter ExtensionFilter
+		want []int64
+	}{
+		{ExtensionFilter{Namespace: "inventory", Field: "serial"}, []int64{1, 2}},
+		{ExtensionFilter{Namespace: "inventory", Field: "serial", Version: 2}, []int64{2}},
+		{ExtensionFilter{Namespace: "inventory", Field: "count"}, []int64{2}},
+		{ExtensionFilter{Namespace: "inventory", Field: "count", Version: 1}, nil},
+		{ExtensionFilter{Namespace: "inventory", Field: "private"}, nil},
+		{ExtensionFilter{Namespace: "unknown", Field: "serial"}, nil},
+		{ExtensionFilter{Namespace: "inventory", Field: "serial", Version: -1}, nil},
+	} {
+		got, _, err := ResolveExtensionFilter(schemas, tc.filter)
+		if tc.want == nil {
+			if err == nil { t.Fatalf("invalid filter accepted: %+v", tc.filter) }
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("versions = %v, want %v (%v)", got, tc.want, err)
+		}
 	}
-	if _,err:=s.NormalizeFilter(ExtensionFilter{Namespace:s.Namespace,Version:1,Field:"serial",Value:json.RawMessage(`"ABC"`)});err!=nil { t.Fatal(err) }
-	if _, err := s.NormalizeFilter(ExtensionFilter{Namespace: s.Namespace, Field: "serial", Value: json.RawMessage(`"ABC"`)}); err != nil {
-		t.Fatal(err)
+	v2.Fields["serial"] = ExtensionField{Kind: FieldInteger, Indexed: true}
+	if _, _, err := ResolveExtensionFilter(schemas, ExtensionFilter{Namespace: "inventory", Field: "serial"}); err == nil {
+		t.Fatal("incompatible definitions accepted")
 	}
 }

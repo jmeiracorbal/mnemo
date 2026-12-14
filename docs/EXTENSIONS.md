@@ -151,6 +151,128 @@ Each page and its count use one SQLite read snapshot. Across pages there is no s
 
 The same indexed extension filters work in search and list. Omitted operator or `eq` uses one `value`; `in` uses a nonempty `values` array (up to 100); `gt`, `gte`, `lt`, `lte` use one value and support signed 64-bit integers, finite numbers and strings (SQLite binary collation on decoded strings). Ranges combine lower and upper filters with AND. Boolean and reference fields support equality and membership only. Exact integer comparison does not convert values to floating point. Optional `created_from` and `updated_from` are inclusive; `created_before` and `updated_before` are exclusive. All bounds are RFC3339 timestamps compared with SQLite's date functions (millisecond precision).
 
+### Native agent integration
+
+The Pi native adapter uses the same typed tool argument decoding as MCP. `mem_search` accepts `extension_filters` and uses the validated workspace project; `mem_list_observations` accepts the same structured `input` as MCP, including an explicit project filter and continuation cursor. `mem_save` and `mem_update` accept extension attachments, write options, request IDs and (for updates) expected revisions. Exact and strict writes require explicit stable request IDs. No alternate persistence path is used.
+
+For Go integrations, `protocol.ResolveExtensionFilter` resolves the indexed field and compatible registered versions. The former equality-only `ExtensionSchema.NormalizeFilter` helper is removed; use the resolver and the field's `Normalize` method if local validation is needed. The public search and list inputs are unchanged.
+
+### Reproducible query benchmarks
+
+Run the following command to measure the actual store's indexed filtering, FTS and first/continuation pages with 1,000 and 10,000 observations spanning two compatible schema versions. Fixture creation is outside the measured read operations. Linux CI runs three iterations for each case and reports time and allocations; it checks result counts but does not impose a machine-dependent latency threshold.
+
+```sh
+go test ./internal/store -run '^
+
+The public Go client continues to use `Create(ctx, requestID, input)`. Set `ObservationCreateInput.Mode` to `protocol.CreateStrict` (wire value `"strict"`) to require insertion rather than consolidation. The omitted mode and `"consolidate"` retain normal topic upsert and content deduplication behavior.
+
+A strict create rejects an existing live normalized topic identity in the same project and scope, and rejects collisions with registered unique extension fields. It never updates the winning record or increments its revision or duplicate counters. Without a topic or unique field, a new strict request creates a fresh observation even if its text equals another record. Topic identity is evaluated at creation time; it does not impose permanent uniqueness on ordinary consolidation, imports or later updates. Unique extension constraints remain installation-wide and span compatible versions.
+
+All public mutations reserve their existing durable request identity within the SQLite transaction before reading mutable state. A competing writer cannot pass the same identity check concurrently. Existing persistent uniqueness constraints on extension values and request IDs are retained. The final result and domain changes commit together; typed domain failures roll back partial mutations and record the failure outcome. No second identity registry or distributed lock is introduced.
+
+Reuse exactly the same request ID and payload after a timeout or lost reply. A new request ID represents a new mutation. The stable public error code `conflict` now carries a machine-readable `reason` where applicable:
+
+- `identity_exists`: existing topic identity or unique extension value.
+- `stale_revision`: the expected revision differs from the stored revision.
+- `request_id_reuse`: the request ID has already been used with a different operation or payload.
+
+A missing resource still returns `not_found`. General schema-definition conflicts keep the existing conflict code without an identity reason. A repeated request returns its committed result, including a recorded typed failure.
+
+MCP `mem_save` accepts `mode: "strict"` and requires an explicit stable `request_id` for strict writes. Reuse the ID and identical input for retries; use a new ID for a different write. Ordinary saves retain the existing default behavior.
+
+## Conditional update
+
+Read the observation revision using Get. Pass that number as `ExpectedRevision` in ObservationUpdateInput. The check and the complete update share the controller's SQLite transaction. A mismatch returns conflict with reason `stale_revision` and changes no observation or extension values. A successful update increments the native revision. Retrying a successful command with its original request ID returns the recorded response. Use a new request ID for a different mutation. Omit Extensions in ObservationChanges to preserve metadata; an explicit empty map removes all attachments. Supplying a nonempty map replaces the attached namespaces atomically. MCP uses `expected_revision` for the same check. No second revision counter is introduced.
+
+## Exact content writes
+
+Set `WriteMode: protocol.WriteExact` on `ObservationCreateInput` or `ObservationUpdateInput` (wire field `write_mode: "exact"`). The default, `capture`, preserves ordinary memory sanitization, trimming, truncation and consolidation behavior.
+
+Exact writes preserve the supplied UTF-8 title and content, including whitespace, line endings and Unicode. The guarantee applies to decoded string values, not the encoding of the surrounding RPC envelope. The existing `limits.get` / `Limits` field `max_observation_length` is measured in UTF-8 **bytes** and applies to content, not the title. No limit is increased. Exact writes reject content larger than that limit rather than appending a truncation marker.
+
+Optional `ContentFormat: protocol.ContentJSON` (wire field `content_format: "json"`) validates the entire supplied content as one JSON value. This is a per-write assertion, not a persisted media type or domain schema. The original JSON text is stored without parsing it into database fields, canonicalizing it or reserializing it. Private markers are rejected in raw title/content and in decoded JSON string values and keys, including escaped markers; exact mode does not disable privacy protections.
+
+```go
+input := protocol.ObservationCreateInput{
+    ProjectID: "stock",
+    Type: "asset",
+    Title: "Inventory snapshot",
+    Content: "{\n  \"quantity\": 10\n}\n",
+    Mode: protocol.CreateStrict,
+    WriteMode: protocol.WriteExact,
+    ContentFormat: protocol.ContentJSON,
+}
+ref, err := api.Create(ctx, requestID, input)
+```
+
+Use strict identity creation when a new identity is required. Exact creation without strict mode may still consolidate an existing topic; it never uses normalized-text deduplication to return content different from what was supplied. Updates can use `ExpectedRevision` with exact mode. A rejected write leaves the observation, revision, tags, extension values and indexes unchanged. The durable ledger records the outcome; retry with the same request ID and payload.
+
+Typed failures: `content_too_large` for the byte limit, `privacy_restricted` for private markers, `invalid_content` for invalid UTF-8 or declared JSON, and `invalid_request` for incompatible write options. Existing identity and revision conflicts retain their conflict reasons. No rejected private value is included in the error message.
+
+MCP `mem_save` and `mem_update` accept `write_mode`, optional `content_format` and an explicit `request_id` for exact writes. Keep the same request ID and input when retrying.
+
+## Portability
+
+The existing archive export includes extension schema versions and structured observation attachments. Import verifies all bundled definitions against the schemas already registered by the controller. An unknown definition is rejected; declare its version in config.toml and let the controller complete its validated restart before importing. Import then restores all observation identities before validating their references. Archives cannot register or redefine schemas. A conflicting schema, reference or existing attachment rejects the archive transaction rather than silently dropping metadata. Importing the same archive is idempotent. Transfer requires installations supporting the extension contract. This is archive-based transfer, not continuous cross-installation replication or distributed locking; no new synchronization service is introduced.
+
+The database migration adds generic registry and field tables, lookup and uniqueness indexes. The original observation content and identifiers are not rewritten.
+ -bench '^BenchmarkObservationQueries
+
+The public Go client continues to use `Create(ctx, requestID, input)`. Set `ObservationCreateInput.Mode` to `protocol.CreateStrict` (wire value `"strict"`) to require insertion rather than consolidation. The omitted mode and `"consolidate"` retain normal topic upsert and content deduplication behavior.
+
+A strict create rejects an existing live normalized topic identity in the same project and scope, and rejects collisions with registered unique extension fields. It never updates the winning record or increments its revision or duplicate counters. Without a topic or unique field, a new strict request creates a fresh observation even if its text equals another record. Topic identity is evaluated at creation time; it does not impose permanent uniqueness on ordinary consolidation, imports or later updates. Unique extension constraints remain installation-wide and span compatible versions.
+
+All public mutations reserve their existing durable request identity within the SQLite transaction before reading mutable state. A competing writer cannot pass the same identity check concurrently. Existing persistent uniqueness constraints on extension values and request IDs are retained. The final result and domain changes commit together; typed domain failures roll back partial mutations and record the failure outcome. No second identity registry or distributed lock is introduced.
+
+Reuse exactly the same request ID and payload after a timeout or lost reply. A new request ID represents a new mutation. The stable public error code `conflict` now carries a machine-readable `reason` where applicable:
+
+- `identity_exists`: existing topic identity or unique extension value.
+- `stale_revision`: the expected revision differs from the stored revision.
+- `request_id_reuse`: the request ID has already been used with a different operation or payload.
+
+A missing resource still returns `not_found`. General schema-definition conflicts keep the existing conflict code without an identity reason. A repeated request returns its committed result, including a recorded typed failure.
+
+MCP `mem_save` accepts `mode: "strict"` and requires an explicit stable `request_id` for strict writes. Reuse the ID and identical input for retries; use a new ID for a different write. Ordinary saves retain the existing default behavior.
+
+## Conditional update
+
+Read the observation revision using Get. Pass that number as `ExpectedRevision` in ObservationUpdateInput. The check and the complete update share the controller's SQLite transaction. A mismatch returns conflict with reason `stale_revision` and changes no observation or extension values. A successful update increments the native revision. Retrying a successful command with its original request ID returns the recorded response. Use a new request ID for a different mutation. Omit Extensions in ObservationChanges to preserve metadata; an explicit empty map removes all attachments. Supplying a nonempty map replaces the attached namespaces atomically. MCP uses `expected_revision` for the same check. No second revision counter is introduced.
+
+## Exact content writes
+
+Set `WriteMode: protocol.WriteExact` on `ObservationCreateInput` or `ObservationUpdateInput` (wire field `write_mode: "exact"`). The default, `capture`, preserves ordinary memory sanitization, trimming, truncation and consolidation behavior.
+
+Exact writes preserve the supplied UTF-8 title and content, including whitespace, line endings and Unicode. The guarantee applies to decoded string values, not the encoding of the surrounding RPC envelope. The existing `limits.get` / `Limits` field `max_observation_length` is measured in UTF-8 **bytes** and applies to content, not the title. No limit is increased. Exact writes reject content larger than that limit rather than appending a truncation marker.
+
+Optional `ContentFormat: protocol.ContentJSON` (wire field `content_format: "json"`) validates the entire supplied content as one JSON value. This is a per-write assertion, not a persisted media type or domain schema. The original JSON text is stored without parsing it into database fields, canonicalizing it or reserializing it. Private markers are rejected in raw title/content and in decoded JSON string values and keys, including escaped markers; exact mode does not disable privacy protections.
+
+```go
+input := protocol.ObservationCreateInput{
+    ProjectID: "stock",
+    Type: "asset",
+    Title: "Inventory snapshot",
+    Content: "{\n  \"quantity\": 10\n}\n",
+    Mode: protocol.CreateStrict,
+    WriteMode: protocol.WriteExact,
+    ContentFormat: protocol.ContentJSON,
+}
+ref, err := api.Create(ctx, requestID, input)
+```
+
+Use strict identity creation when a new identity is required. Exact creation without strict mode may still consolidate an existing topic; it never uses normalized-text deduplication to return content different from what was supplied. Updates can use `ExpectedRevision` with exact mode. A rejected write leaves the observation, revision, tags, extension values and indexes unchanged. The durable ledger records the outcome; retry with the same request ID and payload.
+
+Typed failures: `content_too_large` for the byte limit, `privacy_restricted` for private markers, `invalid_content` for invalid UTF-8 or declared JSON, and `invalid_request` for incompatible write options. Existing identity and revision conflicts retain their conflict reasons. No rejected private value is included in the error message.
+
+MCP `mem_save` and `mem_update` accept `write_mode`, optional `content_format` and an explicit `request_id` for exact writes. Keep the same request ID and input when retrying.
+
+## Portability
+
+The existing archive export includes extension schema versions and structured observation attachments. Import verifies all bundled definitions against the schemas already registered by the controller. An unknown definition is rejected; declare its version in config.toml and let the controller complete its validated restart before importing. Import then restores all observation identities before validating their references. Archives cannot register or redefine schemas. A conflicting schema, reference or existing attachment rejects the archive transaction rather than silently dropping metadata. Importing the same archive is idempotent. Transfer requires installations supporting the extension contract. This is archive-based transfer, not continuous cross-installation replication or distributed locking; no new synchronization service is introduced.
+
+The database migration adds generic registry and field tables, lookup and uniqueness indexes. The original observation content and identifiers are not rewritten.
+ -benchtime=3x -benchmem -count=1
+```
+
 ## Strict creation
 
 The public Go client continues to use `Create(ctx, requestID, input)`. Set `ObservationCreateInput.Mode` to `protocol.CreateStrict` (wire value `"strict"`) to require insertion rather than consolidation. The omitted mode and `"consolidate"` retain normal topic upsert and content deduplication behavior.
