@@ -69,7 +69,7 @@ func TestResolveExtensionFilter(t *testing.T) {
 		"serial": v1.Fields["serial"], "private": v1.Fields["private"],
 		"count": {Kind: FieldInteger, Indexed: true},
 	}}
-	schemas := []ExtensionSchema{v1, v2}
+	schemas := []ExtensionSchema{v2, v1}
 	for _, tc := range []struct {
 		filter ExtensionFilter
 		want []int64

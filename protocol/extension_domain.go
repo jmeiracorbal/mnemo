@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"math"
 	"regexp"
 	"strconv"
@@ -203,5 +204,6 @@ func ResolveExtensionFilter(schemas []ExtensionSchema, filter ExtensionFilter) (
 	if len(versions) == 0 {
 		return nil, definition, &Error{Code: CodeInvalidRequest, Message: "extension filter requires a registered indexed field"}
 	}
+	sort.Slice(versions, func(i, j int) bool { return versions[i] < versions[j] })
 	return versions, definition, nil
 }

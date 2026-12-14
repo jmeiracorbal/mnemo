@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/observationargs"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
-		"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
@@ -106,7 +106,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 			}
 		}
 		if truncated {
-			msg += fmt.Sprintf("\n⚠ WARNING: Content was truncated from %d to %d bytes. Consider splitting into smaller observations.", len(content), limits.MaxObservationLength)
+			msg += fmt.Sprintf("\nWARNING: Content was truncated from %d to %d bytes. Consider splitting into smaller observations.", len(content), limits.MaxObservationLength)
 		}
 		return mcp.NewToolResultText(msg), nil
 	}
