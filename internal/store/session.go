@@ -16,6 +16,13 @@ import (
 // by the MCP server at startup; mcpPID is never used for identity or lookup,
 // only by CloseOrphanedMCPSessions to detect a server that already exited.
 func (s *Store) ResolveMCPInstanceSession(project, directory, instanceID string, mcpPID int) (string, error) {
+	return s.ResolveMCPInstanceSessionContext(context.Background(), project, directory, instanceID, mcpPID)
+}
+
+func (s *Store) ResolveMCPInstanceSessionContext(ctx context.Context, project, directory, instanceID string, mcpPID int) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(project) == "" {
 		return "", fmt.Errorf("project id must not be empty")
 	}
@@ -27,9 +34,9 @@ func (s *Store) ResolveMCPInstanceSession(project, directory, instanceID string,
 	}
 
 	var sessionID string
-	err := s.withTx(func(tx *sql.Tx) error {
+	err := s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		id, err := q.GetOpenSessionByMCPInstance(context.Background(), dbgen.GetOpenSessionByMCPInstanceParams{
+		id, err := q.GetOpenSessionByMCPInstance(ctx, dbgen.GetOpenSessionByMCPInstanceParams{
 			Project: project, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
 		})
 		if err == nil {
@@ -39,12 +46,12 @@ func (s *Store) ResolveMCPInstanceSession(project, directory, instanceID string,
 		if err != sql.ErrNoRows {
 			return err
 		}
-		if err := s.ensureProjectTx(tx, project); err != nil {
+		if err := s.ensureProjectTx(ctx, tx, project); err != nil {
 			return err
 		}
 
 		sessionID = "mcp-" + uuid.NewString()
-		return q.InsertMCPInstanceSession(context.Background(), dbgen.InsertMCPInstanceSessionParams{
+		return q.InsertMCPInstanceSession(ctx, dbgen.InsertMCPInstanceSessionParams{
 			ID: sessionID, Project: project, Directory: directory,
 			McpPid: sql.NullInt64{Int64: int64(mcpPID), Valid: true}, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
 		})
@@ -58,11 +65,18 @@ func (s *Store) ResolveMCPInstanceSession(project, directory, instanceID string,
 // CloseMCPInstanceSessions closes every still-open session owned by an MCP
 // instance when its stdio connection terminates.
 func (s *Store) CloseMCPInstanceSessions(instanceID string) error {
+	return s.CloseMCPInstanceSessionsContext(context.Background(), instanceID)
+}
+
+func (s *Store) CloseMCPInstanceSessionsContext(ctx context.Context, instanceID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if strings.TrimSpace(instanceID) == "" {
 		return fmt.Errorf("MCP instance id must not be empty")
 	}
-	return s.withTx(func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).CloseMCPInstanceSessions(context.Background(), sql.NullString{String: instanceID, Valid: true})
+	return s.withTxContext(ctx, func(tx *sql.Tx) error {
+		return s.q.WithTx(tx).CloseMCPInstanceSessions(ctx, sql.NullString{String: instanceID, Valid: true})
 	})
 }
 
@@ -107,7 +121,14 @@ func (s *Store) EndSession(id string, summary string) error {
 }
 
 func (s *Store) GetSession(id string) (*Session, error) {
-	row, err := s.q.GetSession(context.Background(), id)
+	return s.GetSessionContext(context.Background(), id)
+}
+
+func (s *Store) GetSessionContext(ctx context.Context, id string) (*Session, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	row, err := s.q.GetSession(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -116,13 +137,13 @@ func (s *Store) GetSession(id string) (*Session, error) {
 		EndedAt: nullablePtr(row.EndedAt), Summary: nullablePtr(row.Summary),
 	}
 	if row.ProvenanceID.Valid {
-		if provenance, err := s.getProvenance(row.ProvenanceID.Int64); err == nil {
+		if provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64); err == nil {
 			sess.Provenance = provenance
 		} else {
 			return nil, err
 		}
 	}
-	if err := s.loadTagsForSession(&sess); err != nil {
+	if err := s.loadTagsForSession(ctx, &sess); err != nil {
 		return nil, err
 	}
 	return &sess, nil
@@ -130,26 +151,47 @@ func (s *Store) GetSession(id string) (*Session, error) {
 
 // ObsCount returns the number of non-deleted observations for a given session.
 func (s *Store) ObsCount(sessionID string) (int, error) {
-	count, err := s.q.CountSessionObservations(context.Background(), sessionID)
+	return s.ObsCountContext(context.Background(), sessionID)
+}
+
+func (s *Store) ObsCountContext(ctx context.Context, sessionID string) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	count, err := s.q.CountSessionObservations(ctx, sessionID)
 	return int(count), err
 }
 
 // ObsCountForSession counts all non-deleted observations saved for the session's
 // project on or after the session started.
 func (s *Store) ObsCountForSession(sessionID string) (int, error) {
-	count, err := s.q.CountObservationsForSessionProject(context.Background(), sessionID)
+	return s.ObsCountForSessionContext(context.Background(), sessionID)
+}
+
+func (s *Store) ObsCountForSessionContext(ctx context.Context, sessionID string) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	count, err := s.q.CountObservationsForSessionProject(ctx, sessionID)
 	return int(count), err
 }
 
 func (s *Store) RecentSessions(project string, limit int) ([]SessionSummary, error) {
+	return s.RecentSessionsContext(context.Background(), project, limit)
+}
+
+func (s *Store) RecentSessionsContext(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
 	if limit <= 0 {
 		limit = 5
 	}
-	return s.listSessions(project, limit)
+	return s.listSessions(ctx, project, limit)
 }
 
-func (s *Store) listSessions(project string, limit int) ([]SessionSummary, error) {
-	rows, err := s.q.ListSessions(context.Background(), dbgen.ListSessionsParams{
+func (s *Store) listSessions(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := s.q.ListSessions(ctx, dbgen.ListSessionsParams{
 		Project: project, ResultLimit: int64(limit),
 	})
 	if err != nil {
@@ -165,7 +207,7 @@ func (s *Store) listSessions(project string, limit int) ([]SessionSummary, error
 		})
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachSessionSummariesProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachSessionSummariesProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
 	return results, nil
@@ -176,7 +218,8 @@ func (s *Store) SessionObservations(sessionID string, limit int) ([]Observation,
 		limit = 200
 	}
 
-	rows, err := s.q.ListSessionObservations(context.Background(), dbgen.ListSessionObservationsParams{
+	ctx := context.Background()
+	rows, err := s.q.ListSessionObservations(ctx, dbgen.ListSessionObservationsParams{
 		SessionID: sessionID, ResultLimit: int64(limit),
 	})
 	if err != nil {
@@ -188,51 +231,76 @@ func (s *Store) SessionObservations(sessionID string, limit int) ([]Observation,
 		results = append(results, observationFromSessionRow(row))
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachObservationsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachObservationsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservations(results); err != nil {
+	if err := s.loadTagsForObservations(ctx, results); err != nil {
 		return nil, err
 	}
 	return results, nil
 }
 
 func (s *Store) Stats() (*Stats, error) {
+	return s.StatsContext(context.Background())
+}
+
+func (s *Store) StatsContext(ctx context.Context) (*Stats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stats := &Stats{}
-	ctx := context.Background()
 	if value, err := s.q.CountSessions(ctx); err == nil {
 		stats.TotalSessions = int(value)
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if value, err := s.q.CountLiveObservations(ctx); err == nil {
 		stats.TotalObservations = int(value)
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if value, err := s.q.CountPrompts(ctx); err == nil {
 		stats.TotalPrompts = int(value)
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if projects, err := s.q.ListObservationProjects(ctx); err == nil {
 		stats.Projects = append(stats.Projects, projects...)
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	return stats, nil
 }
 
 // FormatContext returns a formatted context string for agent consumption.
 func (s *Store) FormatContext(project, scope string, tags ...string) (string, error) {
-	return s.FormatContextOpts(project, scope, ContextOptions{Tags: tags})
+	return s.FormatContextOptsContext(context.Background(), project, scope, ContextOptions{Tags: tags})
 }
 
 // FormatContextOpts is like FormatContext but accepts full ContextOptions.
 func (s *Store) FormatContextOpts(project, scope string, opts ContextOptions) (string, error) {
-	sessions, err := s.RecentSessions(project, 5)
+	return s.FormatContextOptsContext(context.Background(), project, scope, opts)
+}
+
+// FormatContextOptsContext builds formatted memory context using ctx.
+func (s *Store) FormatContextOptsContext(ctx context.Context, project, scope string, opts ContextOptions) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sessions, err := s.RecentSessionsContext(ctx, project, 5)
 	if err != nil {
 		return "", err
 	}
 
-	observations, err := s.recentObservations(project, scope, s.cfg.MaxContextResults, opts)
+	observations, err := s.recentObservations(ctx, project, scope, s.cfg.MaxContextResults, opts)
 	if err != nil {
 		return "", err
 	}
 
-	prompts, err := s.RecentPrompts(project, 10)
+	prompts, err := s.RecentPromptsContext(ctx, project, 10)
 	if err != nil {
 		return "", err
 	}
@@ -277,44 +345,47 @@ func (s *Store) FormatContextOpts(project, scope string, opts ContextOptions) (s
 	return b.String(), nil
 }
 
-func (s *Store) createSessionTx(tx *sql.Tx, id, project, directory string, provenance ProvenanceInput) error {
+func (s *Store) createSessionTx(ctx context.Context, tx *sql.Tx, id, project, directory string, provenance ProvenanceInput) error {
 	if strings.TrimSpace(project) == "" {
 		return fmt.Errorf("project id must not be empty")
 	}
 	if strings.TrimSpace(directory) == "" {
 		return fmt.Errorf("directory must not be empty: pass the project working directory")
 	}
-	if err := s.ensureProjectTx(tx, project); err != nil {
+	if err := s.ensureProjectTx(ctx, tx, project); err != nil {
 		return err
 	}
-	provenanceID, err := s.optionalProvenanceTx(tx, provenance)
+	provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenance)
 	if err != nil {
 		return err
 	}
-	return s.q.WithTx(tx).InsertSession(context.Background(), dbgen.InsertSessionParams{
+	return s.q.WithTx(tx).InsertSession(ctx, dbgen.InsertSessionParams{
 		ID: id, Project: project, Directory: directory, ProvenanceID: provenanceID,
 	})
 }
 
-func (s *Store) ensureExecutionSession(identity agents.Identity, directory string) (string, error) {
+func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Identity, directory string) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var sessionID string
-	err := s.withTx(func(tx *sql.Tx) error {
+	err := s.withTxContext(ctx, func(tx *sql.Tx) error {
 		var err error
-		sessionID, err = s.ensureExecutionSessionTx(tx, identity, directory)
+		sessionID, err = s.ensureExecutionSessionTx(ctx, tx, identity, directory)
 		return err
 	})
 	return sessionID, err
 }
 
-func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
+func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
 	q := s.q.WithTx(tx)
 	id := "execution-" + identity.Execution
-	endedAt, err := q.GetExecutionSessionEndedAt(context.Background(), dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
+	endedAt, err := q.GetExecutionSessionEndedAt(ctx, dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
 	if err == sql.ErrNoRows {
-		if err := s.ensureProjectTx(tx, identity.Project); err != nil {
+		if err := s.ensureProjectTx(ctx, tx, identity.Project); err != nil {
 			return "", err
 		}
-		if err := s.createSessionTx(tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
+		if err := s.createSessionTx(ctx, tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
 			return "", err
 		}
 	} else if err != nil {
@@ -322,12 +393,12 @@ func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, d
 	} else if endedAt.Valid {
 		return "", fmt.Errorf("execution is already closed")
 	}
-	if err := q.InsertExecutionSessionIfMissing(context.Background(), dbgen.InsertExecutionSessionIfMissingParams{
+	if err := q.InsertExecutionSessionIfMissing(ctx, dbgen.InsertExecutionSessionIfMissingParams{
 		Project: identity.Project, ExecutionKey: identity.Execution, SessionID: id,
 	}); err != nil {
 		return "", err
 	}
-	if _, err := q.GetSessionPayload(context.Background(), id); err != nil {
+	if _, err := q.GetSessionPayload(ctx, id); err != nil {
 		return "", err
 	}
 	return id, nil

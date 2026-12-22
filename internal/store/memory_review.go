@@ -175,7 +175,7 @@ func (s *Store) listMemoryReviewCandidates(opts MemoryReviewOptions) ([]memoryRe
 			normalizedHash: dbString(row.NormalizedHash),
 		}
 		if row.ProvenanceID.Valid {
-			provenance, err := s.getProvenance(row.ProvenanceID.Int64)
+			provenance, err := s.getProvenance(context.Background(), row.ProvenanceID.Int64)
 			if err != nil {
 				return nil, fmt.Errorf("review memory conflicts: provenance: %w", err)
 			}

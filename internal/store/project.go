@@ -24,12 +24,12 @@ func (s *Store) EnsureProject(id, name string) error {
 	})
 }
 
-func (s *Store) ensureProjectTx(tx *sql.Tx, id string) error {
+func (s *Store) ensureProjectTx(ctx context.Context, tx *sql.Tx, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil
 	}
-	return s.q.WithTx(tx).EnsureProject(context.Background(), dbgen.EnsureProjectParams{ID: id, Name: id})
+	return s.q.WithTx(tx).EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: id})
 }
 
 func (s *Store) GetProjectByID(id string) (*Project, error) {
@@ -279,7 +279,7 @@ func (s *Store) MigrateProject(oldName, newName string) (*MigrateResult, error) 
 	result := &MigrateResult{Migrated: true}
 
 	err = s.withTx(func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(tx, newName); err != nil {
+		if err := s.ensureProjectTx(context.Background(), tx, newName); err != nil {
 			return fmt.Errorf("ensure destination project: %w", err)
 		}
 		q := s.q.WithTx(tx)

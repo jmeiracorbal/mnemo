@@ -6,6 +6,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -98,10 +99,11 @@ func (r sqlRowScanner) Err() error             { return r.rows.Err() }
 func (r sqlRowScanner) Close() error           { return r.rows.Close() }
 
 type storeHooks struct {
-	query   func(db queryer, query string, args ...any) (*sql.Rows, error)
-	queryIt func(db queryer, query string, args ...any) (rowScanner, error)
-	beginTx func(db *sql.DB) (*sql.Tx, error)
-	commit  func(tx *sql.Tx) error
+	query      func(db queryer, query string, args ...any) (*sql.Rows, error)
+	queryIt    func(db queryer, query string, args ...any) (rowScanner, error)
+	beginTx    func(db *sql.DB) (*sql.Tx, error)
+	beginTxCtx func(ctx context.Context, db *sql.DB) (*sql.Tx, error)
+	commit     func(tx *sql.Tx) error
 }
 
 func defaultStoreHooks() storeHooks {
@@ -116,8 +118,8 @@ func defaultStoreHooks() storeHooks {
 			}
 			return sqlRowScanner{rows: rows}, nil
 		},
-		beginTx: func(db *sql.DB) (*sql.Tx, error) {
-			return db.Begin()
+		beginTxCtx: func(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+			return db.BeginTx(ctx, nil)
 		},
 		commit: func(tx *sql.Tx) error {
 			return tx.Commit()
@@ -144,10 +146,17 @@ func (s *Store) queryItHook(db queryer, query string, args ...any) (rowScanner, 
 }
 
 func (s *Store) beginTxHook() (*sql.Tx, error) {
+	return s.beginTxContextHook(context.Background())
+}
+
+func (s *Store) beginTxContextHook(ctx context.Context) (*sql.Tx, error) {
 	if s.hooks.beginTx != nil {
 		return s.hooks.beginTx(s.db)
 	}
-	return s.db.Begin()
+	if s.hooks.beginTxCtx != nil {
+		return s.hooks.beginTxCtx(ctx, s.db)
+	}
+	return s.db.BeginTx(ctx, nil)
 }
 
 func (s *Store) commitHook(tx *sql.Tx) error {
@@ -236,16 +245,39 @@ func (s *Store) checkUpgradeWrites() error {
 }
 
 func (s *Store) withTx(fn func(tx *sql.Tx) error) error {
-	if err:=s.checkUpgradeWrites();err!=nil{return err}
+	return s.withTxContext(context.Background(), fn)
+}
+
+func (s *Store) withTxContext(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkUpgradeWrites(); err != nil {
+		return err
+	}
 	if s.activeTx != nil {
 		return fn(s.activeTx)
 	}
-	tx, err := s.beginTxHook()
-	if err != nil {return err}
+	tx, err := s.beginTxContextHook(ctx)
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
-	if err := fn(tx); err != nil {return err}
-	if err:=s.checkUpgradeWrites();err!=nil{return err}
-	if err:=s.commitHook(tx);err!=nil{return err}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkUpgradeWrites(); err != nil {
+		return err
+	}
+	if err := s.commitHook(tx); err != nil {
+		return err
+	}
 	// The fence can appear while SQLite commits. Never acknowledge a write
 	// that raced with a recovery snapshot, even after a successful COMMIT.
 	return s.checkUpgradeWrites()

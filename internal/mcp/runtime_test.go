@@ -96,7 +96,7 @@ func TestRuntimeBindsClaudeCodeEnvironmentIdentityWhenResolvingSession(t *testin
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-session")
 	runtime := Runtime{instanceID: "mcp-instance", pid: 1, agent: agents.AgentClaudeCode}
 	backend := &recordingSessionBackend{sessionID: "mcp-session"}
-	sessionID, err := runtime.resolveSession(backend, "project-claude", "/workspace", gomcp.CallToolRequest{})
+	sessionID, err := runtime.resolveSession(context.Background(), backend, "project-claude", "/workspace", gomcp.CallToolRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

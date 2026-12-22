@@ -37,7 +37,7 @@ func BenchmarkObservationQueries(b *testing.B) {
 				writer := *s
 				writer.activeTx = tx
 				writer.q = s.q.WithTx(tx)
-				if err := writer.createSessionTx(tx, session, project, b.TempDir(), ProvenanceInput{}); err != nil {
+				if err := writer.createSessionTx(context.Background(), tx, session, project, b.TempDir(), ProvenanceInput{}); err != nil {
 					return err
 				}
 				for i := 0; i < size; i++ {

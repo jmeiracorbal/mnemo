@@ -72,6 +72,16 @@ func cleanMarkdown(text string) string {
 
 // PassiveCapture extracts learnings from text and saves them as observations.
 func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, error) {
+	return s.PassiveCaptureContext(context.Background(), p)
+}
+
+func (s *Store) PassiveCaptureContext(ctx context.Context, p PassiveCaptureParams) (*PassiveCaptureResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	result := &PassiveCaptureResult{}
 
 	learnings := ExtractLearnings(p.Content)
@@ -92,8 +102,11 @@ func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, e
 	}
 
 	for _, learning := range learnings {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		normHash := hashNormalized(learning)
-		_, err := s.q.FindObservationByHashAndProject(context.Background(), dbgen.FindObservationByHashAndProjectParams{
+		_, err := s.q.FindObservationByHashAndProject(ctx, dbgen.FindObservationByHashAndProjectParams{
 			NormalizedHash: sqlNullString(normHash), Project: p.Project,
 		})
 
@@ -101,13 +114,16 @@ func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, e
 			result.Duplicates++
 			continue
 		}
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
 
 		title := learning
 		if len(title) > 60 {
 			title = title[:60] + "..."
 		}
 
-		_, err = s.AddObservation(AddObservationParams{
+		_, err = s.AddObservationContext(ctx, AddObservationParams{
 			SessionID:  p.SessionID,
 			Type:       "passive",
 			Title:      title,

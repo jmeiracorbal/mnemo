@@ -18,6 +18,13 @@ import (
 // intentional: a new MCP runtime for the same execution supersedes the prior
 // runtime's session.
 func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeID, sessionID string) error {
+	return s.BindExecutionSessionContext(context.Background(), project, agent, nativeID, sessionID)
+}
+
+func (s *Store) BindExecutionSessionContext(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	identity, err := agents.NewIdentity(agent, project, nativeID)
 	if err != nil {
 		return fmt.Errorf("derive execution identity: %w", err)
@@ -25,12 +32,12 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("session id must not be empty")
 	}
-	return s.withTx(func(tx *sql.Tx) error {
+	return s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if _, err := q.GetSessionPayload(context.Background(), sessionID); err != nil {
+		if _, err := q.GetSessionPayload(ctx, sessionID); err != nil {
 			return fmt.Errorf("resolve session for execution key: %w", err)
 		}
-		return q.BindExecutionSessionKey(context.Background(), dbgen.BindExecutionSessionKeyParams{
+		return q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
 			Project: project, ExecutionKey: identity.Execution, SessionID: sessionID,
 		})
 	})
@@ -48,7 +55,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 	}
 
 	return s.withTx(func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(tx, event.Project); err != nil {
+		if err := s.ensureProjectTx(context.Background(), tx, event.Project); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
@@ -69,7 +76,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if err := json.Unmarshal(event.Payload, &payload); err != nil || strings.TrimSpace(payload.Directory) == "" {
 				return fmt.Errorf("%s payload requires directory", event.Type)
 			}
-			_, err := s.ensureExecutionSessionTx(tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
+			_, err := s.ensureExecutionSessionTx(context.Background(), tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
 			return err
 		}
 		sessionID, err := q.GetExecutionSessionID(context.Background(), dbgen.GetExecutionSessionIDParams{

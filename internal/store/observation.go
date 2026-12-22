@@ -11,6 +11,13 @@ import (
 )
 
 func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
+	return s.AddObservationContext(context.Background(), p)
+}
+
+func (s *Store) AddObservationContext(ctx context.Context, p AddObservationParams) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, &p.Title, &p.Content)
 	if err != nil {
 		return 0, err
@@ -21,28 +28,28 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 	topicKey := normalizeTopicKey(p.TopicKey)
 
 	var observationID int64
-	err = s.withTx(func(tx *sql.Tx) error {
+	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		sessionProject, err := s.sessionProjectTx(tx, p.SessionID)
+		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
 			return err
 		}
 		if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
 			return err
 		}
-		provenanceID, err := s.optionalProvenanceTx(tx, p.Provenance)
+		provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
 		if err != nil {
 			return err
 		}
 		if topicKey != "" {
-			existingID, err := q.FindObservationByTopic(context.Background(), dbgen.FindObservationByTopicParams{
+			existingID, err := q.FindObservationByTopic(ctx, dbgen.FindObservationByTopicParams{
 				TopicKey: sqlNullString(topicKey), Project: sessionProject, Scope: scope,
 			})
 			if err == nil {
 				if p.Strict {
 					return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
 				}
-				if err := q.UpdateObservationByTopic(context.Background(), dbgen.UpdateObservationByTopicParams{
+				if err := q.UpdateObservationByTopic(ctx, dbgen.UpdateObservationByTopicParams{
 					Type: p.Type, Title: title, Content: content, ToolName: sqlNullString(p.ToolName),
 					TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ID: existingID,
 					ProvenanceID: provenanceID,
@@ -51,10 +58,10 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 				}
 				observationID = existingID
 				if p.Extensions!=nil {
-					if err:=replaceExtensions(context.Background(),q,existingID,sessionProject,p.Extensions,false);err!=nil { return err }
+					if err:=replaceExtensions(ctx,q,existingID,sessionProject,p.Extensions,false);err!=nil { return err }
 				}
 				if len(p.Tags) > 0 {
-					if err := s.setTagsForObservationTx(tx, existingID, p.Tags); err != nil {
+					if err := s.setTagsForObservationTx(ctx, tx, existingID, p.Tags); err != nil {
 						return err
 					}
 				}
@@ -67,12 +74,12 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 
 		if !p.Strict && p.WriteMode != protocol.WriteExact && len(p.Extensions)==0 {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
-		existingID, err := q.FindDuplicateObservation(context.Background(), dbgen.FindDuplicateObservationParams{
+		existingID, err := q.FindDuplicateObservation(ctx, dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
 			Type: p.Type, Title: title, Window: window,
 		})
 		if err == nil {
-			if err := q.TouchDuplicateObservation(context.Background(), existingID); err != nil {
+			if err := q.TouchDuplicateObservation(ctx, existingID); err != nil {
 				return err
 			}
 			observationID = existingID
@@ -84,7 +91,7 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 
 		}
 		syncID := newSyncID("obs")
-		observationID, err = q.InsertObservation(context.Background(), dbgen.InsertObservationParams{
+		observationID, err = q.InsertObservation(ctx, dbgen.InsertObservationParams{
 			SyncID: sqlNullString(syncID), SessionID: p.SessionID, Type: p.Type, Title: title, Content: content,
 			ToolName: sqlNullString(p.ToolName), Scope: scope,
 			TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ProvenanceID: provenanceID,
@@ -93,10 +100,10 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 			return err
 		}
 		if p.Extensions!=nil {
-			if err:=replaceExtensions(context.Background(),q,observationID,sessionProject,p.Extensions,false);err!=nil { return err }
+			if err:=replaceExtensions(ctx,q,observationID,sessionProject,p.Extensions,false);err!=nil { return err }
 		}
 		if len(p.Tags) > 0 {
-			if err := s.setTagsForObservationTx(tx, observationID, p.Tags); err != nil {
+			if err := s.setTagsForObservationTx(ctx, tx, observationID, p.Tags); err != nil {
 				return err
 			}
 		}
@@ -109,20 +116,23 @@ func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
 }
 
 func (s *Store) RecentObservations(project, scope string, limit int, tags ...string) ([]Observation, error) {
-	return s.recentObservations(project, scope, limit, ContextOptions{Tags: tags})
+	return s.recentObservations(context.Background(), project, scope, limit, ContextOptions{Tags: tags})
 }
 
 func (s *Store) RecentObservationsOpts(project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
-	return s.recentObservations(project, scope, limit, opts)
+	return s.recentObservations(context.Background(), project, scope, limit, opts)
 }
 
-func (s *Store) recentObservations(project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
+func (s *Store) recentObservations(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if limit <= 0 {
 		limit = s.cfg.MaxContextResults
 	}
 	tags := normalizeTagList(opts.Tags)
 	preferTags := normalizeTagList(opts.PreferTags)
-	rows, err := s.q.ListRecentObservations(context.Background(), dbgen.ListRecentObservationsParams{
+	rows, err := s.q.ListRecentObservations(ctx, dbgen.ListRecentObservationsParams{
 		TopicKey: strings.TrimSpace(opts.TopicKey), PreferTagsJson: jsonStrings(preferTags),
 		Project: project, Scope: normalizeOptionalScope(scope), TagCount: len(tags),
 		TagsJson: jsonStrings(tags), ResultLimit: int64(limit),
@@ -136,43 +146,57 @@ func (s *Store) recentObservations(project, scope string, limit int, opts Contex
 		results = append(results, observationFromRecentRow(row))
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachObservationsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachObservationsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservations(results); err != nil { return nil,err }
+	if err := s.loadTagsForObservations(ctx, results); err != nil { return nil,err }
 	for i:=range results {
-		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		results[i].Extensions,err=readExtensions(ctx,s.q,results[i].ID,derefString(results[i].Project))
 		if err!=nil { return nil,err }
 	}
 	return results,nil
 }
 
 func (s *Store) GetObservation(id int64) (*Observation, error) {
-	row, err := s.q.GetLiveObservation(context.Background(), id)
+	return s.GetObservationContext(context.Background(), id)
+}
+
+func (s *Store) GetObservationContext(ctx context.Context, id int64) (*Observation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	row, err := s.q.GetLiveObservation(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	o := observationFromDB(row.ID, row.SyncID, row.SessionID, row.Type, row.Title, row.Content,
 		row.ToolName, sqlNullString(row.Project), row.Scope, row.TopicKey, row.RevisionCount, row.DuplicateCount,
 		row.LastSeenAt, row.CreatedAt, row.UpdatedAt, row.IsDeleted)
-	if err := s.attachObservationProvenance(&o, row.ProvenanceID); err != nil {
+	if err := s.attachObservationProvenance(ctx, &o, row.ProvenanceID); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservation(&o); err != nil { return nil,err }
-	o.Extensions,err=readExtensions(context.Background(),s.q,o.ID,derefString(o.Project))
+	if err := s.loadTagsForObservation(ctx, &o); err != nil { return nil,err }
+	o.Extensions,err=readExtensions(ctx,s.q,o.ID,derefString(o.Project))
 	if err!=nil { return nil,err }
 	return &o,nil
 }
 
 func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observation, error) {
+	return s.UpdateObservationContext(context.Background(), id, p)
+}
+
+func (s *Store) UpdateObservationContext(ctx context.Context, id int64, p UpdateObservationParams) (*Observation, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, p.Title, p.Content)
 	if err != nil {
 		return nil, err
 	}
 	var updated *Observation
-	err = s.withTx(func(tx *sql.Tx) error {
+	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		obs, err := s.getObservationTx(tx, id)
+		obs, err := s.getObservationTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -213,7 +237,7 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 			topicKey = normalizeTopicKey(*p.TopicKey)
 		}
 
-		if err := q.UpdateObservationFields(context.Background(), dbgen.UpdateObservationFieldsParams{
+		if err := q.UpdateObservationFields(ctx, dbgen.UpdateObservationFieldsParams{
 			Type: typ, Title: title, Content: content,
 			Scope: scope, TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(hashNormalized(content)), ID: id,
 		}); err != nil {
@@ -221,18 +245,18 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 		}
 
 		if p.Extensions!=nil {
-			if err:=replaceExtensions(context.Background(),q,id,project,*p.Extensions,false);err!=nil { return err }
+			if err:=replaceExtensions(ctx,q,id,project,*p.Extensions,false);err!=nil { return err }
 		}
 		if p.Tags != nil {
-			if err := s.setTagsForObservationTx(tx, id, *p.Tags); err != nil {
+			if err := s.setTagsForObservationTx(ctx, tx, id, *p.Tags); err != nil {
 				return err
 			}
 		}
-		updated, err = s.getObservationTx(tx, id)
+		updated, err = s.getObservationTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		updated.Extensions, err = readExtensions(context.Background(), q, updated.ID, derefString(updated.Project))
+		updated.Extensions, err = readExtensions(ctx, q, updated.ID, derefString(updated.Project))
 		return err
 	})
 	if err != nil {
@@ -242,9 +266,16 @@ func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observa
 }
 
 func (s *Store) DeleteObservation(id int64) error {
-	return s.withTx(func(tx *sql.Tx) error {
+	return s.DeleteObservationContext(context.Background(), id)
+}
+
+func (s *Store) DeleteObservationContext(ctx context.Context, id int64) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.SoftDeleteObservation(context.Background(), id); err != nil {
+		if err := q.SoftDeleteObservation(ctx, id); err != nil {
 			return err
 		}
 		return nil
@@ -252,6 +283,13 @@ func (s *Store) DeleteObservation(id int64) error {
 }
 
 func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResult, error) {
+	return s.TimelineContext(context.Background(), observationID, before, after)
+}
+
+func (s *Store) TimelineContext(ctx context.Context, observationID int64, before, after int) (*TimelineResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if before <= 0 {
 		before = 5
 	}
@@ -259,17 +297,20 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 		after = 5
 	}
 
-	focus, err := s.GetObservation(observationID)
+	focus, err := s.GetObservationContext(ctx, observationID)
 	if err != nil {
 		return nil, fmt.Errorf("timeline: observation #%d not found: %w", observationID, err)
 	}
 
-	session, err := s.GetSession(focus.SessionID)
+	session, err := s.GetSessionContext(ctx, focus.SessionID)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		session = nil
 	}
 
-	beforeRows, err := s.q.ListTimelineBefore(context.Background(), dbgen.ListTimelineBeforeParams{
+	beforeRows, err := s.q.ListTimelineBefore(ctx, dbgen.ListTimelineBeforeParams{
 		SessionID: focus.SessionID, ObservationID: observationID, ResultLimit: int64(before),
 	})
 	if err != nil {
@@ -284,10 +325,10 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 			DuplicateCount: int(row.DuplicateCount), LastSeenAt: nullablePtr(row.LastSeenAt),
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, IsDeleted: int64ToBool(row.IsDeleted),
 		}
-		if err := s.attachTimelineEntryProvenance(&entry, row.ProvenanceID); err != nil {
+		if err := s.attachTimelineEntryProvenance(ctx, &entry, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("timeline: before provenance: %w", err)
 		}
-		entry.Extensions,err=readExtensions(context.Background(),s.q,entry.ID,derefString(entry.Project))
+		entry.Extensions,err=readExtensions(ctx,s.q,entry.ID,derefString(entry.Project))
 		if err!=nil { return nil,err }
 		beforeEntries = append(beforeEntries, entry)
 	}
@@ -295,7 +336,7 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 		beforeEntries[i], beforeEntries[j] = beforeEntries[j], beforeEntries[i]
 	}
 
-	afterRows, err := s.q.ListTimelineAfter(context.Background(), dbgen.ListTimelineAfterParams{
+	afterRows, err := s.q.ListTimelineAfter(ctx, dbgen.ListTimelineAfterParams{
 		SessionID: focus.SessionID, ObservationID: observationID, ResultLimit: int64(after),
 	})
 	if err != nil {
@@ -310,15 +351,18 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 			DuplicateCount: int(row.DuplicateCount), LastSeenAt: nullablePtr(row.LastSeenAt),
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, IsDeleted: int64ToBool(row.IsDeleted),
 		}
-		if err := s.attachTimelineEntryProvenance(&entry, row.ProvenanceID); err != nil {
+		if err := s.attachTimelineEntryProvenance(ctx, &entry, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("timeline: after provenance: %w", err)
 		}
-		entry.Extensions,err=readExtensions(context.Background(),s.q,entry.ID,derefString(entry.Project))
+		entry.Extensions,err=readExtensions(ctx,s.q,entry.ID,derefString(entry.Project))
 		if err!=nil { return nil,err }
 		afterEntries = append(afterEntries, entry)
 	}
 
-	totalInRange, _ := s.q.CountSessionObservations(context.Background(), focus.SessionID)
+	totalInRange, err := s.q.CountSessionObservations(ctx, focus.SessionID)
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 
 	return &TimelineResult{
 		Focus:        *focus,
@@ -330,6 +374,16 @@ func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResul
 }
 
 func (s *Store) Search(query string, opts SearchOptions) ([]SearchResult, error) {
+	return s.SearchContext(context.Background(), query, opts)
+}
+
+func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = 10
@@ -339,16 +393,16 @@ func (s *Store) Search(query string, opts SearchOptions) ([]SearchResult, error)
 	}
 
 	if strings.TrimSpace(query) == "" {
-		return s.searchByFilter(opts, limit)
+		return s.searchByFilter(ctx, opts, limit)
 	}
-	return s.searchFTS(query, opts, limit)
+	return s.searchFTS(ctx, query, opts, limit)
 }
 
-func (s *Store) searchByFilter(opts SearchOptions, limit int) ([]SearchResult, error) {
-	filters,err:=extensionFilterJSON(context.Background(),s.q,opts)
+func (s *Store) searchByFilter(ctx context.Context, opts SearchOptions, limit int) ([]SearchResult, error) {
+	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	tags := normalizeTagList(opts.Tags)
-	rows, err := s.q.SearchObservationsByFilter(context.Background(), dbgen.SearchObservationsByFilterParams{
+	rows, err := s.q.SearchObservationsByFilter(ctx, dbgen.SearchObservationsByFilterParams{
 		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)),
 		Type:           opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
@@ -363,25 +417,25 @@ func (s *Store) searchByFilter(opts SearchOptions, limit int) ([]SearchResult, e
 		results = append(results, searchResultFromFilterRow(row))
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachSearchResultsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachSearchResultsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForSearchResults(results); err != nil {
+	if err := s.loadTagsForSearchResults(ctx, results); err != nil {
 		return nil, err
 	}
 	for i:=range results {
-		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		results[i].Extensions,err=readExtensions(ctx,s.q,results[i].ID,derefString(results[i].Project))
 		if err!=nil { return nil,err }
 	}
 	return results,nil
 }
 
-func (s *Store) searchFTS(query string, opts SearchOptions, limit int) ([]SearchResult, error) {
-	filters,err:=extensionFilterJSON(context.Background(),s.q,opts)
+func (s *Store) searchFTS(ctx context.Context, query string, opts SearchOptions, limit int) ([]SearchResult, error) {
+	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	ftsQuery := sanitizeFTS(query)
 	tags := normalizeTagList(opts.Tags)
-	rows, err := s.q.SearchObservationsFTS(context.Background(), dbgen.SearchObservationsFTSParams{
+	rows, err := s.q.SearchObservationsFTS(ctx, dbgen.SearchObservationsFTSParams{
 		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)), FtsQuery: ftsQuery,
 		Type: opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
@@ -396,28 +450,35 @@ func (s *Store) searchFTS(query string, opts SearchOptions, limit int) ([]Search
 		results = append(results, searchResultFromFTSRow(row))
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachSearchResultsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachSearchResultsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForSearchResults(results); err != nil {
+	if err := s.loadTagsForSearchResults(ctx, results); err != nil {
 		return nil, err
 	}
 	for i:=range results {
-		results[i].Extensions,err=readExtensions(context.Background(),s.q,results[i].ID,derefString(results[i].Project))
+		results[i].Extensions,err=readExtensions(ctx,s.q,results[i].ID,derefString(results[i].Project))
 		if err!=nil { return nil,err }
 	}
 	return results,nil
 }
 
 func (s *Store) AddPrompt(p AddPromptParams) (int64, error) {
+	return s.AddPromptContext(context.Background(), p)
+}
+
+func (s *Store) AddPromptContext(ctx context.Context, p AddPromptParams) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	content := stripPrivateTags(p.Content)
 	if len(content) > s.cfg.MaxObservationLength {
 		content = content[:s.cfg.MaxObservationLength] + "... [truncated]"
 	}
 
 	var promptID int64
-	err := s.withTx(func(tx *sql.Tx) error {
-		sessionProject, err := s.sessionProjectTx(tx, p.SessionID)
+	err := s.withTxContext(ctx, func(tx *sql.Tx) error {
+		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
 			return err
 		}
@@ -425,11 +486,11 @@ func (s *Store) AddPrompt(p AddPromptParams) (int64, error) {
 			return err
 		}
 		syncID := newSyncID("prompt")
-		provenanceID, err := s.optionalProvenanceTx(tx, p.Provenance)
+		provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
 		if err != nil {
 			return err
 		}
-		promptID, err = s.q.WithTx(tx).InsertPrompt(context.Background(), dbgen.InsertPromptParams{
+		promptID, err = s.q.WithTx(tx).InsertPrompt(ctx, dbgen.InsertPromptParams{
 			SyncID: sqlNullString(syncID), SessionID: p.SessionID, Content: content,
 			IsDeleted: 0, ProvenanceID: provenanceID,
 		})
@@ -445,11 +506,18 @@ func (s *Store) AddPrompt(p AddPromptParams) (int64, error) {
 }
 
 func (s *Store) RecentPrompts(project string, limit int) ([]Prompt, error) {
+	return s.RecentPromptsContext(context.Background(), project, limit)
+}
+
+func (s *Store) RecentPromptsContext(ctx context.Context, project string, limit int) ([]Prompt, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if limit <= 0 {
 		limit = 20
 	}
 
-	rows, err := s.q.ListRecentPrompts(context.Background(), dbgen.ListRecentPromptsParams{
+	rows, err := s.q.ListRecentPrompts(ctx, dbgen.ListRecentPromptsParams{
 		Project: project, ResultLimit: int64(limit),
 	})
 	if err != nil {
@@ -464,7 +532,7 @@ func (s *Store) RecentPrompts(project string, limit int) ([]Prompt, error) {
 		})
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachPromptsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachPromptsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
 	return results, nil
@@ -475,7 +543,8 @@ func (s *Store) SearchPrompts(query string, project string, limit int) ([]Prompt
 		limit = 10
 	}
 
-	rows, err := s.q.SearchPromptsFTS(context.Background(), dbgen.SearchPromptsFTSParams{
+	ctx := context.Background()
+	rows, err := s.q.SearchPromptsFTS(ctx, dbgen.SearchPromptsFTSParams{
 		FtsQuery: sanitizeFTS(query), Project: project, ResultLimit: int64(limit),
 	})
 	if err != nil {
@@ -490,14 +559,14 @@ func (s *Store) SearchPrompts(query string, project string, limit int) ([]Prompt
 		})
 		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
 	}
-	if err := s.attachPromptsProvenance(results, provenanceIDs); err != nil {
+	if err := s.attachPromptsProvenance(ctx, results, provenanceIDs); err != nil {
 		return nil, err
 	}
 	return results, nil
 }
 
-func (s *Store) sessionProjectTx(tx *sql.Tx, sessionID string) (string, error) {
-	payload, err := s.q.WithTx(tx).GetSessionPayload(context.Background(), sessionID)
+func (s *Store) sessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID string) (string, error) {
+	payload, err := s.q.WithTx(tx).GetSessionPayload(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -535,19 +604,19 @@ func normalizeTagList(raw []string) []string {
 	return out
 }
 
-func (s *Store) getObservationTx(tx *sql.Tx, id int64) (*Observation, error) {
+func (s *Store) getObservationTx(ctx context.Context, tx *sql.Tx, id int64) (*Observation, error) {
 	q := s.q.WithTx(tx)
-	row, err := q.GetLiveObservation(context.Background(), id)
+	row, err := q.GetLiveObservation(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	o := observationFromDB(row.ID, row.SyncID, row.SessionID, row.Type, row.Title, row.Content,
 		row.ToolName, sqlNullString(row.Project), row.Scope, row.TopicKey, row.RevisionCount, row.DuplicateCount,
 		row.LastSeenAt, row.CreatedAt, row.UpdatedAt, row.IsDeleted)
-	if err := attachObservationProvenanceTx(q, &o, row.ProvenanceID); err != nil {
+	if err := attachObservationProvenanceTx(ctx, q, &o, row.ProvenanceID); err != nil {
 		return nil, err
 	}
-	if err := s.loadTagsForObservationTx(tx, &o); err != nil {
+	if err := s.loadTagsForObservationTx(ctx, tx, &o); err != nil {
 		return nil, err
 	}
 	return &o, nil

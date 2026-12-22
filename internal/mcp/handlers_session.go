@@ -21,7 +21,7 @@ func handleSessionSummary(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		sessionID, err := runtime.resolveSession(ctx, s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
@@ -56,7 +56,7 @@ func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		sessionID, err := runtime.resolveSession(ctx, s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}

@@ -29,7 +29,7 @@ func (s *transportTestStore) ApplyDurableEvent(event DurableEvent) error {
 	return nil
 }
 
-func (*transportTestStore) ApplyCommand(string, json.RawMessage) (json.RawMessage, error) {
+func (*transportTestStore) ApplyCommandContext(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(`null`), nil
 }
 

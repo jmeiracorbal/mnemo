@@ -99,7 +99,14 @@ func normalizeTag(s string) string {
 func NormalizeTag(s string) string { return normalizeTag(s) }
 
 func (s *Store) ListTags(project string) ([]TagInfo, error) {
-	rows, err := s.q.ListTagAggregates(context.Background(), project)
+	return s.ListTagsContext(context.Background(), project)
+}
+
+func (s *Store) ListTagsContext(ctx context.Context, project string) ([]TagInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := s.q.ListTagAggregates(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
 	}
@@ -111,7 +118,14 @@ func (s *Store) ListTags(project string) ([]TagInfo, error) {
 }
 
 func (s *Store) TagStats(project string, opts TagStatsOptions) ([]TagInfo, error) {
-	rows, err := s.q.ListTagAggregates(context.Background(), project)
+	return s.TagStatsContext(context.Background(), project, opts)
+}
+
+func (s *Store) TagStatsContext(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := s.q.ListTagAggregates(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("tag stats: %w", err)
 	}
@@ -154,6 +168,13 @@ func (s *Store) TagStats(project string, opts TagStatsOptions) ([]TagInfo, error
 }
 
 func (s *Store) RelatedTags(project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
+	return s.RelatedTagsContext(context.Background(), project, tag, opts)
+}
+
+func (s *Store) RelatedTagsContext(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tag = NormalizeTag(tag)
 	if tag == "" {
 		return nil, fmt.Errorf("tag must not be empty")
@@ -180,7 +201,7 @@ func (s *Store) RelatedTags(project, tag string, opts RelatedTagsOptions) ([]Rel
 		if !opts.Since.IsZero() {
 			since = opts.Since.UTC().Format(time.RFC3339)
 		}
-		rows, err := s.q.ListRelatedObservationTags(context.Background(), dbgen.ListRelatedObservationTagsParams{
+		rows, err := s.q.ListRelatedObservationTags(ctx, dbgen.ListRelatedObservationTagsParams{
 			Tag: tag, Project: project, Since: since,
 		})
 		if err != nil {
@@ -202,7 +223,7 @@ func (s *Store) RelatedTags(project, tag string, opts RelatedTagsOptions) ([]Rel
 		if !opts.Since.IsZero() {
 			since = opts.Since.UTC().Format(time.RFC3339)
 		}
-		rows, err := s.q.ListRelatedSessionTags(context.Background(), dbgen.ListRelatedSessionTagsParams{
+		rows, err := s.q.ListRelatedSessionTags(ctx, dbgen.ListRelatedSessionTagsParams{
 			Tag: tag, Project: project, Since: since,
 		})
 		if err != nil {
@@ -250,6 +271,13 @@ func (s *Store) RelatedTags(project, tag string, opts RelatedTagsOptions) ([]Rel
 }
 
 func (s *Store) MergeTags(fromTag, toTag string) (obsCount int, sessCount int, err error) {
+	return s.MergeTagsContext(context.Background(), fromTag, toTag)
+}
+
+func (s *Store) MergeTagsContext(ctx context.Context, fromTag, toTag string) (obsCount int, sessCount int, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	from := normalizeTagBase(fromTag)
 	to := normalizeTag(toTag)
 	if from == "" || to == "" {
@@ -262,34 +290,34 @@ func (s *Store) MergeTags(fromTag, toTag string) (obsCount int, sessCount int, e
 		return 0, 0, fmt.Errorf("target tag %q is blocked (too generic)", to)
 	}
 
-	err = s.withTx(func(tx *sql.Tx) error {
+	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		obsRows, err := q.ListObservationsAffectedByTag(context.Background(), from)
+		obsRows, err := q.ListObservationsAffectedByTag(ctx, from)
 		if err != nil {
 			return fmt.Errorf("merge: collect observations: %w", err)
 		}
 		obsCount = len(obsRows)
 
-		sessRows, err := q.ListSessionsAffectedByTag(context.Background(), from)
+		sessRows, err := q.ListSessionsAffectedByTag(ctx, from)
 		if err != nil {
 			return fmt.Errorf("merge: collect sessions: %w", err)
 		}
 		sessCount = len(sessRows)
 
-		if err := q.CopyObservationTag(context.Background(), dbgen.CopyObservationTagParams{
+		if err := q.CopyObservationTag(ctx, dbgen.CopyObservationTagParams{
 			ToTag: to, FromTag: from,
 		}); err != nil {
 			return fmt.Errorf("merge observation_tags insert: %w", err)
 		}
-		if err := q.DeleteObservationTagByName(context.Background(), from); err != nil {
+		if err := q.DeleteObservationTagByName(ctx, from); err != nil {
 			return fmt.Errorf("merge observation_tags delete: %w", err)
 		}
-		if err := q.CopySessionTag(context.Background(), dbgen.CopySessionTagParams{
+		if err := q.CopySessionTag(ctx, dbgen.CopySessionTagParams{
 			ToTag: to, FromTag: from,
 		}); err != nil {
 			return fmt.Errorf("merge session_tags insert: %w", err)
 		}
-		if err := q.DeleteSessionTagByName(context.Background(), from); err != nil {
+		if err := q.DeleteSessionTagByName(ctx, from); err != nil {
 			return fmt.Errorf("merge session_tags delete: %w", err)
 		}
 		return nil
@@ -299,13 +327,13 @@ func (s *Store) MergeTags(fromTag, toTag string) (obsCount int, sessCount int, e
 
 func (s *Store) SetSessionTags(id string, tags []string) error {
 	return s.withTx(func(tx *sql.Tx) error {
-		return s.setTagsForSessionTx(tx, id, tags)
+		return s.setTagsForSessionTx(context.Background(), tx, id, tags)
 	})
 }
 
-func (s *Store) setTagsForObservationTx(tx *sql.Tx, obsID int64, tags []string) error {
+func (s *Store) setTagsForObservationTx(ctx context.Context, tx *sql.Tx, obsID int64, tags []string) error {
 	q := s.q.WithTx(tx)
-	if err := q.DeleteObservationTags(context.Background(), obsID); err != nil {
+	if err := q.DeleteObservationTags(ctx, obsID); err != nil {
 		return err
 	}
 	seen := make(map[string]bool)
@@ -320,7 +348,7 @@ func (s *Store) setTagsForObservationTx(tx *sql.Tx, obsID int64, tags []string) 
 		}
 		seen[norm] = true
 		count++
-		if err := q.InsertObservationTag(context.Background(), dbgen.InsertObservationTagParams{
+		if err := q.InsertObservationTag(ctx, dbgen.InsertObservationTagParams{
 			ObservationID: obsID, Tag: norm,
 		}); err != nil {
 			return err
@@ -329,7 +357,7 @@ func (s *Store) setTagsForObservationTx(tx *sql.Tx, obsID int64, tags []string) 
 	return nil
 }
 
-func (s *Store) loadTagsForObservations(obs []Observation) error {
+func (s *Store) loadTagsForObservations(ctx context.Context, obs []Observation) error {
 	if len(obs) == 0 {
 		return nil
 	}
@@ -337,7 +365,7 @@ func (s *Store) loadTagsForObservations(obs []Observation) error {
 	for i := range obs {
 		ids[i] = obs[i].ID
 	}
-	rows, err := s.q.ListTagsForObservationIDs(context.Background(), ids)
+	rows, err := s.q.ListTagsForObservationIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("load tags for observations: %w", err)
 	}
@@ -353,8 +381,8 @@ func (s *Store) loadTagsForObservations(obs []Observation) error {
 	return nil
 }
 
-func (s *Store) loadTagsForObservationTx(tx *sql.Tx, o *Observation) error {
-	rows, err := s.q.WithTx(tx).ListObservationTags(context.Background(), o.ID)
+func (s *Store) loadTagsForObservationTx(ctx context.Context, tx *sql.Tx, o *Observation) error {
+	rows, err := s.q.WithTx(tx).ListObservationTags(ctx, o.ID)
 	if err != nil {
 		return fmt.Errorf("load observation tags: %w", err)
 	}
@@ -362,8 +390,8 @@ func (s *Store) loadTagsForObservationTx(tx *sql.Tx, o *Observation) error {
 	return nil
 }
 
-func (s *Store) loadTagsForObservation(o *Observation) error {
-	rows, err := s.q.ListObservationTags(context.Background(), o.ID)
+func (s *Store) loadTagsForObservation(ctx context.Context, o *Observation) error {
+	rows, err := s.q.ListObservationTags(ctx, o.ID)
 	if err != nil {
 		return fmt.Errorf("load observation tags: %w", err)
 	}
@@ -371,9 +399,9 @@ func (s *Store) loadTagsForObservation(o *Observation) error {
 	return nil
 }
 
-func (s *Store) setTagsForSessionTx(tx *sql.Tx, sessionID string, tags []string) error {
+func (s *Store) setTagsForSessionTx(ctx context.Context, tx *sql.Tx, sessionID string, tags []string) error {
 	q := s.q.WithTx(tx)
-	if err := q.DeleteSessionTags(context.Background(), sessionID); err != nil {
+	if err := q.DeleteSessionTags(ctx, sessionID); err != nil {
 		return err
 	}
 	seen := make(map[string]bool)
@@ -388,7 +416,7 @@ func (s *Store) setTagsForSessionTx(tx *sql.Tx, sessionID string, tags []string)
 		}
 		seen[tag] = true
 		count++
-		if err := q.InsertSessionTag(context.Background(), dbgen.InsertSessionTagParams{
+		if err := q.InsertSessionTag(ctx, dbgen.InsertSessionTagParams{
 			SessionID: sessionID, Tag: tag,
 		}); err != nil {
 			return err
@@ -397,8 +425,8 @@ func (s *Store) setTagsForSessionTx(tx *sql.Tx, sessionID string, tags []string)
 	return nil
 }
 
-func (s *Store) loadTagsForSession(sess *Session) error {
-	rows, err := s.q.ListSessionTags(context.Background(), sess.ID)
+func (s *Store) loadTagsForSession(ctx context.Context, sess *Session) error {
+	rows, err := s.q.ListSessionTags(ctx, sess.ID)
 	if err != nil {
 		return fmt.Errorf("load session tags: %w", err)
 	}
@@ -406,7 +434,7 @@ func (s *Store) loadTagsForSession(sess *Session) error {
 	return nil
 }
 
-func (s *Store) loadTagsForSearchResults(results []SearchResult) error {
+func (s *Store) loadTagsForSearchResults(ctx context.Context, results []SearchResult) error {
 	if len(results) == 0 {
 		return nil
 	}
@@ -414,7 +442,7 @@ func (s *Store) loadTagsForSearchResults(results []SearchResult) error {
 	for i := range results {
 		ids[i] = results[i].ID
 	}
-	rows, err := s.q.ListTagsForObservationIDs(context.Background(), ids)
+	rows, err := s.q.ListTagsForObservationIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("load tags for search results: %w", err)
 	}

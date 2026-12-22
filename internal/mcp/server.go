@@ -77,17 +77,28 @@ func NewServerWithRuntime(s MemoryBackend, version string, allowlist map[string]
 // Close releases all open sessions owned by this runtime. It is safe to call
 // after a read-only MCP connection that never created a session.
 func (r *Runtime) Close(s MemoryBackend) error {
-	return s.CloseSession(context.Background(), uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
+	return r.CloseContext(context.Background(), s)
 }
 
-func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req mcp.CallToolRequest) (string, error) {
+// CloseContext releases all open sessions owned by this runtime using ctx.
+func (r *Runtime) CloseContext(ctx context.Context, s MemoryBackend) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.CloseSession(ctx, uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
+}
+
+func (r *Runtime) resolveSession(ctx context.Context, s MemoryBackend, project, directory string, req mcp.CallToolRequest) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	identity, bindExecution, err := r.executionIdentity(project, req)
 	if err != nil {
 		return "", err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	sessionID, err := s.ResolveSession(context.Background(), uuid.NewString(), protocol.SessionResolveInput{
+	sessionID, err := s.ResolveSession(ctx, uuid.NewString(), protocol.SessionResolveInput{
 		ProjectID: project, Directory: directory, InstanceID: r.instanceID, PID: r.pid,
 	})
 	if err != nil {
@@ -96,7 +107,7 @@ func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req
 	if !bindExecution {
 		return sessionID, nil
 	}
-	if err := s.BindExecutionSession(context.Background(), uuid.NewString(), protocol.SessionBindExecutionInput{
+	if err := s.BindExecutionSession(ctx, uuid.NewString(), protocol.SessionBindExecutionInput{
 		ProjectID: project, AgentID: string(identity.Agent), NativeID: identity.NativeID, SessionID: sessionID,
 	}); err != nil {
 		return "", err
