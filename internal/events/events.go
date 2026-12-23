@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +31,8 @@ const (
 	commandStreamName   = "MNEMO_COMMANDS"
 	commandConsumerName = "mnemo-controller-commands"
 	commandSubject      = "mnemo.commands"
+	rpcEarlyCancelTTL   = 5 * time.Minute
+	rpcEarlyCancelLimit = 1024
 
 	EventExecutionStarted     = "execution.started"
 	EventExecutionClosed      = "execution.closed"
@@ -225,8 +227,9 @@ type Controller struct {
 	js     nats.JetStreamContext
 	gate sync.RWMutex
 	closed bool
-	rpcCancelsMu sync.Mutex
-	rpcCancels map[string]context.CancelFunc
+	rpcCancelsMu    sync.Mutex
+	rpcCancels      map[string]context.CancelFunc
+	rpcEarlyCancels map[string]time.Time
 	ready chan struct{}
 	requests chan LifecycleRequest
 	runtimeState ControllerState
@@ -263,7 +266,7 @@ func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
 		srv.Shutdown()
 		return nil, fmt.Errorf("open embedded JetStream: %w", err)
 	}
-	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js, rpcCancels: make(map[string]context.CancelFunc), ready: make(chan struct{}), requests: make(chan LifecycleRequest, 1)}
+	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js, rpcCancels: make(map[string]context.CancelFunc), rpcEarlyCancels: make(map[string]time.Time), ready: make(chan struct{}), requests: make(chan LifecycleRequest, 1)}
 	if err := controller.ensureStream(); err != nil {
 		controller.Close()
 		return nil, err
@@ -489,16 +492,49 @@ func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event)
 }
 
 func (c *Controller) handleRPCCancel(message *nats.Msg) {
+	if message == nil {
+		return
+	}
 	cancelID := strings.TrimSpace(string(message.Data))
 	if cancelID == "" {
 		return
 	}
+	now := time.Now()
 	c.rpcCancelsMu.Lock()
 	cancel := c.rpcCancels[cancelID]
+	if cancel == nil {
+		c.recordEarlyRPCCancelLocked(cancelID, now)
+	}
 	c.rpcCancelsMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (c *Controller) recordEarlyRPCCancelLocked(cancelID string, now time.Time) {
+	if c.rpcEarlyCancels == nil {
+		c.rpcEarlyCancels = make(map[string]time.Time)
+	}
+	cutoff := now.Add(-rpcEarlyCancelTTL)
+	for id, recordedAt := range c.rpcEarlyCancels {
+		if !recordedAt.After(cutoff) {
+			delete(c.rpcEarlyCancels, id)
+		}
+	}
+	if _, exists := c.rpcEarlyCancels[cancelID]; !exists && len(c.rpcEarlyCancels) >= rpcEarlyCancelLimit {
+		var oldestID string
+		var oldestTime time.Time
+		for id, recordedAt := range c.rpcEarlyCancels {
+			if oldestID == "" || recordedAt.Before(oldestTime) {
+				oldestID = id
+				oldestTime = recordedAt
+			}
+		}
+		if oldestID != "" {
+			delete(c.rpcEarlyCancels, oldestID)
+		}
+	}
+	c.rpcEarlyCancels[cancelID] = now
 }
 
 func (c *Controller) rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, func()) {
@@ -523,6 +559,15 @@ func (c *Controller) rpcRequestContext(parent context.Context, message *nats.Msg
 	}
 	if cancelID != "" {
 		c.rpcCancelsMu.Lock()
+		if _, canceled := c.rpcEarlyCancels[cancelID]; canceled {
+			delete(c.rpcEarlyCancels, cancelID)
+			c.rpcCancelsMu.Unlock()
+			cancel()
+			return reqCtx, cancel
+		}
+		if c.rpcCancels == nil {
+			c.rpcCancels = make(map[string]context.CancelFunc)
+		}
 		c.rpcCancels[cancelID] = cancel
 		c.rpcCancelsMu.Unlock()
 	}
