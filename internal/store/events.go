@@ -10,6 +10,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 // BindExecutionSession records the controller-owned session selected by an MCP
@@ -27,13 +28,37 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 	}
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if _, err := q.GetSessionPayload(context.Background(), sessionID); err != nil {
-			return fmt.Errorf("resolve session for execution key: %w", err)
+		session, err := executionSessionPayload(q, project, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.EndedAt.Valid {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 		}
 		return q.BindExecutionSessionKey(context.Background(), dbgen.BindExecutionSessionKeyParams{
 			Project: project, ExecutionKey: identity.Execution, SessionID: sessionID,
 		})
 	})
+}
+
+// executionSessionPayload checks persisted ownership and deletion state at the
+// transaction boundary. Closed sessions may still receive delayed facts, but
+// callers that bind or start executions must require an open session.
+func executionSessionPayload(q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
+	session, err := q.GetSessionPayload(context.Background(), sessionID)
+	if err == sql.ErrNoRows {
+		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session not found"}
+	}
+	if err != nil {
+		return session, fmt.Errorf("resolve execution session: %w", err)
+	}
+	if session.Project != project {
+		return session, &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "execution session belongs to another project"}
+	}
+	if session.IsDeleted != 0 {
+		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session is deleted"}
+	}
+	return session, nil
 }
 
 // ApplyDurableEvent applies one typed broker event and its idempotency marker in
@@ -77,6 +102,9 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 		})
 		if err != nil {
 			return fmt.Errorf("resolve event session: %w", err)
+		}
+		if _, err := executionSessionPayload(q, event.Project, sessionID); err != nil {
+			return err
 		}
 		switch event.Type {
 		case events.EventExecutionClosed:
