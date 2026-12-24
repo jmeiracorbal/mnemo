@@ -109,12 +109,15 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 	case "mem_update":
 		input, requestID, err := observationargs.Update(args)
 		if err != nil { return "", err }
+		if err := observationargs.RequireProject(input.Ref, project); err != nil {
+			return "", err
+		}
 		updated, err := api.Update(ctx, requestID, input)
 		if err != nil { return "", err }
 		return jsonText(updated)
 	case "mem_merge_tags":
 		merged, err := api.MergeTags(ctx, uuid.NewString(), protocol.TagMergeInput{
-			From: stringArg("from"), To: stringArg("to"),
+			ProjectID: project, From: stringArg("from"), To: stringArg("to"),
 		})
 		if err != nil { return "", err }
 		return jsonText(merged)

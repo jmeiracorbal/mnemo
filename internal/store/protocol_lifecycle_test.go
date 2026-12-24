@@ -80,7 +80,7 @@ func TestPublicSessionTagsPromptAndStats(t *testing.T) {
 	if err != nil || count != 1 { t.Fatalf("session count = %d (%v)", count, err) }
 	tags, err := api.ListTags(ctx, input.ProjectID)
 	if err != nil || len(tags) == 0 { t.Fatalf("tags = %+v (%v)", tags, err) }
-	merged, err := api.MergeTags(ctx, "merge-tags-1", protocol.TagMergeInput{From: "old-tag", To: "new-tag"})
+	merged, err := api.MergeTags(ctx, "merge-tags-1", protocol.TagMergeInput{ProjectID: input.ProjectID, From: "old-tag", To: "new-tag"})
 	if err != nil || merged.Observations != 1 { t.Fatalf("tag merge = %+v (%v)", merged, err) }
 	if err := api.CreatePrompt(ctx, "create-prompt-1", protocol.PromptCreateInput{
 		ProjectID: input.ProjectID, SessionID: id, Content: "Never couple memory to consumers",

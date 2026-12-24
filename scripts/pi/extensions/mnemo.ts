@@ -54,7 +54,7 @@ const tools: Array<{ name: string; label: string; description: string }> = [
   { name: "mem_save_prompt", label: "Save User Prompt", description: "Save a user prompt. Requires content." },
   { name: "mem_update", label: "Update Memory", description: "Update an observation by canonical reference, optionally requiring a revision and exact content." },
   { name: "mem_list_tags", label: "List Tags", description: "List tags for a project." },
-  { name: "mem_merge_tags", label: "Merge Tags", description: "Merge one tag into another." },
+  { name: "mem_merge_tags", label: "Merge Tags", description: "Merge one tag into another within the validated workspace project." },
   { name: "mem_tag_stats", label: "Tag Stats", description: "Inspect tag statistics." },
   { name: "mem_related_tags", label: "Related Tags", description: "Find tags that co-occur with a tag." },
 ];

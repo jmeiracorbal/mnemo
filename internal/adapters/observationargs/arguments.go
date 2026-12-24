@@ -205,6 +205,14 @@ func Create(args map[string]any, project string) (protocol.ObservationCreateInpu
 	return out, id, err
 }
 
+// RequireProject prevents a reference from targeting a different workspace.
+func RequireProject(ref protocol.ResourceRef, project string) error {
+	if project == "" || ref.ProjectID != project {
+		return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation reference does not belong to the validated project"}
+	}
+	return nil
+}
+
 // Update preserves omitted fields and validates all supplied write options.
 func Update(args map[string]any) (protocol.ObservationUpdateInput, string, error) {
 	var out protocol.ObservationUpdateInput

@@ -2977,7 +2977,7 @@ func TestMergeTags(t *testing.T) {
 		Provenance: provenance,
 	})
 
-	obsCount, sessCount, err := s.MergeTags("backend", "infra")
+	obsCount, sessCount, err := s.MergeTags("mnemo", "backend", "infra")
 	if err != nil {
 		t.Fatalf("MergeTags: %v", err)
 	}
@@ -3008,7 +3008,7 @@ func TestMergeTags(t *testing.T) {
 
 func TestMergeTagsBlockedTarget(t *testing.T) {
 	s := newTestStore(t)
-	_, _, err := s.MergeTags("auth", "topic")
+	_, _, err := s.MergeTags("mnemo", "auth", "topic")
 	if err == nil {
 		t.Error("expected error merging into blocked tag 'topic', got nil")
 	}
@@ -3039,7 +3039,7 @@ func TestMergeTagsLegacyAlias(t *testing.T) {
 		t.Fatalf("seed legacy tag: %v", err)
 	}
 
-	obsCount, _, err := s.MergeTags("database", "db")
+	obsCount, _, err := s.MergeTags("mnemo", "database", "db")
 	if err != nil {
 		t.Fatalf("MergeTags: %v", err)
 	}
