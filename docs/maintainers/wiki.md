@@ -7,10 +7,12 @@ The source of the public GitHub wiki is the normal `.wiki/` directory, not a sub
 - Update pages in the same pull request as the behavior they describe.
 - Use Markdown filenames matching the wiki page slug (for example `Public-Protocol.md`) and links such as `[Public protocol](Public-Protocol)`.
 - Index every user page in `_Sidebar.md`; keep `Home.md` and `_Footer.md`.
-- Run `python3 .github/scripts/check-wiki.py .wiki` locally. It checks page references, the index and fenced code blocks; it does not render diagrams.
+- Run `python3 .github/workflows/wiki/scripts/validate.py .wiki` locally. It checks page references, the index and fenced code blocks; it does not render diagrams.
 - Keep the three README versions concise and free of duplicated user guides.
 
 ## Publication
+
+Workflow-specific scripts live in `.github/workflows/wiki/scripts/`. The YAML entry point remains directly in `.github/workflows/` as required by GitHub Actions. The validator accepts a wiki source directory and can be invoked from other workflows without duplicating it.
 
 The Wiki workflow validates pull requests without write credentials. After a push to main affecting the wiki source or publication tooling, it checks out main, clones the wiki with the repository's built-in token and publishes only a changed tree. It can also be run manually from main. It never force-pushes or writes on a pull request.
 

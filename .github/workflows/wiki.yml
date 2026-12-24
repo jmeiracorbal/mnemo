@@ -6,15 +6,13 @@ on:
     paths:
       - '.wiki/**'
       - '.github/workflows/wiki.yml'
-      - '.github/scripts/check-wiki.py'
-      - '.github/scripts/publish-wiki.sh'
+      - '.github/workflows/wiki/**'
   push:
     branches: [main]
     paths:
       - '.wiki/**'
       - '.github/workflows/wiki.yml'
-      - '.github/scripts/check-wiki.py'
-      - '.github/scripts/publish-wiki.sh'
+      - '.github/workflows/wiki/**'
   workflow_dispatch:
 
 permissions:
@@ -31,8 +29,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 .github/scripts/check-wiki.py .wiki
-      - run: bash -n .github/scripts/publish-wiki.sh
+      - run: python3 .github/workflows/wiki/scripts/validate.py .wiki
+      - run: bash -n .github/workflows/wiki/scripts/publish.sh
 
   publish:
     needs: validate
@@ -45,8 +43,8 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - run: python3 .github/scripts/check-wiki.py .wiki
+      - run: python3 .github/workflows/wiki/scripts/validate.py .wiki
       - name: Publish reviewed wiki pages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish-wiki.sh
+        run: bash .github/workflows/wiki/scripts/publish.sh
