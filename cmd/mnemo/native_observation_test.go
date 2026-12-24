@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,26 @@ indexed = true
 	assertCode(err, protocol.CodeConflict, protocol.ConflictIdentityExists)
 	save["request_id"], save["topic_key"], save["extensions"] = "native-second", "item/two", `{"inventory":{"version":2,"fields":{"quantity":9007199254740994}}}`
 	if _, err := invoke("mem_save", save); err != nil { t.Fatal(err) }
+	rawContext, err := invoke("mem_context", map[string]any{"project": project, "limit": float64(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contextText string
+	if err := json.Unmarshal([]byte(rawContext), &contextText); err != nil || strings.Count(contextText, "- [asset] **") != 1 {
+		t.Fatalf("native context did not honor limit: %s (%v)", rawContext, err)
+	}
+	if _, err := invoke("mem_context", map[string]any{"project": project, "limit": 1.5}); err == nil {
+		t.Fatal("native context accepted a fractional limit")
+	}
+	foreign, err := api.Create(ctx, "native-foreign", protocol.ObservationCreateInput{
+		ProjectID: "foreign-project", Type: "manual", Title: "Foreign memory", Content: "Unchanged",
+		Tags: []string{"original"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = invoke("mem_update", map[string]any{"ref": foreign.String(), "title": "Forbidden"})
+	assertCode(err, protocol.CodeProjectMismatch, "")
 	const filters = `[{"namespace":"inventory","field":"quantity","operator":"gte","value":9007199254740993}]`
 	search, err := invoke("mem_search", map[string]any{"extension_filters": filters})
 	if err != nil { t.Fatal(err) }
@@ -124,4 +145,12 @@ indexed = true
 	assertCode(err, protocol.CodeConflict, protocol.ConflictStaleRevision)
 	delete(update, "request_id")
 	if _, err := invoke("mem_update", update); err == nil { t.Fatal("exact update without stable request ID accepted") }
+	if _, err := invoke("mem_merge_tags", map[string]any{"from": "original", "to": "canonical"}); err != nil {
+		t.Fatal(err)
+	}
+	foreignObservation, err := api.Get(ctx, foreign)
+	if err != nil || foreignObservation.Title != "Foreign memory" ||
+		!reflect.DeepEqual(foreignObservation.Tags, []string{"original"}) {
+		t.Fatalf("native mutation affected another project: %+v (%v)", foreignObservation, err)
+	}
 }

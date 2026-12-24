@@ -137,8 +137,16 @@ func handleSuggestTopicKey() server.ToolHandlerFunc {
 
 func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		project, _ := req.GetArguments()["project"].(string)
+		directory, _ := req.GetArguments()["directory"].(string)
+		if err := validateMarker(project, directory); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		input, requestID, err := observationargs.Update(req.GetArguments())
 		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if err := observationargs.RequireProject(input.Ref, project); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		writeMode, changes := input.WriteMode, input.Changes
@@ -159,9 +167,17 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleDelete(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		project, _ := req.GetArguments()["project"].(string)
+		directory, _ := req.GetArguments()["directory"].(string)
+		if err := validateMarker(project, directory); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		raw, _ := req.GetArguments()["ref"].(string)
 		ref, err := protocol.ParseResourceRef(raw)
 		if err != nil { return mcp.NewToolResultError("Invalid Mnemo ref: " + err.Error()), nil }
+		if err := observationargs.RequireProject(ref, project); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if err := s.Delete(ctx, uuid.NewString(), ref); err != nil {
 			return mcp.NewToolResultError("Failed to delete memory: " + err.Error()), nil
 		}
@@ -199,16 +215,11 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 
 func handleContext(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := req.GetArguments()
-		project, _ := args["project"].(string)
-		scope, _ := args["scope"].(string)
-		topicKey, _ := args["topic_key"].(string)
-		tagsRaw, _ := args["tags"].(string)
-		boostRaw, _ := args["prefer_tags"].(string)
-		contextText, err := s.Context(ctx, protocol.ContextBuildInput{
-			ProjectID: project, Scope: scope, TopicKey: topicKey,
-			Tags: observationargs.Tags(tagsRaw), PreferTags: observationargs.Tags(boostRaw),
-		})
+		input, err := observationargs.Context(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		contextText, err := s.Context(ctx, input)
 		if err != nil { return mcp.NewToolResultError("Failed to get context: " + err.Error()), nil }
 		if contextText == "" { return mcp.NewToolResultText("No previous session memories found."), nil }
 		stats, err := s.Stats(ctx)

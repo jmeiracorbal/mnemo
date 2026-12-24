@@ -122,6 +122,35 @@ func Search(args map[string]any, project string) (protocol.ObservationSearchInpu
 	return out, nil
 }
 
+// Context builds the same context request for MCP and native agent tools.
+func Context(args map[string]any) (protocol.ContextBuildInput, error) {
+	var out protocol.ContextBuildInput
+	for name, dest := range map[string]*string{
+		"project": &out.ProjectID, "scope": &out.Scope, "topic_key": &out.TopicKey,
+	} {
+		value, err := stringField(args, name)
+		if err != nil {
+			return out, err
+		}
+		*dest = value
+	}
+	for name, dest := range map[string]*[]string{"tags": &out.Tags, "prefer_tags": &out.PreferTags} {
+		value, err := stringField(args, name)
+		if err != nil {
+			return out, err
+		}
+		*dest = Tags(value)
+	}
+	if raw, ok := args["limit"]; ok {
+		n, ok := raw.(float64)
+		if !ok || math.IsNaN(n) || math.Trunc(n) != n || n < float64(math.MinInt32) || n > float64(math.MaxInt32) {
+			return out, fmt.Errorf("limit must be an integer in the signed 32-bit range")
+		}
+		out.Limit = int(n)
+	}
+	return out, nil
+}
+
 // List decodes the single structured enumeration input shared by agent tools.
 func List(args map[string]any) (protocol.ObservationListInput, error) {
 	raw, err := stringField(args, "input")
@@ -174,6 +203,14 @@ func Create(args map[string]any, project string) (protocol.ObservationCreateInpu
 	}
 	id, err := requestID(args, out.Mode == protocol.CreateStrict || out.WriteMode == protocol.WriteExact)
 	return out, id, err
+}
+
+// RequireProject prevents a reference from targeting a different workspace.
+func RequireProject(ref protocol.ResourceRef, project string) error {
+	if project == "" || ref.ProjectID != project {
+		return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation reference does not belong to the validated project"}
+	}
+	return nil
 }
 
 // Update preserves omitted fields and validates all supplied write options.

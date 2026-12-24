@@ -47,7 +47,7 @@ func TestMemoryWritingToolsDescribeCanonicalProjectID(t *testing.T) {
 	}
 
 	tools := srv.ListTools()
-	for _, name := range []string{"mem_save", "mem_save_prompt", "mem_session_summary", "mem_capture_passive"} {
+	for _, name := range []string{"mem_save", "mem_save_prompt", "mem_session_summary", "mem_capture_passive", "mem_update", "mem_delete", "mem_merge_tags"} {
 		t.Run(name, func(t *testing.T) {
 			tool, ok := tools[name]
 			if !ok {

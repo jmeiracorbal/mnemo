@@ -111,6 +111,9 @@ type ObservationTimelineOutput struct {
 }
 
 type ContextBuildInput struct {
+	// Limit bounds recent observations only. Non-positive values use the
+	// configured maximum; positive values are capped by it.
+	Limit      int      `json:"limit,omitempty"`
 	ProjectID  string   `json:"project_id,omitempty"`
 	Scope      string   `json:"scope,omitempty"`
 	TopicKey   string   `json:"topic_key,omitempty"`

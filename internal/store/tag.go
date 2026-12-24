@@ -249,7 +249,10 @@ func (s *Store) RelatedTags(ctx context.Context, project, tag string, opts Relat
 	return result, nil
 }
 
-func (s *Store) MergeTags(ctx context.Context, fromTag, toTag string) (obsCount int, sessCount int, err error) {
+func (s *Store) MergeTags(ctx context.Context, project, fromTag, toTag string) (obsCount int, sessCount int, err error) {
+	if strings.TrimSpace(project) == "" {
+		return 0, 0, fmt.Errorf("project is required for tag merge")
+	}
 	from := normalizeTagBase(fromTag)
 	to := normalizeTag(toTag)
 	if from == "" || to == "" {
@@ -264,34 +267,29 @@ func (s *Store) MergeTags(ctx context.Context, fromTag, toTag string) (obsCount 
 
 	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		obsRows, err := q.ListObservationsAffectedByTag(ctx, from)
+		observations, err := q.CopyObservationTag(ctx, dbgen.CopyObservationTagParams{
+			ToTag: to, FromTag: from, Project: project,
+		})
 		if err != nil {
-			return fmt.Errorf("merge: collect observations: %w", err)
-		}
-		obsCount = len(obsRows)
-
-		sessRows, err := q.ListSessionsAffectedByTag(ctx, from)
-		if err != nil {
-			return fmt.Errorf("merge: collect sessions: %w", err)
-		}
-		sessCount = len(sessRows)
-
-		if err := q.CopyObservationTag(ctx, dbgen.CopyObservationTagParams{
-			ToTag: to, FromTag: from,
-		}); err != nil {
 			return fmt.Errorf("merge observation_tags insert: %w", err)
 		}
-		if err := q.DeleteObservationTagByName(ctx, from); err != nil {
+		if err := q.DeleteObservationTagByName(ctx, dbgen.DeleteObservationTagByNameParams{
+			Tag: from, Project: project,
+		}); err != nil {
 			return fmt.Errorf("merge observation_tags delete: %w", err)
 		}
-		if err := q.CopySessionTag(ctx, dbgen.CopySessionTagParams{
-			ToTag: to, FromTag: from,
-		}); err != nil {
+		sessions, err := q.CopySessionTag(ctx, dbgen.CopySessionTagParams{
+			ToTag: to, FromTag: from, Project: project,
+		})
+		if err != nil {
 			return fmt.Errorf("merge session_tags insert: %w", err)
 		}
-		if err := q.DeleteSessionTagByName(ctx, from); err != nil {
+		if err := q.DeleteSessionTagByName(ctx, dbgen.DeleteSessionTagByNameParams{
+			Tag: from, Project: project,
+		}); err != nil {
 			return fmt.Errorf("merge session_tags delete: %w", err)
 		}
+		obsCount, sessCount = int(observations), int(sessions)
 		return nil
 	})
 	return obsCount, sessCount, err

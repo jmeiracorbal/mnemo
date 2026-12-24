@@ -161,6 +161,7 @@ type SearchOptions struct {
 
 // ContextOptions controls retrieval behaviour in RecentObservations / FormatContext.
 type ContextOptions struct {
+	Limit      int
 	Tags       []string
 	PreferTags []string
 	TopicKey   string

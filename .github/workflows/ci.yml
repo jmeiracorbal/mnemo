@@ -6,10 +6,16 @@ on:
     branches: [main]
     paths-ignore:
       - '**.md'
+      - '.wiki/**'
+      - '.github/workflows/wiki.yml'
+      - '.github/workflows/wiki/**'
   pull_request:
     branches: [main]
     paths-ignore:
       - '**.md'
+      - '.wiki/**'
+      - '.github/workflows/wiki.yml'
+      - '.github/workflows/wiki/**'
 
 permissions:
   contents: read

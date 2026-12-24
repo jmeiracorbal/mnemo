@@ -37,36 +37,37 @@ WHERE st1.tag = sqlc.arg('tag')
   AND (sqlc.arg('since') = '' OR s.started_at >= datetime(sqlc.arg('since')))
 GROUP BY st2.tag;
 
--- name: ListObservationsAffectedByTag :many
-SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title,
-       o.content, o.tool_name, s.project AS project, o.scope, o.topic_key, o.provenance_id
-FROM observations o
-JOIN sessions s ON s.id = o.session_id
-JOIN observation_tags ot ON ot.observation_id = o.id
-WHERE ot.tag = ? AND ot.is_deleted = 0 AND o.is_deleted = 0;
-
--- name: ListSessionsAffectedByTag :many
-SELECT s.id, s.project, s.directory, s.ended_at, s.summary, s.provenance_id
-FROM sessions s
-JOIN session_tags st ON st.session_id = s.id
-WHERE st.tag = ? AND st.is_deleted = 0;
-
--- name: CopyObservationTag :exec
+-- name: CopyObservationTag :execrows
 INSERT INTO observation_tags (observation_id, tag, is_deleted)
-SELECT observation_id, sqlc.arg('to_tag'), 0
-FROM observation_tags
-WHERE observation_tags.tag = sqlc.arg('from_tag') AND observation_tags.is_deleted = 0
+SELECT ot.observation_id, sqlc.arg('to_tag'), 0
+FROM observation_tags ot
+JOIN observations o ON o.id = ot.observation_id
+JOIN sessions s ON s.id = o.session_id
+WHERE ot.tag = sqlc.arg('from_tag') AND ot.is_deleted = 0
+  AND o.is_deleted = 0 AND s.project = sqlc.arg('project')
 ON CONFLICT(observation_id, tag) DO UPDATE SET is_deleted = 0;
 
 -- name: DeleteObservationTagByName :exec
-UPDATE observation_tags SET is_deleted = 1 WHERE tag = ?;
+UPDATE observation_tags SET is_deleted = 1
+WHERE tag = sqlc.arg('tag') AND is_deleted = 0
+  AND observation_id IN (
+    SELECT o.id FROM observations o
+    JOIN sessions s ON s.id = o.session_id
+    WHERE o.is_deleted = 0 AND s.project = sqlc.arg('project')
+  );
 
--- name: CopySessionTag :exec
+-- name: CopySessionTag :execrows
 INSERT INTO session_tags (session_id, tag, is_deleted)
-SELECT session_id, sqlc.arg('to_tag'), 0
-FROM session_tags
-WHERE session_tags.tag = sqlc.arg('from_tag') AND session_tags.is_deleted = 0
+SELECT st.session_id, sqlc.arg('to_tag'), 0
+FROM session_tags st
+JOIN sessions s ON s.id = st.session_id
+WHERE st.tag = sqlc.arg('from_tag') AND st.is_deleted = 0
+  AND s.project = sqlc.arg('project')
 ON CONFLICT(session_id, tag) DO UPDATE SET is_deleted = 0;
 
 -- name: DeleteSessionTagByName :exec
-UPDATE session_tags SET is_deleted = 1 WHERE tag = ?;
+UPDATE session_tags SET is_deleted = 1
+WHERE tag = sqlc.arg('tag') AND is_deleted = 0
+  AND session_id IN (
+    SELECT s.id FROM sessions s WHERE s.project = sqlc.arg('project')
+  );

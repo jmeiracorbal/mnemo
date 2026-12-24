@@ -7,9 +7,11 @@
 // Tool profiles allow agents to load only the tools they need:
 //
 //	mnemo mcp                    → all tools (default)
-//	mnemo mcp --tools=agent      → 11 tools agents actually use
-//	mnemo mcp --tools=admin      → 3 tools for CLI curation (delete, stats, timeline)
+//	mnemo mcp --tools=agent      → tools for agent memory workflows and diagnostics
+//	mnemo mcp --tools=admin      → tools for memory curation and inspection
 //	mnemo mcp --tools=mem_save,mem_search → individual tool names
+//
+// Profile membership is defined in profiles.go.
 package mcp
 
 import (

@@ -237,7 +237,11 @@ func (s *Store) FormatContextOpts(ctx context.Context, project, scope string, op
 		return "", err
 	}
 
-	observations, err := s.recentObservations(ctx, project, scope, s.cfg.MaxContextResults, opts)
+	limit := opts.Limit
+	if limit <= 0 || limit > s.cfg.MaxContextResults {
+		limit = s.cfg.MaxContextResults
+	}
+	observations, err := s.recentObservations(ctx, project, scope, limit, opts)
 	if err != nil {
 		return "", err
 	}

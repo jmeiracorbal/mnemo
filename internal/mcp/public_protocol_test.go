@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-		"github.com/jmeiracorbal/mnemo/v2/protocol"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -19,6 +19,8 @@ type recordingProtocolBackend struct {
 	requestID string
 	updated protocol.ObservationUpdateInput
 	getRef    protocol.ResourceRef
+	contextInput protocol.ContextBuildInput
+	contextCalled bool
 }
 
 func (b *recordingProtocolBackend) ResolveSession(_ context.Context, _ string, _ protocol.SessionResolveInput) (string, error) {
@@ -198,6 +200,7 @@ func TestMCPExactWritesForwardTextFormatAndRequestID(t *testing.T) {
 	}
 	update := handleUpdate(backend)
 	args = map[string]any{"ref": "mnemo://project-1/observations/obs-recorder", "content": content,
+		"project": "project-1", "directory": dir,
 		"write_mode": "exact", "content_format": "json", "expected_revision": 1}
 	result, err = update(context.Background(), makeProtocolToolRequest(t, "mem_update", args))
 	if err != nil || result == nil || !result.IsError {
@@ -210,5 +213,49 @@ func TestMCPExactWritesForwardTextFormatAndRequestID(t *testing.T) {
 		backend.updated.ContentFormat != protocol.ContentJSON || backend.requestID != "exact-update" ||
 		backend.updated.ExpectedRevision == nil || *backend.updated.ExpectedRevision != 1 {
 		t.Fatalf("exact update changed input: %+v %v", backend.updated, err)
+	}
+}
+
+func (b *recordingProtocolBackend) Context(_ context.Context, input protocol.ContextBuildInput) (string, error) {
+	b.contextInput = input
+	b.contextCalled = true
+	return "", nil
+}
+
+func TestMCPContextForwardsObservationLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want int
+		invalid bool
+	}{
+		{name: "omitted", args: map[string]any{}},
+		{name: "custom", args: map[string]any{"limit": 3}, want: 3},
+		{name: "zero", args: map[string]any{"limit": 0}},
+		{name: "negative", args: map[string]any{"limit": -2}, want: -2},
+		{name: "fractional", args: map[string]any{"limit": 1.5}, invalid: true},
+		{name: "string", args: map[string]any{"limit": "3"}, invalid: true},
+		{name: "null", args: map[string]any{"limit": nil}, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &recordingProtocolBackend{}
+			tc.args["project"] = "project-1"
+			tc.args["tags"] = "auth,backend"
+			result, err := handleContext(backend)(context.Background(), makeProtocolToolRequest(t, "mem_context", tc.args))
+			if err != nil || result == nil || result.IsError != tc.invalid {
+				t.Fatalf("unexpected result: %+v %v", result, err)
+			}
+			if tc.invalid {
+				if backend.contextCalled {
+					t.Fatal("invalid limit reached the controller")
+				}
+				return
+			}
+			got := backend.contextInput
+			if !backend.contextCalled || got.Limit != tc.want || got.ProjectID != "project-1" ||
+				strings.Join(got.Tags, ",") != "auth,backend" {
+				t.Fatalf("unexpected context input: %+v", got)
+			}
+		})
 	}
 }
