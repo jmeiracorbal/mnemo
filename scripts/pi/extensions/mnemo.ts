@@ -46,7 +46,7 @@ const tools: Array<{ name: string; label: string; description: string }> = [
   { name: "mem_search", label: "Search Memory", description: "Search persistent mnemo memories in the current project, with optional typed extension filters." },
   { name: "mem_list_observations", label: "List Observations", description: "Enumerate observations with structured filters, total count and cursor pagination. Requires input." },
   { name: "mem_save", label: "Save Memory", description: "Save a memory with optional extensions, strict creation and exact writes. Requires title and content." },
-  { name: "mem_context", label: "Get Memory Context", description: "Read recent context for this project." },
+  { name: "mem_context", label: "Get Memory Context", description: "Read recent context for this project. The optional integer limit bounds recent observations; omitted or non-positive uses the configured maximum." },
   { name: "mem_session_summary", label: "Save Session Summary", description: "Save the current session summary. Requires content." },
   { name: "mem_get_observation", label: "Get Observation", description: "Read an observation by its mnemo:// resource reference." },
   { name: "mem_suggest_topic_key", label: "Suggest Topic Key", description: "Suggest a stable topic key from title or content." },
