@@ -28,7 +28,7 @@ const parameters = Type.Object({
   title: Type.Optional(Type.String()), content: Type.Optional(Type.String()), topic_key: Type.Optional(Type.String()),
   tags: Type.Optional(Type.String()), prefer_tags: Type.Optional(Type.String()), source: Type.Optional(Type.String()),
   extension_filters: Type.Optional(Type.String({ description: "JSON array of typed extension filters" })),
-  input: Type.Optional(Type.String({ description: "JSON observation.list query, including cursor and filters" })),
+  input: Type.Optional(Type.String({ description: "JSON observation.list query for the validated workspace; project_id may be omitted or must match the workspace. Includes cursor and filters" })),
   extensions: Type.Optional(Type.String({ description: "JSON object of registered extension attachments" })),
   mode: Type.Optional(Type.Union([Type.Literal("consolidate"), Type.Literal("strict")])),
   write_mode: Type.Optional(Type.Union([Type.Literal("capture"), Type.Literal("exact")])),
@@ -44,19 +44,19 @@ const parameters = Type.Object({
 
 const tools: Array<{ name: string; label: string; description: string }> = [
   { name: "mem_search", label: "Search Memory", description: "Search persistent mnemo memories in the current project, with optional typed extension filters." },
-  { name: "mem_list_observations", label: "List Observations", description: "Enumerate observations with structured filters, total count and cursor pagination. Requires input." },
+  { name: "mem_list_observations", label: "List Observations", description: "Enumerate observations in the current project with structured filters, total count and cursor pagination. Requires input." },
   { name: "mem_save", label: "Save Memory", description: "Save a memory with optional extensions, strict creation and exact writes. Requires title and content." },
   { name: "mem_context", label: "Get Memory Context", description: "Read recent context for this project. The optional integer limit bounds recent observations; omitted or non-positive uses the configured maximum." },
   { name: "mem_session_summary", label: "Save Session Summary", description: "Save the current session summary. Requires content." },
-  { name: "mem_get_observation", label: "Get Observation", description: "Read an observation by its mnemo:// resource reference." },
+  { name: "mem_get_observation", label: "Get Observation", description: "Read an observation in the current project by its mnemo:// resource reference." },
   { name: "mem_suggest_topic_key", label: "Suggest Topic Key", description: "Suggest a stable topic key from title or content." },
   { name: "mem_capture_passive", label: "Capture Learnings", description: "Extract learnings from content containing a Key Learnings section." },
   { name: "mem_save_prompt", label: "Save User Prompt", description: "Save a user prompt. Requires content." },
   { name: "mem_update", label: "Update Memory", description: "Update an observation by canonical reference, optionally requiring a revision and exact content." },
-  { name: "mem_list_tags", label: "List Tags", description: "List tags for a project." },
+  { name: "mem_list_tags", label: "List Tags", description: "List tags in the current project." },
   { name: "mem_merge_tags", label: "Merge Tags", description: "Merge one tag into another within the validated workspace project." },
-  { name: "mem_tag_stats", label: "Tag Stats", description: "Inspect tag statistics." },
-  { name: "mem_related_tags", label: "Related Tags", description: "Find tags that co-occur with a tag." },
+  { name: "mem_tag_stats", label: "Tag Stats", description: "Inspect tag statistics in the current project." },
+  { name: "mem_related_tags", label: "Related Tags", description: "Find tags that co-occur with a tag in the current project." },
 ];
 
 type PiEventMapping = { native_type: string; mnemo_type: string; payload_context?: string }
