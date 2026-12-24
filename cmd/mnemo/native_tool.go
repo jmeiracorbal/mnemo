@@ -22,7 +22,19 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 	if _, err := agents.NewIdentity(agents.Agent(agent), project, nativeID); err != nil {
 		return "", err
 	}
-	if args == nil { args = map[string]any{} }
+	// Project and directory are authoritative CLI metadata, validated against
+	// the workspace marker before dispatch. Pi strips these fields from its
+	// payload; any explicitly supplied conflicting metadata is invalid.
+	if raw, ok := args["project"]; ok {
+		if value, valid := raw.(string); !valid || value != project {
+			return "", &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "project does not match the validated workspace"}
+		}
+	}
+	if raw, ok := args["directory"]; ok {
+		if value, valid := raw.(string); !valid || value != directory {
+			return "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "directory does not match the validated workspace"}
+		}
+	}
 	jsonText := func(value any) (string, error) {
 		data, err := json.MarshalIndent(value, "", "  ")
 		return string(data), err
@@ -48,6 +60,10 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 	case "mem_list_observations":
 		input, err := observationargs.List(args)
 		if err != nil { return "", err }
+		if input.ProjectID != "" && input.ProjectID != project {
+			return "", &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation list project does not match the validated workspace"}
+		}
+		input.ProjectID = project
 		value, err := api.ListObservations(ctx, input)
 		if err != nil { return "", err }
 		return jsonText(value)
@@ -63,24 +79,26 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 		if err != nil {
 			return "", err
 		}
+		input.ProjectID = project
 		value, err := api.Context(ctx, input)
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_get_observation":
 		ref, err := protocol.ParseResourceRef(stringArg("ref"))
 		if err != nil { return "", err }
+		if err := observationargs.RequireProject(ref, project); err != nil { return "", err }
 		value, err := api.Get(ctx, ref)
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_list_tags":
-		value, err := api.ListTags(ctx, stringArg("project"))
+		value, err := api.ListTags(ctx, project)
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_tag_stats":
 		unused, err := nativeToolDate(stringArg("unused_since"))
 		if err != nil { return "", err }
 		value, err := api.TagStats(ctx, protocol.TagStatsInput{
-			ProjectID: stringArg("project"),
+			ProjectID: project,
 			Options: protocol.TagStatsOptions{
 				MinCount: limitArg("min_count", 0), MaxCount: limitArg("max_count", 0),
 				UnusedSince: unused, Limit: limitArg("limit", 20),
@@ -97,7 +115,7 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 		if _, ok := args["include_observations"]; !ok { includeObservations = true }
 		if _, ok := args["include_sessions"]; !ok { includeSessions = true }
 		value, err := api.RelatedTags(ctx, protocol.TagRelatedInput{
-			ProjectID: stringArg("project"), Tag: stringArg("tag"),
+			ProjectID: project, Tag: stringArg("tag"),
 			Options: protocol.TagRelatedOptions{
 				Limit: limitArg("limit", 20), Since: since,
 				MinCooccurrence: limitArg("min_cooccurrence", 0),
