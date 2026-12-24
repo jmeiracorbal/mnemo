@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,7 +22,13 @@ func runDoctor() {
 	}
 	report := doctor.BuildReport(toDoctorOptions(opts))
 	if opts.Fix {
-		if err := fixDoctorReport(report, opts, os.Stdout); err != nil {
+		var out io.Writer = os.Stdout
+		var in io.Reader = os.Stdin
+		if opts.JSON {
+			out = os.Stderr
+			in = nil
+		}
+		if err := fixDoctorReport(report, opts, in, out); err != nil {
 			fmt.Fprintf(os.Stderr, "mnemo doctor --fix: %v\n", err)
 			os.Exit(1)
 		}
@@ -58,6 +65,11 @@ func parseDoctorArgs(args []string) (doctorOptions, error) {
 			opts.Path = arg[len("--path="):]
 		case strings.HasPrefix(arg, "--home="):
 			opts.Home = arg[len("--home="):]
+		case strings.HasPrefix(arg, "--resolution="):
+			opts.Resolution = arg[len("--resolution="):]
+			if opts.Resolution == "" {
+				return opts, fmt.Errorf("--resolution requires a JSON resolution")
+			}
 		case strings.HasPrefix(arg, "--data-dir="):
 			opts.DataDir = arg[len("--data-dir="):]
 		default:
@@ -69,6 +81,9 @@ func parseDoctorArgs(args []string) (doctorOptions, error) {
 	}
 	if opts.Path == "" {
 		opts.Path = "."
+	}
+	if opts.Resolution != "" && !opts.Fix {
+		return opts, fmt.Errorf("--resolution requires --fix")
 	}
 	return opts, nil
 }
@@ -107,12 +122,16 @@ func printDoctorReport(report doctor.Report) {
 		if check.Fix != "" {
 			fmt.Printf("           fix: %s\n", check.Fix)
 		}
+		for _, problem := range check.ExecutionBindings {
+			fmt.Printf("           execution %s/%s; session %s; %s\n", problem.ProjectID, problem.ExecutionKey, problem.SessionID, problem.Reason)
+			fmt.Printf("           orphan observations: %d; prompts: %d; tags: %d\n", problem.OrphanObservations, problem.OrphanPrompts, len(problem.OrphanTags))
+		}
 	}
 }
 
 // fixDoctorReport repairs every failing integration and restores the managed
 // controller when its health check fails. Repairs are idempotent.
-func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) error {
+func fixDoctorReport(report doctor.Report, opts doctorOptions, in io.Reader, out io.Writer) error {
 	home := opts.Home
 	if home == "" {
 		resolved, err := os.UserHomeDir()
@@ -124,7 +143,12 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 	var agents []string
 	legacy := map[string]bool{}
 	controllerNeedsRepair := false
+	repairBindings := opts.Resolution != ""
 	for _, check := range report.Checks {
+		if check.ID == "execution_bindings" {
+			repairBindings = repairBindings || (check.Status == "error" && check.Fix != "")
+			continue
+		}
 		if check.ID == "controller" && check.Status != "ok" {
 			controllerNeedsRepair = true
 			continue
@@ -146,7 +170,7 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 		}
 		agents = append(agents, agent)
 	}
-	if len(agents) == 0 {
+	if len(agents) == 0 && !repairBindings {
 		_, _ = fmt.Fprintln(out, "mnemo doctor --fix: nothing to repair")
 		return nil
 	}
@@ -175,6 +199,25 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 			_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restarted controller service")
 		}
 	}
-	_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restart agent sessions to load the repaired configuration")
+	if controllerNeedsRepair {
+		// The initial diagnosis may have been unavailable before service repair.
+		for _, check := range doctor.BuildReport(toDoctorOptions(opts)).Checks {
+			if check.ID == "execution_bindings" {
+				repairBindings = repairBindings || (check.Status == "error" && check.Fix != "")
+			}
+		}
+	}
+	if repairBindings {
+		dataDir := opts.DataDir
+		if dataDir == "" {
+			dataDir = filepath.Join(home, ".mnemo")
+		}
+		if err := fixExecutionBindings(dataDir, opts.Resolution, in, out); err != nil {
+			return err
+		}
+	}
+	if len(agents) > 0 {
+		_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restart agent sessions to load the repaired configuration")
+	}
 	return nil
 }

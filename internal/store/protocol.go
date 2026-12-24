@@ -229,6 +229,20 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		if err := s.CloseMCPInstanceSessions(input.InstanceID); err != nil { return nil, err }
 		result = struct{}{}
+	case protocol.OperationExecutionBindingsCheck:
+		checked, err := s.checkExecutionBindings(ctx)
+		if err != nil { return nil, err }
+		result = checked
+	case protocol.OperationExecutionBindingsRepair:
+		var input *protocol.ExecutionBindingsRepairInput
+		decoder := json.NewDecoder(strings.NewReader(string(request.Payload)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input == nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid execution binding resolution"}
+		}
+		repaired, err := s.repairExecutionBindings(ctx, *input)
+		if err != nil { return nil, err }
+		result = repaired
 	case protocol.OperationSessionBindExecution:
 		var input protocol.SessionBindExecutionInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {

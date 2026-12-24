@@ -65,6 +65,17 @@ func (q *Queries) CompleteProcessedMCPCommand(ctx context.Context, arg CompleteP
 	return result.RowsAffected()
 }
 
+const executionSessionBound = `-- name: ExecutionSessionBound :one
+SELECT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id = ?)
+`
+
+func (q *Queries) ExecutionSessionBound(ctx context.Context, sessionID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, executionSessionBound, sessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getExecutionSessionEndedAt = `-- name: GetExecutionSessionEndedAt :one
 SELECT ended_at FROM sessions
 WHERE id = ?1 AND project = ?2 AND is_deleted = 0
@@ -157,4 +168,44 @@ func (q *Queries) InsertProcessedEvent(ctx context.Context, arg InsertProcessedE
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const listInvalidExecutionBindings = `-- name: ListInvalidExecutionBindings :many
+SELECT e.project, e.execution_key, e.session_id
+FROM execution_sessions e
+WHERE NOT EXISTS (
+    SELECT 1 FROM sessions s
+    JOIN projects p ON p.id = s.project AND p.is_deleted = 0
+    WHERE s.id = e.session_id AND s.project = e.project AND s.is_deleted = 0
+)
+ORDER BY e.project, e.execution_key
+`
+
+type ListInvalidExecutionBindingsRow struct {
+	Project      string `json:"project"`
+	ExecutionKey string `json:"execution_key"`
+	SessionID    string `json:"session_id"`
+}
+
+func (q *Queries) ListInvalidExecutionBindings(ctx context.Context) ([]ListInvalidExecutionBindingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listInvalidExecutionBindings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInvalidExecutionBindingsRow{}
+	for rows.Next() {
+		var i ListInvalidExecutionBindingsRow
+		if err := rows.Scan(&i.Project, &i.ExecutionKey, &i.SessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

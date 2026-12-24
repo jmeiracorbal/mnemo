@@ -9,6 +9,7 @@ import (
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 // ResolveMCPInstanceSession returns this MCP instance's open session for a
@@ -304,34 +305,55 @@ func (s *Store) ensureExecutionSession(identity agents.Identity, directory strin
 	var sessionID string
 	err := s.withTx(func(tx *sql.Tx) error {
 		var err error
-		sessionID, err = s.ensureExecutionSessionTx(tx, identity, directory)
+		sessionID, err = s.ensureExecutionSessionTx(tx, identity, directory, false)
 		return err
 	})
 	return sessionID, err
 }
 
-func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
+// A delayed start fact may confirm a historical session, but a live session
+// resolution must reject closed sessions. Neither operation reopens a session.
+func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string, historical bool) (string, error) {
 	q := s.q.WithTx(tx)
-	id := "execution-" + identity.Execution
-	endedAt, err := q.GetExecutionSessionEndedAt(context.Background(), dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
-	if err == sql.ErrNoRows {
-		if err := s.ensureProjectTx(tx, identity.Project); err != nil {
+	if err := requireActiveExecution(context.Background(), q, identity.Project, identity.Execution); err != nil {
+		return "", err
+	}
+	// An existing binding is authoritative, including bindings created by
+	// MCP. Never create a second session or accept a stale foreign binding.
+	boundID, err := q.GetExecutionSessionID(context.Background(), dbgen.GetExecutionSessionIDParams{
+		Project: identity.Project, ExecutionKey: identity.Execution,
+	})
+	if err == nil {
+		session, err := executionSessionPayload(q, identity.Project, boundID)
+		if err != nil {
 			return "", err
 		}
+		if session.EndedAt.Valid && !historical {
+			return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
+		}
+		return boundID, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+
+	id := canonicalExecutionSessionID(identity.Execution)
+	endedAt, err := q.GetExecutionSessionEndedAt(context.Background(), dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
+	if err == sql.ErrNoRows {
 		if err := s.createSessionTx(tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
 			return "", err
 		}
 	} else if err != nil {
 		return "", err
-	} else if endedAt.Valid {
-		return "", fmt.Errorf("execution is already closed")
+	} else if endedAt.Valid && !historical {
+		return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 	}
 	if err := q.InsertExecutionSessionIfMissing(context.Background(), dbgen.InsertExecutionSessionIfMissingParams{
 		Project: identity.Project, ExecutionKey: identity.Execution, SessionID: id,
 	}); err != nil {
 		return "", err
 	}
-	if _, err := q.GetSessionPayload(context.Background(), id); err != nil {
+	if _, err := executionSessionPayload(q, identity.Project, id); err != nil {
 		return "", err
 	}
 	return id, nil

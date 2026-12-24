@@ -88,12 +88,20 @@ CREATE TABLE execution_sessions (
     UNIQUE (session_id)
 );
 
+CREATE TABLE retired_executions (
+    project TEXT NOT NULL REFERENCES projects(id),
+    execution_key TEXT NOT NULL,
+    retired_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (project, execution_key)
+);
+
 CREATE TABLE processed_events (
     id TEXT PRIMARY KEY,
     event_type TEXT NOT NULL,
     project TEXT NOT NULL REFERENCES projects(id),
     execution_key TEXT NOT NULL,
-    processed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    processed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    disposition TEXT NOT NULL DEFAULT 'applied' CHECK (disposition IN ('applied', 'discarded'))
 );
 
 CREATE TABLE processed_mcp_commands (
@@ -212,14 +220,16 @@ WHEN new.is_deleted = 0 BEGIN
     VALUES (new.id, new.title, new.content, new.tool_name, new.type);
 END;
 
-CREATE TRIGGER obs_fts_delete AFTER DELETE ON observations BEGIN
+CREATE TRIGGER obs_fts_delete AFTER DELETE ON observations
+WHEN old.is_deleted = 0 BEGIN
     INSERT INTO observations_fts(observations_fts, rowid, title, content, tool_name, type)
     VALUES ('delete', old.id, old.title, old.content, old.tool_name, old.type);
 END;
 
 CREATE TRIGGER obs_fts_update AFTER UPDATE ON observations BEGIN
     INSERT INTO observations_fts(observations_fts, rowid, title, content, tool_name, type)
-    VALUES ('delete', old.id, old.title, old.content, old.tool_name, old.type);
+    SELECT 'delete', old.id, old.title, old.content, old.tool_name, old.type
+    WHERE old.is_deleted = 0;
     INSERT INTO observations_fts(rowid, title, content, tool_name, type)
     SELECT new.id, new.title, new.content, new.tool_name, new.type
     WHERE new.is_deleted = 0;
@@ -231,14 +241,16 @@ WHEN new.is_deleted = 0 BEGIN
     VALUES (new.id, new.content);
 END;
 
-CREATE TRIGGER user_prompt_fts_delete AFTER DELETE ON user_prompts BEGIN
+CREATE TRIGGER user_prompt_fts_delete AFTER DELETE ON user_prompts
+WHEN old.is_deleted = 0 BEGIN
     INSERT INTO user_prompts_fts(user_prompts_fts, rowid, content)
     VALUES ('delete', old.id, old.content);
 END;
 
 CREATE TRIGGER user_prompt_fts_update AFTER UPDATE ON user_prompts BEGIN
     INSERT INTO user_prompts_fts(user_prompts_fts, rowid, content)
-    VALUES ('delete', old.id, old.content);
+    SELECT 'delete', old.id, old.content
+    WHERE old.is_deleted = 0;
     INSERT INTO user_prompts_fts(rowid, content)
     SELECT new.id, new.content
     WHERE new.is_deleted = 0;

@@ -13,6 +13,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
 	dbmigrate "github.com/jmeiracorbal/mnemo/v2/internal/db/migrate"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 type Options struct {
@@ -47,6 +48,7 @@ type Check struct {
 	Details  map[string]string `json:"details,omitempty"`
 	// Fix is the command that repairs a failing check.
 	Fix string `json:"fix,omitempty"`
+	ExecutionBindings []protocol.ExecutionBindingProblem `json:"execution_bindings,omitempty"`
 }
 
 // BuildReport assembles the mnemo integration diagnostic report.
@@ -116,7 +118,11 @@ func BuildReport(opts Options) Report {
 	if opts.DataDir != "" {
 		report.addCheck(checkStoreReadOnly(opts.DataDir))
 		if isManagedControllerDataDir(home, opts.DataDir) {
-			report.addCheck(checkControllerHealth(opts.DataDir, opts.Agent))
+			health := checkControllerHealth(opts.DataDir, opts.Agent)
+			report.addCheck(health)
+			if health.Status == "ok" {
+				report.addCheck(checkExecutionBindings(opts.DataDir, opts.Agent))
+			}
 		}
 	}
 

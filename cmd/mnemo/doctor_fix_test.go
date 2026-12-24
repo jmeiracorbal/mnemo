@@ -57,7 +57,7 @@ esac
 	}
 
 	var out bytes.Buffer
-	if err := fixDoctorReport(before, opts, &out); err != nil {
+	if err := fixDoctorReport(before, opts, nil, &out); err != nil {
 		t.Fatalf("fix: %v\n%s", err, out.String())
 	}
 	calls, err := os.ReadFile(log)
@@ -76,7 +76,7 @@ esac
 	}
 
 	out.Reset()
-	if err := fixDoctorReport(after, opts, &out); err != nil || !strings.Contains(out.String(), "nothing to repair") {
+	if err := fixDoctorReport(after, opts, nil, &out); err != nil || !strings.Contains(out.String(), "nothing to repair") {
 		t.Fatalf("second fix err=%v out=%q", err, out.String())
 	}
 }
