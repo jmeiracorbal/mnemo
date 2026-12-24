@@ -332,7 +332,7 @@ func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, d
 		return "", err
 	}
 
-	id := "execution-" + identity.Execution
+	id := canonicalExecutionSessionID(identity.Execution)
 	endedAt, err := q.GetExecutionSessionEndedAt(context.Background(), dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
 	if err == sql.ErrNoRows {
 		if err := s.ensureProjectTx(tx, identity.Project); err != nil {

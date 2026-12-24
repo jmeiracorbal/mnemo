@@ -36,6 +36,7 @@ type Querier interface {
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
 	EnsureProject(ctx context.Context, arg EnsureProjectParams) error
+	ExecutionSessionBound(ctx context.Context, sessionID string) (bool, error)
 	ExportObservations(ctx context.Context) ([]ExportObservationsRow, error)
 	ExportPrompts(ctx context.Context) ([]ExportPromptsRow, error)
 	ExportSessions(ctx context.Context) ([]ExportSessionsRow, error)
@@ -73,6 +74,7 @@ type Querier interface {
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
 	InsertSessionTag(ctx context.Context, arg InsertSessionTagParams) error
 	ListExtensionSchemas(ctx context.Context) ([]ExtensionSchema, error)
+	ListInvalidExecutionBindings(ctx context.Context) ([]ListInvalidExecutionBindingsRow, error)
 	ListMemoryReviewCandidates(ctx context.Context, arg ListMemoryReviewCandidatesParams) ([]ListMemoryReviewCandidatesRow, error)
 	ListObservationExtensionFields(ctx context.Context, observationID int64) ([]ObservationExtensionField, error)
 	ListObservationIDsByTopic(ctx context.Context, arg ListObservationIDsByTopicParams) ([]int64, error)

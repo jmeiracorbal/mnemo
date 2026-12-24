@@ -229,6 +229,18 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		if err := s.CloseMCPInstanceSessions(input.InstanceID); err != nil { return nil, err }
 		result = struct{}{}
+	case protocol.OperationExecutionBindingsCheck:
+		checked, err := s.checkExecutionBindings(ctx)
+		if err != nil { return nil, err }
+		result = checked
+	case protocol.OperationExecutionBindingsRepair:
+		var input map[string]json.RawMessage
+		if err := json.Unmarshal(request.Payload, &input); err != nil || input == nil || len(input) != 0 {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "execution binding repair requires an empty object"}
+		}
+		repaired, err := s.repairExecutionBindings(ctx)
+		if err != nil { return nil, err }
+		result = repaired
 	case protocol.OperationSessionBindExecution:
 		var input protocol.SessionBindExecutionInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {

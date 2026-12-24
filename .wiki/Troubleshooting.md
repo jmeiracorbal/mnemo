@@ -21,7 +21,7 @@ mnemo doctor --agent=all --path=.
 | Extension query rejected | Registered schema versions, indexed field, compatible type and operator |
 | Project mismatch | Canonical marker and observation reference |
 
-`mnemo doctor --fix` repairs managed integration state; it is not a command to discard memories. `mnemo controller restart` requests a verified managed restart.
+`mnemo doctor` also checks execution binding integrity through the managed controller. `mnemo doctor --fix` repairs managed integration state and invalid execution bindings when the existing canonical session is unambiguous, belongs to the same project and is not bound elsewhere. The durable repair changes only the binding, never existing memories or pending events. Unresolved bindings remain errors and require investigation. Do not edit the database or invent session identities. `mnemo controller restart` requests a verified managed restart.
 
 If an update fails preflight, the prior installation is retained. Pending acknowledgement counters and stream sequence progress describe delivery state, not the number of memories lost. Do not purge a stream, force an ACK, remove an upgrade journal or manually replace a live database to clear the error.
 

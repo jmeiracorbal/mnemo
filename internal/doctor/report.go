@@ -116,7 +116,11 @@ func BuildReport(opts Options) Report {
 	if opts.DataDir != "" {
 		report.addCheck(checkStoreReadOnly(opts.DataDir))
 		if isManagedControllerDataDir(home, opts.DataDir) {
-			report.addCheck(checkControllerHealth(opts.DataDir, opts.Agent))
+			health := checkControllerHealth(opts.DataDir, opts.Agent)
+			report.addCheck(health)
+			if health.Status == "ok" {
+				report.addCheck(checkExecutionBindings(opts.DataDir, opts.Agent))
+			}
 		}
 	}
 

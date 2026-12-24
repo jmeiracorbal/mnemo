@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jmeiracorbal/mnemo/v2/client"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
 	"github.com/jmeiracorbal/mnemo/v2/internal/doctor"
@@ -124,7 +130,12 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 	var agents []string
 	legacy := map[string]bool{}
 	controllerNeedsRepair := false
+	repairBindings := false
 	for _, check := range report.Checks {
+		if check.ID == "execution_bindings" {
+			repairBindings = check.Status == "error" && check.Fix != ""
+			continue
+		}
 		if check.ID == "controller" && check.Status != "ok" {
 			controllerNeedsRepair = true
 			continue
@@ -146,7 +157,7 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 		}
 		agents = append(agents, agent)
 	}
-	if len(agents) == 0 {
+	if len(agents) == 0 && !repairBindings {
 		_, _ = fmt.Fprintln(out, "mnemo doctor --fix: nothing to repair")
 		return nil
 	}
@@ -175,6 +186,33 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, out io.Writer) er
 			_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restarted controller service")
 		}
 	}
-	_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restart agent sessions to load the repaired configuration")
+	if controllerNeedsRepair {
+		// The initial diagnosis may have been unavailable before service repair.
+		for _, check := range doctor.BuildReport(toDoctorOptions(opts)).Checks {
+			if check.ID == "execution_bindings" {
+				repairBindings = check.Status == "error" && check.Fix != ""
+			}
+		}
+	}
+	if repairBindings {
+		dataDir := opts.DataDir
+		if dataDir == "" {
+			dataDir = filepath.Join(home, ".mnemo")
+		}
+		api, err := client.New(dataDir)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		result, err := api.RepairExecutionBindings(ctx, uuid.NewString())
+		if err != nil {
+			return fmt.Errorf("repair execution bindings: %w", err)
+		}
+		_, _ = fmt.Fprintf(out, "mnemo doctor --fix: repaired %d execution bindings; %d require investigation\n", result.Repaired, result.Remaining)
+	}
+	if len(agents) > 0 {
+		_, _ = fmt.Fprintln(out, "mnemo doctor --fix: restart agent sessions to load the repaired configuration")
+	}
 	return nil
 }

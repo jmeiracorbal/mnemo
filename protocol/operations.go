@@ -36,6 +36,8 @@ const (
 	OperationSessionResolve Operation = "session.resolve"
 	OperationSessionClose Operation = "session.close"
 	OperationSessionBindExecution Operation = "session.bind_execution"
+	OperationExecutionBindingsCheck Operation = "execution.bindings.check"
+	OperationExecutionBindingsRepair Operation = "execution.bindings.repair"
 	OperationSessionExists Operation = "session.exists"
 	OperationSessionObservationCount Operation = "session.observation_count"
 	OperationSessionProjectObservationCount Operation = "session.project_observation_count"
@@ -78,6 +80,8 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationSessionResolve, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionClose, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionBindExecution, Kind: KindCommand, RequiresPayload: true},
+	{Name: OperationExecutionBindingsCheck, Kind: KindQuery, RequiresPayload: false},
+	{Name: OperationExecutionBindingsRepair, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionExists, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationSessionObservationCount, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationSessionProjectObservationCount, Kind: KindQuery, RequiresPayload: true},
