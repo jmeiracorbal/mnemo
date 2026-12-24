@@ -155,8 +155,8 @@ func TestApplyDataDirCreatesCurrentSchemaAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
-	if first.LatestVersion != "0037" {
-		t.Fatalf("latest version = %q, want 0037", first.LatestVersion)
+	if first.LatestVersion != "0038" {
+		t.Fatalf("latest version = %q, want 0038", first.LatestVersion)
 	}
 	second, err := ApplyDataDir(dataDir)
 	if err != nil {
