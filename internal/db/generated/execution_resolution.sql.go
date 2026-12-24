@@ -9,17 +9,6 @@ import (
 	"context"
 )
 
-const countOrphanPrompts = `-- name: CountOrphanPrompts :one
-SELECT COUNT(*) FROM user_prompts WHERE session_id = ? AND is_deleted = 0
-`
-
-func (q *Queries) CountOrphanPrompts(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countOrphanPrompts, sessionID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteExecutionBinding = `-- name: DeleteExecutionBinding :execrows
 DELETE FROM execution_sessions WHERE project = ?1 AND execution_key = ?2
 `
@@ -35,6 +24,27 @@ func (q *Queries) DeleteExecutionBinding(ctx context.Context, arg DeleteExecutio
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const ensureExecutionProject = `-- name: EnsureExecutionProject :exec
+INSERT INTO projects (id, name, is_deleted) VALUES (?1, ?1, 0)
+ON CONFLICT(id) DO NOTHING
+`
+
+func (q *Queries) EnsureExecutionProject(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, ensureExecutionProject, id)
+	return err
+}
+
+const executionProjectInactive = `-- name: ExecutionProjectInactive :one
+SELECT EXISTS(SELECT 1 FROM projects WHERE id = ? AND is_deleted != 0)
+`
+
+func (q *Queries) ExecutionProjectInactive(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, executionProjectInactive, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const executionRetired = `-- name: ExecutionRetired :one
@@ -82,7 +92,9 @@ func (q *Queries) InsertDiscardedEvent(ctx context.Context, arg InsertDiscardedE
 const listIntegrationSessions = `-- name: ListIntegrationSessions :many
 SELECT s.id FROM sessions s
 WHERE s.project = ?1 AND s.is_deleted = 0
-  AND (s.id NOT LIKE 'execution-%' OR s.id = ?2)
+  AND s.id NOT LIKE 'mnemo-protocol-%'
+  AND (s.id = ?2 OR (s.id NOT LIKE 'execution-%' AND s.ended_at IS NOT NULL))
+  AND NOT (s.mcp_instance_id IS NOT NULL AND s.ended_at IS NULL)
   AND NOT EXISTS (SELECT 1 FROM execution_sessions e WHERE e.session_id = s.id)
 ORDER BY s.id
 `
@@ -101,6 +113,60 @@ func (q *Queries) ListIntegrationSessions(ctx context.Context, arg ListIntegrati
 	items := []string{}
 	for rows.Next() {
 		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrphanObservationIDs = `-- name: ListOrphanObservationIDs :many
+SELECT id FROM observations WHERE session_id = ? AND is_deleted = 0 ORDER BY id
+`
+
+func (q *Queries) ListOrphanObservationIDs(ctx context.Context, sessionID string) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listOrphanObservationIDs, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOrphanPromptIDs = `-- name: ListOrphanPromptIDs :many
+SELECT id FROM user_prompts WHERE session_id = ? AND is_deleted = 0 ORDER BY id
+`
+
+func (q *Queries) ListOrphanPromptIDs(ctx context.Context, sessionID string) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listOrphanPromptIDs, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}

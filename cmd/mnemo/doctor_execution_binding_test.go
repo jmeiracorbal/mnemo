@@ -121,7 +121,13 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	opts := doctorOptions{Agent: "all", Path: home, Home: home, DataDir: dataDir}
 	before := doctor.BuildReport(toDoctorOptions(opts))
 	check := checkByID(before, "execution_bindings")
-	if check.Status != "error" || check.Details["repairable"] != "1" || check.Fix == "" {
+	repairable := 0
+	for _, problem := range check.ExecutionBindings {
+		if problem.RepairSessionID != "" && !problem.OrphanSession {
+			repairable++
+		}
+	}
+	if check.Status != "error" || repairable != 1 || check.Fix == "" {
 		t.Fatalf("diagnosis: %+v", check)
 	}
 	eventCfg, err := events.LoadActiveConfig(dataDir)

@@ -305,13 +305,15 @@ func (s *Store) ensureExecutionSession(identity agents.Identity, directory strin
 	var sessionID string
 	err := s.withTx(func(tx *sql.Tx) error {
 		var err error
-		sessionID, err = s.ensureExecutionSessionTx(tx, identity, directory)
+		sessionID, err = s.ensureExecutionSessionTx(tx, identity, directory, false)
 		return err
 	})
 	return sessionID, err
 }
 
-func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
+// A delayed start fact may confirm a historical session, but a live session
+// resolution must reject closed sessions. Neither operation reopens a session.
+func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string, historical bool) (string, error) {
 	q := s.q.WithTx(tx)
 	if err := requireActiveExecution(context.Background(), q, identity.Project, identity.Execution); err != nil {
 		return "", err
@@ -326,7 +328,7 @@ func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, d
 		if err != nil {
 			return "", err
 		}
-		if session.EndedAt.Valid {
+		if session.EndedAt.Valid && !historical {
 			return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 		}
 		return boundID, nil
@@ -338,15 +340,12 @@ func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, d
 	id := canonicalExecutionSessionID(identity.Execution)
 	endedAt, err := q.GetExecutionSessionEndedAt(context.Background(), dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
 	if err == sql.ErrNoRows {
-		if err := s.ensureProjectTx(tx, identity.Project); err != nil {
-			return "", err
-		}
 		if err := s.createSessionTx(tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
 			return "", err
 		}
 	} else if err != nil {
 		return "", err
-	} else if endedAt.Valid {
+	} else if endedAt.Valid && !historical {
 		return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 	}
 	if err := q.InsertExecutionSessionIfMissing(context.Background(), dbgen.InsertExecutionSessionIfMissingParams{

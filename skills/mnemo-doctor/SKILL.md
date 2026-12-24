@@ -30,14 +30,17 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
    removes legacy mnemo plugins through the agent's own CLI and rewrites the
    mnemo configuration for the affected agents. It also repairs invalid execution
    bindings only when an existing, unambiguous canonical session belongs to the
-   same project and is not bound elsewhere. It is safe to run repeatedly.
+   same active project, is not bound elsewhere, and has no orphaned children to move. It is safe to run repeatedly.
    For unresolved bindings, present the exact impact and eligible destinations
    from `mnemo doctor --json`. Ask the user to integrate, delete, or cancel.
    Never select a destination or confirm deletion for the user. After explicit
    confirmation submit `mnemo doctor --fix --json --resolution='<JSON>'`, using
    the reported `project_id`, `execution_key`, `plan_token`, the chosen `action`
    (`integrate` or `delete`), and `target_session_id` only for integration.
-   A changed plan requires fresh diagnosis and confirmation.
+   A changed plan (including replaced children with unchanged counts) requires fresh
+   diagnosis and confirmation. Offer only the eligible destinations reported by
+   the controller; never select a generic protocol session or a live unrelated MCP
+   session. Historical sessions remain closed when delayed start events arrive.
 4. Run `mnemo doctor` again and report the final status to the user.
 5. If the MCP server or hooks changed, tell the user to restart the agent
    session so it loads them.

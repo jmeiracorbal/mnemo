@@ -46,7 +46,7 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 
 // executionSessionPayload checks persisted ownership and deletion state at the
 // transaction boundary. Closed sessions may still receive delayed facts, but
-// callers that bind or start executions must require an open session.
+// live session resolution and binding require an open session.
 func executionSessionPayload(q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
 	session, err := q.GetSessionPayload(context.Background(), sessionID)
 	if err == sql.ErrNoRows {
@@ -92,7 +92,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			})
 			return err
 		}
-		if err := s.ensureProjectTx(tx, event.Project); err != nil {
+		if err := q.EnsureExecutionProject(context.Background(), event.Project); err != nil {
 			return err
 		}
 		changed, err := q.InsertProcessedEvent(context.Background(), dbgen.InsertProcessedEventParams{
@@ -112,7 +112,10 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if err := json.Unmarshal(event.Payload, &payload); err != nil || strings.TrimSpace(payload.Directory) == "" {
 				return fmt.Errorf("%s payload requires directory", event.Type)
 			}
-			_, err := s.ensureExecutionSessionTx(tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
+			_, err := s.ensureExecutionSessionTx(tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory, true)
+			return err
+		}
+		if err := requireActiveExecutionProject(context.Background(), q, event.Project); err != nil {
 			return err
 		}
 		sessionID, err := q.GetExecutionSessionID(context.Background(), dbgen.GetExecutionSessionIDParams{

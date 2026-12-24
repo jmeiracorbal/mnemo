@@ -32,19 +32,21 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		// A live session in another project belongs to that project, not to
-		// this execution. Only already-deleted sessions with proven matching
-		// ownership can have their remaining live children resolved here.
+		// Never infer ownership of a foreign session from an invalid binding.
+		// The plan identifies each affected live child, not only its count.
+		var observationIDs, promptIDs []int64
 		if err == nil && source.Project == row.Project && source.IsDeleted != 0 {
 			problem.OrphanSession = true
-			problem.OrphanObservations, err = q.CountSessionObservations(ctx, row.SessionID)
+			observationIDs, err = q.ListOrphanObservationIDs(ctx, row.SessionID)
 			if err != nil {
 				return nil, err
 			}
-			problem.OrphanPrompts, err = q.CountOrphanPrompts(ctx, row.SessionID)
+			promptIDs, err = q.ListOrphanPromptIDs(ctx, row.SessionID)
 			if err != nil {
 				return nil, err
 			}
+			problem.OrphanObservations = int64(len(observationIDs))
+			problem.OrphanPrompts = int64(len(promptIDs))
 			problem.OrphanTags, err = q.ListSessionTags(ctx, row.SessionID)
 			if err != nil {
 				return nil, err
@@ -71,7 +73,11 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 				problem.Reason = "canonical_session_unavailable"
 			}
 		}
-		encoded, err := json.Marshal(problem)
+		encoded, err := json.Marshal(struct {
+			Problem        protocol.ExecutionBindingProblem
+			ObservationIDs []int64
+			PromptIDs      []int64
+		}{problem, observationIDs, promptIDs})
 		if err != nil {
 			return nil, err
 		}
@@ -231,6 +237,17 @@ func requireActiveExecution(ctx context.Context, q *dbgen.Queries, project, exec
 	}
 	if retired {
 		return &protocol.Error{Code: protocol.CodeConflict, Message: "execution has been explicitly retired"}
+	}
+	return requireActiveExecutionProject(ctx, q, project)
+}
+
+func requireActiveExecutionProject(ctx context.Context, q *dbgen.Queries, project string) error {
+	inactive, err := q.ExecutionProjectInactive(ctx, project)
+	if err != nil {
+		return err
+	}
+	if inactive {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "execution project is inactive"}
 	}
 	return nil
 }

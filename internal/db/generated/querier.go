@@ -21,7 +21,6 @@ type Querier interface {
 	CountObservationsByAgent(ctx context.Context) ([]CountObservationsByAgentRow, error)
 	CountObservationsByHash(ctx context.Context, normalizedHash sql.NullString) (int64, error)
 	CountObservationsForSessionProject(ctx context.Context, sessionID string) (int64, error)
-	CountOrphanPrompts(ctx context.Context, sessionID string) (int64, error)
 	CountProjectRows(ctx context.Context, id string) (int64, error)
 	CountPromptProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountPrompts(ctx context.Context) (int64, error)
@@ -37,7 +36,9 @@ type Querier interface {
 	DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
+	EnsureExecutionProject(ctx context.Context, id string) error
 	EnsureProject(ctx context.Context, arg EnsureProjectParams) error
+	ExecutionProjectInactive(ctx context.Context, id string) (bool, error)
 	ExecutionRetired(ctx context.Context, arg ExecutionRetiredParams) (bool, error)
 	ExecutionSessionBound(ctx context.Context, sessionID string) (bool, error)
 	ExportObservations(ctx context.Context) ([]ExportObservationsRow, error)
@@ -88,6 +89,8 @@ type Querier interface {
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)
 	ListObservations(ctx context.Context, arg ListObservationsParams) ([]ListObservationsRow, error)
 	ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMCPInstanceSessionsRow, error)
+	ListOrphanObservationIDs(ctx context.Context, sessionID string) ([]int64, error)
+	ListOrphanPromptIDs(ctx context.Context, sessionID string) ([]int64, error)
 	ListProjectSummaries(ctx context.Context) ([]ListProjectSummariesRow, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListRecentObservations(ctx context.Context, arg ListRecentObservationsParams) ([]ListRecentObservationsRow, error)
