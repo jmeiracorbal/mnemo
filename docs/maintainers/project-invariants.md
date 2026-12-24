@@ -19,6 +19,19 @@ those integrations. Do not add a second registration path.
 - The binary version is the single consistency boundary. The MCP server
   reports the build-injected binary version, never a separate constant.
 
+## Architecture and implementation boundaries
+
+- Mnemo is an independent memory authority, not an implementation detail of an agent, harness or cloud service.
+- Operations requiring the running controller use the public `mnemo/1` message contract: request/reply for queries, durable commands for mutations and durable events for execution facts.
+- The controller owns normal storage access and execution lifecycle. CLI, MCP, native adapters and external clients must not open SQLite to bypass it. Guarded offline schema/recovery tools are maintenance, not another application path.
+- Domain SQL belongs in `internal/db/queries/` and must use generated sqlc access. Do not construct SQL at runtime. Keep transaction-control statements within the Store's transaction boundary; they are not domain queries.
+- Preserve durable identities, atomic outcomes and acknowledgement ordering. A client timeout is not a rollback of an accepted command.
+- Avoid temporal coupling between independent consumers. Distributed cancellation must not depend on which callback runs first or compensate with an expiring map of early cancellations.
+- Do not introduce fallback execution paths, compatibility wrappers, parallel APIs, consumer-specific domain dependencies or unused components. Remove superseded code, tests and configuration.
+- Organize tests by behavior and domain, share fixtures and test each distinct guarantee at its owning boundary. Retire obsolete mocks and duplicate assertions; do not add tests solely to reach a coverage percentage.
+
+See the [architecture overview](https://github.com/jmeiracorbal/mnemo/wiki/Architecture) and [testing strategy](https://github.com/jmeiracorbal/mnemo/wiki/Testing-Strategy).
+
 ## Required maintainer guides
 
 | Before changing… | Read first |

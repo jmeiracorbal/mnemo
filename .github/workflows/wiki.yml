@@ -1,0 +1,50 @@
+name: Wiki
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.wiki/**'
+      - '.github/workflows/wiki.yml'
+      - '.github/workflows/wiki/**'
+  push:
+    branches: [main]
+    paths:
+      - '.wiki/**'
+      - '.github/workflows/wiki.yml'
+      - '.github/workflows/wiki/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/workflows/wiki/scripts/validate.py .wiki
+      - run: bash -n .github/workflows/wiki/scripts/publish.sh
+
+  publish:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - run: python3 .github/workflows/wiki/scripts/validate.py .wiki
+      - name: Publish reviewed wiki pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/workflows/wiki/scripts/publish.sh

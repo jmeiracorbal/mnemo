@@ -1,0 +1,23 @@
+# CLI reference
+
+Use `mnemo --help` and the help for a subcommand to inspect the installed binary's supported arguments. The command tree is defined in [root.go](https://github.com/jmeiracorbal/mnemo/blob/main/cmd/mnemo/root.go).
+
+| Task | Command |
+|---|---|
+| Activate project | `mnemo init --agent=all` |
+| Search | `mnemo search "query" --project=PROJECT` |
+| Read by reference | `mnemo get mnemo://PROJECT/observations/SYNC_ID` |
+| Build context | `mnemo context PROJECT` |
+| Enumerate | `mnemo memories list --project=PROJECT` |
+| Review | `mnemo memories review --project=PROJECT` |
+| Consolidate topics (plan) | `mnemo memories consolidate-topic --from=TOPIC --to=TOPIC --project=PROJECT --dry-run` |
+| List projects | `mnemo projects list` |
+| Inspect schemas | `mnemo extensions list` |
+| Inspect installation | `mnemo doctor --agent=all --path=.` |
+| Controller status | `mnemo controller status --json` |
+| Transfer archive | `mnemo export FILE` / `mnemo import FILE` |
+| Check update | `mnemo update --check` |
+
+`mnemo memories list` opens interactive structured filtering when run without arguments in a terminal. Flags also support deterministic enumeration and pagination. See [Observation extensions](Observation-Extensions) for examples.
+
+Administrative project and topic merges accept a dry-run plan and explicit `--yes` for execution. Use the canonical project and observation identities. Offline database maintenance is guarded; see [Storage and migrations](Storage-and-Migrations).

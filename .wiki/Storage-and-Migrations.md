@@ -1,0 +1,59 @@
+# Storage and migrations
+
+The local data directory defaults to `~/.mnemo`. SQLite stores memory in `memory.db`; FTS5 supports full-text search. JetStream stores durable delivery state alongside the installation's data. Do not move or edit a live database as a substitute for the controller.
+
+## Logical model
+
+
+```mermaid
+erDiagram
+    PROJECT ||--o{ SESSION : owns
+    SESSION ||--o{ OBSERVATION : contains
+    SESSION ||--o{ PROMPT : contains
+    SESSION ||--o{ SESSION_TAG : has
+    OBSERVATION ||--o{ OBSERVATION_TAG : has
+    OBSERVATION ||--o{ EXTENSION_VALUE : attaches
+    EXTENSION_SCHEMA ||--o{ EXTENSION_VALUE : defines
+```
+
+
+The diagram describes domain relationships, not the physical SQL schema. Project ownership for memories is derived from their session. Provenance, extension metadata, revisions and processed-message records are also stored in SQLite.
+
+## Transaction model
+
+
+```mermaid
+flowchart TD
+    A["Begin transaction"] --> B["Reserve stable request identity"]
+    B --> C{"Already recorded?"}
+    C -->|Yes| D["Return prior result or conflict"]
+    C -->|No| E["Savepoint and domain mutation"]
+    E --> F{"Domain failure?"}
+    F -->|Yes| G["Roll back domain changes to savepoint"]
+    F -->|No| H["Keep domain changes"]
+    G --> I["Persist typed outcome"]
+    H --> I
+    I --> J["Commit transaction"]
+    D --> J
+    J --> K["Reply and acknowledge delivery"]
+```
+
+
+Unexpected transaction errors abort the transaction and leave delivery unacknowledged for recovery. Typed domain failures retain their outcome without partial domain changes. Event application similarly records its processed identity in the transaction.
+
+## SQL and schema
+
+Domain queries belong in `internal/db/queries/*.sql`; sqlc generates typed access in `internal/db/generated`. Do not concatenate runtime SQL or duplicate queries in domain code. Transaction control is part of the Store's transaction boundary; the current implementation uses fixed savepoint statements there.
+
+Fresh installations apply numbered migrations. `database/target_schema.sql` describes the final schema for validation, not an alternative initialization path. Existing migrations are immutable; dirty, unknown or checksum-mismatched migration histories are rejected. See the [maintainer migration guide](https://github.com/jmeiracorbal/mnemo/blob/main/docs/maintainers/migrations.md).
+
+## Export and import
+
+
+```bash
+mnemo export memories.json
+mnemo import memories.json
+```
+
+
+Archives are explicit data transfers through Mnemo, not live database copies. A schema must be registered before importing observations that refer to it. For consistent SQLite recovery points during upgrades, see [Recovery and lifecycle](Recovery-and-Lifecycle).
