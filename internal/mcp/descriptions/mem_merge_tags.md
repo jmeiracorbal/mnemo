@@ -1,1 +1,1 @@
-Merge all occurrences of one tag into another. Use to consolidate aliases or plural/canonical variants (e.g. 'authentication' → 'auth'). The source tag is removed after merging.
+Merge one tag into another within the validated project, for observations and sessions. Use to consolidate aliases or plural/canonical variants (e.g. 'authentication' → 'auth'). Requires the canonical project id and workspace directory. Other projects and deleted observations are not modified.

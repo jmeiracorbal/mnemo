@@ -7,119 +7,93 @@ package db
 
 import (
 	"context"
-	"database/sql"
 )
 
-const copyObservationTag = `-- name: CopyObservationTag :exec
+const copyObservationTag = `-- name: CopyObservationTag :execrows
 INSERT INTO observation_tags (observation_id, tag, is_deleted)
-SELECT observation_id, ?1, 0
-FROM observation_tags
-WHERE observation_tags.tag = ?2 AND observation_tags.is_deleted = 0
+SELECT ot.observation_id, ?1, 0
+FROM observation_tags ot
+JOIN observations o ON o.id = ot.observation_id
+JOIN sessions s ON s.id = o.session_id
+WHERE ot.tag = ?2 AND ot.is_deleted = 0
+  AND o.is_deleted = 0 AND s.project = ?3
 ON CONFLICT(observation_id, tag) DO UPDATE SET is_deleted = 0
 `
 
 type CopyObservationTagParams struct {
 	ToTag   string `json:"to_tag"`
 	FromTag string `json:"from_tag"`
+	Project string `json:"project"`
 }
 
-func (q *Queries) CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) error {
-	_, err := q.db.ExecContext(ctx, copyObservationTag, arg.ToTag, arg.FromTag)
-	return err
+func (q *Queries) CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, copyObservationTag, arg.ToTag, arg.FromTag, arg.Project)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
-const copySessionTag = `-- name: CopySessionTag :exec
+const copySessionTag = `-- name: CopySessionTag :execrows
 INSERT INTO session_tags (session_id, tag, is_deleted)
-SELECT session_id, ?1, 0
-FROM session_tags
-WHERE session_tags.tag = ?2 AND session_tags.is_deleted = 0
+SELECT st.session_id, ?1, 0
+FROM session_tags st
+JOIN sessions s ON s.id = st.session_id
+WHERE st.tag = ?2 AND st.is_deleted = 0
+  AND s.project = ?3
 ON CONFLICT(session_id, tag) DO UPDATE SET is_deleted = 0
 `
 
 type CopySessionTagParams struct {
 	ToTag   string `json:"to_tag"`
 	FromTag string `json:"from_tag"`
+	Project string `json:"project"`
 }
 
-func (q *Queries) CopySessionTag(ctx context.Context, arg CopySessionTagParams) error {
-	_, err := q.db.ExecContext(ctx, copySessionTag, arg.ToTag, arg.FromTag)
-	return err
+func (q *Queries) CopySessionTag(ctx context.Context, arg CopySessionTagParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, copySessionTag, arg.ToTag, arg.FromTag, arg.Project)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteObservationTagByName = `-- name: DeleteObservationTagByName :exec
-UPDATE observation_tags SET is_deleted = 1 WHERE tag = ?
+UPDATE observation_tags SET is_deleted = 1
+WHERE tag = ?1 AND is_deleted = 0
+  AND observation_id IN (
+    SELECT o.id FROM observations o
+    JOIN sessions s ON s.id = o.session_id
+    WHERE o.is_deleted = 0 AND s.project = ?2
+  )
 `
 
-func (q *Queries) DeleteObservationTagByName(ctx context.Context, tag string) error {
-	_, err := q.db.ExecContext(ctx, deleteObservationTagByName, tag)
+type DeleteObservationTagByNameParams struct {
+	Tag     string `json:"tag"`
+	Project string `json:"project"`
+}
+
+func (q *Queries) DeleteObservationTagByName(ctx context.Context, arg DeleteObservationTagByNameParams) error {
+	_, err := q.db.ExecContext(ctx, deleteObservationTagByName, arg.Tag, arg.Project)
 	return err
 }
 
 const deleteSessionTagByName = `-- name: DeleteSessionTagByName :exec
-UPDATE session_tags SET is_deleted = 1 WHERE tag = ?
+UPDATE session_tags SET is_deleted = 1
+WHERE tag = ?1 AND is_deleted = 0
+  AND session_id IN (
+    SELECT s.id FROM sessions s WHERE s.project = ?2
+  )
 `
 
-func (q *Queries) DeleteSessionTagByName(ctx context.Context, tag string) error {
-	_, err := q.db.ExecContext(ctx, deleteSessionTagByName, tag)
+type DeleteSessionTagByNameParams struct {
+	Tag     string `json:"tag"`
+	Project string `json:"project"`
+}
+
+func (q *Queries) DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error {
+	_, err := q.db.ExecContext(ctx, deleteSessionTagByName, arg.Tag, arg.Project)
 	return err
-}
-
-const listObservationsAffectedByTag = `-- name: ListObservationsAffectedByTag :many
-SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title,
-       o.content, o.tool_name, s.project AS project, o.scope, o.topic_key, o.provenance_id
-FROM observations o
-JOIN sessions s ON s.id = o.session_id
-JOIN observation_tags ot ON ot.observation_id = o.id
-WHERE ot.tag = ? AND ot.is_deleted = 0 AND o.is_deleted = 0
-`
-
-type ListObservationsAffectedByTagRow struct {
-	ID           int64          `json:"id"`
-	SyncID       interface{}    `json:"sync_id"`
-	SessionID    string         `json:"session_id"`
-	Type         string         `json:"type"`
-	Title        string         `json:"title"`
-	Content      string         `json:"content"`
-	ToolName     sql.NullString `json:"tool_name"`
-	Project      string         `json:"project"`
-	Scope        string         `json:"scope"`
-	TopicKey     sql.NullString `json:"topic_key"`
-	ProvenanceID sql.NullInt64  `json:"provenance_id"`
-}
-
-func (q *Queries) ListObservationsAffectedByTag(ctx context.Context, tag string) ([]ListObservationsAffectedByTagRow, error) {
-	rows, err := q.db.QueryContext(ctx, listObservationsAffectedByTag, tag)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListObservationsAffectedByTagRow{}
-	for rows.Next() {
-		var i ListObservationsAffectedByTagRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.SyncID,
-			&i.SessionID,
-			&i.Type,
-			&i.Title,
-			&i.Content,
-			&i.ToolName,
-			&i.Project,
-			&i.Scope,
-			&i.TopicKey,
-			&i.ProvenanceID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listRelatedObservationTags = `-- name: ListRelatedObservationTags :many
@@ -209,52 +183,6 @@ func (q *Queries) ListRelatedSessionTags(ctx context.Context, arg ListRelatedSes
 	for rows.Next() {
 		var i ListRelatedSessionTagsRow
 		if err := rows.Scan(&i.Tag, &i.Count, &i.LastSeenAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSessionsAffectedByTag = `-- name: ListSessionsAffectedByTag :many
-SELECT s.id, s.project, s.directory, s.ended_at, s.summary, s.provenance_id
-FROM sessions s
-JOIN session_tags st ON st.session_id = s.id
-WHERE st.tag = ? AND st.is_deleted = 0
-`
-
-type ListSessionsAffectedByTagRow struct {
-	ID           string         `json:"id"`
-	Project      string         `json:"project"`
-	Directory    string         `json:"directory"`
-	EndedAt      sql.NullString `json:"ended_at"`
-	Summary      sql.NullString `json:"summary"`
-	ProvenanceID sql.NullInt64  `json:"provenance_id"`
-}
-
-func (q *Queries) ListSessionsAffectedByTag(ctx context.Context, tag string) ([]ListSessionsAffectedByTagRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsAffectedByTag, tag)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSessionsAffectedByTagRow{}
-	for rows.Next() {
-		var i ListSessionsAffectedByTagRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Project,
-			&i.Directory,
-			&i.EndedAt,
-			&i.Summary,
-			&i.ProvenanceID,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

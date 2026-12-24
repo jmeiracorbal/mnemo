@@ -93,6 +93,7 @@ type TagRelatedOutput struct {
 }
 
 type TagMergeInput struct {
+	ProjectID string `json:"project_id"`
 	From string `json:"from"`
 	To string `json:"to"`
 }

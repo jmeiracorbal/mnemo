@@ -14,8 +14,8 @@ type Querier interface {
 	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
 	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error
 	CompleteProcessedMCPCommand(ctx context.Context, arg CompleteProcessedMCPCommandParams) (int64, error)
-	CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) error
-	CopySessionTag(ctx context.Context, arg CopySessionTagParams) error
+	CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) (int64, error)
+	CopySessionTag(ctx context.Context, arg CopySessionTagParams) (int64, error)
 	CountLiveObservations(ctx context.Context) (int64, error)
 	CountObservationProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountObservationsByAgent(ctx context.Context) ([]CountObservationsByAgentRow, error)
@@ -29,10 +29,10 @@ type Querier interface {
 	CountSessionProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountSessions(ctx context.Context) (int64, error)
 	DeleteObservationExtensionFields(ctx context.Context, observationID int64) error
-	DeleteObservationTagByName(ctx context.Context, tag string) error
+	DeleteObservationTagByName(ctx context.Context, arg DeleteObservationTagByNameParams) error
 	DeleteObservationTags(ctx context.Context, observationID int64) error
 	DeleteProjectByID(ctx context.Context, id string) (int64, error)
-	DeleteSessionTagByName(ctx context.Context, tag string) error
+	DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
 	EnsureProject(ctx context.Context, arg EnsureProjectParams) error
@@ -80,7 +80,6 @@ type Querier interface {
 	ListObservationProjects(ctx context.Context) ([]string, error)
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)
 	ListObservations(ctx context.Context, arg ListObservationsParams) ([]ListObservationsRow, error)
-	ListObservationsAffectedByTag(ctx context.Context, tag string) ([]ListObservationsAffectedByTagRow, error)
 	ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMCPInstanceSessionsRow, error)
 	ListProjectSummaries(ctx context.Context) ([]ListProjectSummariesRow, error)
 	ListProjects(ctx context.Context) ([]Project, error)
@@ -91,7 +90,6 @@ type Querier interface {
 	ListSessionObservations(ctx context.Context, arg ListSessionObservationsParams) ([]ListSessionObservationsRow, error)
 	ListSessionTags(ctx context.Context, sessionID string) ([]string, error)
 	ListSessions(ctx context.Context, arg ListSessionsParams) ([]ListSessionsRow, error)
-	ListSessionsAffectedByTag(ctx context.Context, tag string) ([]ListSessionsAffectedByTagRow, error)
 	ListTagAggregates(ctx context.Context, project interface{}) ([]ListTagAggregatesRow, error)
 	ListTagsForObservationIDs(ctx context.Context, observationIds []int64) ([]ListTagsForObservationIDsRow, error)
 	ListTimelineAfter(ctx context.Context, arg ListTimelineAfterParams) ([]ListTimelineAfterRow, error)

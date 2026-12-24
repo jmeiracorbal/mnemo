@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
@@ -309,11 +310,15 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid tag.merge input"}
 			break
 		}
+		if strings.TrimSpace(input.ProjectID) == "" {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "tag.merge requires project_id"}
+			break
+		}
 		if input.From == "" || input.To == "" || input.From == input.To {
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "two distinct tag names are required"}
 			break
 		}
-		observations, sessions, err := s.MergeTags(input.From, input.To)
+		observations, sessions, err := s.MergeTags(input.ProjectID, input.From, input.To)
 		if err != nil { return nil, err }
 		result = protocol.TagMergeOutput{Observations: observations, Sessions: sessions, CanonicalTo: NormalizeTag(input.To)}
 	case protocol.OperationPromptCreate:

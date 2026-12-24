@@ -114,13 +114,18 @@ func handleTagStats(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleMergeTags(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		project, _ := req.GetArguments()["project"].(string)
+		directory, _ := req.GetArguments()["directory"].(string)
+		if err := validateMarker(project, directory); err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		from, _ := req.GetArguments()["from"].(string)
 		to, _ := req.GetArguments()["to"].(string)
 		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
 			return mcp.NewToolResultError("both 'from' and 'to' are required"), nil
 		}
 		// Normalize to so the output message shows the canonical target form.
-		merged, err := s.MergeTags(ctx, uuid.NewString(), protocol.TagMergeInput{From: from, To: to})
+		merged, err := s.MergeTags(ctx, uuid.NewString(), protocol.TagMergeInput{ProjectID: project, From: from, To: to})
 		if err != nil {
 			return mcp.NewToolResultError("merge failed: " + err.Error()), nil
 		}

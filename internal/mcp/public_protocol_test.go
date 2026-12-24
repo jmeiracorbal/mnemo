@@ -200,6 +200,7 @@ func TestMCPExactWritesForwardTextFormatAndRequestID(t *testing.T) {
 	}
 	update := handleUpdate(backend)
 	args = map[string]any{"ref": "mnemo://project-1/observations/obs-recorder", "content": content,
+		"project": "project-1", "directory": dir,
 		"write_mode": "exact", "content_format": "json", "expected_revision": 1}
 	result, err = update(context.Background(), makeProtocolToolRequest(t, "mem_update", args))
 	if err != nil || result == nil || !result.IsError {

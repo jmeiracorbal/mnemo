@@ -89,6 +89,15 @@ indexed = true
 	if _, err := invoke("mem_context", map[string]any{"project": project, "limit": 1.5}); err == nil {
 		t.Fatal("native context accepted a fractional limit")
 	}
+	foreign, err := api.Create(ctx, "native-foreign", protocol.ObservationCreateInput{
+		ProjectID: "foreign-project", Type: "manual", Title: "Foreign memory", Content: "Unchanged",
+		Tags: []string{"original"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = invoke("mem_update", map[string]any{"ref": foreign.String(), "title": "Forbidden"})
+	assertCode(err, protocol.CodeProjectMismatch, "")
 	const filters = `[{"namespace":"inventory","field":"quantity","operator":"gte","value":9007199254740993}]`
 	search, err := invoke("mem_search", map[string]any{"extension_filters": filters})
 	if err != nil { t.Fatal(err) }
@@ -136,4 +145,12 @@ indexed = true
 	assertCode(err, protocol.CodeConflict, protocol.ConflictStaleRevision)
 	delete(update, "request_id")
 	if _, err := invoke("mem_update", update); err == nil { t.Fatal("exact update without stable request ID accepted") }
+	if _, err := invoke("mem_merge_tags", map[string]any{"from": "original", "to": "canonical"}); err != nil {
+		t.Fatal(err)
+	}
+	foreignObservation, err := api.Get(ctx, foreign)
+	if err != nil || foreignObservation.Title != "Foreign memory" ||
+		!reflect.DeepEqual(foreignObservation.Tags, []string{"original"}) {
+		t.Fatalf("native mutation affected another project: %+v (%v)", foreignObservation, err)
+	}
 }
