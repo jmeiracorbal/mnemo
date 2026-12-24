@@ -1,0 +1,261 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"testing"
+)
+
+func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
+	s := newTestStore(t)
+	provenance := ProvenanceInput{
+		AgentID:          AgentCodex,
+		SourceKindID:     SourceMCP,
+		ToolID:           ToolMemSave,
+		ModelID:          "gpt-5.1-codex",
+		ModelProvider:    "openai",
+		MCPClientID:      "codex",
+		MCPClientName:    "Codex",
+		MCPClientVersion: "1.2.3",
+		MCPTransport:     "stdio",
+	}
+
+	sProvenance, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-provenance", 0)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	session, err := s.GetSession(sProvenance)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if session.Provenance != nil {
+		t.Fatalf("CreateSession stored provenance: %+v", session.Provenance)
+	}
+	obsID, err := s.AddObservation(AddObservationParams{
+		SessionID:  sProvenance,
+		Type:       "decision",
+		Title:      "Provenance",
+		Content:    "Record provenance in normalized tables",
+		Project:    "mnemo",
+		Scope:      "project",
+		Provenance: provenance,
+	})
+	if err != nil {
+		t.Fatalf("add observation: %v", err)
+	}
+	if _, err := s.AddPrompt(AddPromptParams{
+		SessionID:  sProvenance,
+		Content:    "Remember which agent wrote this",
+		Project:    "mnemo",
+		Provenance: provenance,
+	}); err != nil {
+		t.Fatalf("add prompt: %v", err)
+	}
+
+	obs, err := s.GetObservation(obsID)
+	if err != nil {
+		t.Fatalf("get observation: %v", err)
+	}
+	if obs.Provenance == nil {
+		t.Fatal("expected observation provenance")
+	}
+	if obs.Provenance.AgentID != AgentCodex || obs.Provenance.ToolID != ToolMemSave || obs.Provenance.ModelID != "gpt-5.1-codex" {
+		t.Fatalf("unexpected observation provenance: %+v", obs.Provenance)
+	}
+
+	afterID, err := s.AddObservation(AddObservationParams{
+		SessionID:  sProvenance,
+		Type:       "decision",
+		Title:      "Provenance read paths",
+		Content:    "Keep provenance visible from list and timeline read paths",
+		Project:    "mnemo",
+		Scope:      "project",
+		Provenance: provenance,
+	})
+	if err != nil {
+		t.Fatalf("add second observation: %v", err)
+	}
+	assertCodexProvenance := func(t *testing.T, got *Provenance) {
+		t.Helper()
+		if got == nil {
+			t.Fatal("expected provenance")
+		}
+		if got.AgentID != AgentCodex || got.SourceKindID != SourceMCP || got.ToolID != ToolMemSave {
+			t.Fatalf("unexpected provenance: %+v", got)
+		}
+	}
+	all, err := s.RecentObservations("mnemo", "project", 10)
+	if err != nil {
+		t.Fatalf("all observations: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("expected 2 all observations, got %d", len(all))
+	}
+	assertCodexProvenance(t, all[0].Provenance)
+	recent, err := s.RecentObservations("mnemo", "project", 10)
+	if err != nil {
+		t.Fatalf("recent observations: %v", err)
+	}
+	if len(recent) != 2 {
+		t.Fatalf("expected 2 recent observations, got %d", len(recent))
+	}
+	assertCodexProvenance(t, recent[0].Provenance)
+	sessionObs, err := s.SessionObservations(sProvenance, 10)
+	if err != nil {
+		t.Fatalf("session observations: %v", err)
+	}
+	if len(sessionObs) != 2 {
+		t.Fatalf("expected 2 session observations, got %d", len(sessionObs))
+	}
+	assertCodexProvenance(t, sessionObs[0].Provenance)
+	search, err := s.Search("provenance", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
+	if err != nil {
+		t.Fatalf("search observations: %v", err)
+	}
+	if len(search) == 0 {
+		t.Fatal("expected search results")
+	}
+	assertCodexProvenance(t, search[0].Provenance)
+	timeline, err := s.Timeline(obsID, 1, 1)
+	if err != nil {
+		t.Fatalf("timeline: %v", err)
+	}
+	if timeline.Focus.Provenance == nil || len(timeline.After) != 1 || timeline.After[0].ID != afterID {
+		t.Fatalf("unexpected timeline provenance/result: %+v", timeline)
+	}
+	assertCodexProvenance(t, timeline.Focus.Provenance)
+	assertCodexProvenance(t, timeline.After[0].Provenance)
+	recentPrompts, err := s.RecentPrompts("mnemo", 10)
+	if err != nil {
+		t.Fatalf("recent prompts: %v", err)
+	}
+	if len(recentPrompts) != 1 {
+		t.Fatalf("expected 1 recent prompt, got %d", len(recentPrompts))
+	}
+	assertCodexProvenance(t, recentPrompts[0].Provenance)
+	promptSearch, err := s.SearchPrompts("agent", "mnemo", 10)
+	if err != nil {
+		t.Fatalf("search prompts: %v", err)
+	}
+	if len(promptSearch) != 1 {
+		t.Fatalf("expected 1 prompt search result, got %d", len(promptSearch))
+	}
+	assertCodexProvenance(t, promptSearch[0].Provenance)
+	recentSessions, err := s.RecentSessions("mnemo", 10)
+	if err != nil {
+		t.Fatalf("recent sessions: %v", err)
+	}
+	if len(recentSessions) != 1 {
+		t.Fatalf("expected 1 recent session, got %d", len(recentSessions))
+	}
+
+	var agentID, sourceID, toolID, modelID, provider, clientVersion string
+	err = s.db.QueryRow(`
+		SELECT p.agent_id, p.source_kind_id, p.tool_id, p.model_id, m.provider, mc.version
+		FROM observations o
+		JOIN provenance_contexts p ON p.id = o.provenance_id
+		JOIN models m ON m.id = p.model_id
+		JOIN mcp_clients mc ON mc.id = p.mcp_client_id
+		WHERE o.id = ?`, obsID).Scan(&agentID, &sourceID, &toolID, &modelID, &provider, &clientVersion)
+	if err != nil {
+		t.Fatalf("query observation provenance: %v", err)
+	}
+	if agentID != AgentCodex || sourceID != SourceMCP || toolID != ToolMemSave ||
+		modelID != "gpt-5.1-codex" || provider != "openai" || clientVersion != "1.2.3" {
+		t.Fatalf("unexpected SQL provenance: agent=%s source=%s tool=%s model=%s provider=%s client=%s",
+			agentID, sourceID, toolID, modelID, provider, clientVersion)
+	}
+
+	counts, err := s.q.CountObservationsByAgent(context.Background())
+	if err != nil {
+		t.Fatalf("count observations by agent: %v", err)
+	}
+	if len(counts) != 1 || counts[0].AgentID != AgentCodex || counts[0].ObservationCount != 2 {
+		t.Fatalf("unexpected agent counts: %+v", counts)
+	}
+}
+
+func TestProvenanceMigrationKeepsLegacyRowsWritable(t *testing.T) {
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "memory.db")
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open legacy db: %v", err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			project TEXT NOT NULL,
+			directory TEXT NOT NULL,
+			started_at TEXT NOT NULL DEFAULT (datetime('now')),
+			ended_at TEXT,
+			summary TEXT
+		);
+		CREATE TABLE observations (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			type TEXT NOT NULL,
+			title TEXT NOT NULL,
+			content TEXT NOT NULL,
+			tool_name TEXT,
+			project TEXT,
+			created_at TEXT NOT NULL DEFAULT (datetime('now')),
+			updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+		);
+		CREATE TABLE user_prompts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			content TEXT NOT NULL,
+			project TEXT,
+			created_at TEXT NOT NULL DEFAULT (datetime('now'))
+		);
+		INSERT INTO sessions (id, project, directory) VALUES ('s1', 'mnemo', '/tmp/mnemo');
+		INSERT INTO observations (session_id, type, title, content, project) VALUES ('s1', 'legacy', 'Legacy', 'Legacy content', 'mnemo');
+		INSERT INTO user_prompts (session_id, content, project) VALUES ('s1', 'Legacy prompt', 'mnemo');
+	`)
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("seed legacy db: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close legacy db: %v", err)
+	}
+
+	cfg := mustDefaultConfig(t)
+	cfg.DataDir = dataDir
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatalf("new store after legacy schema: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	for _, check := range []struct {
+		table  string
+		column string
+	}{
+		{"sessions", "provenance_id"},
+		{"observations", "provenance_id"},
+		{"user_prompts", "provenance_id"},
+	} {
+		var found int
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, check.table, check.column).Scan(&found)
+		if err != nil {
+			t.Fatalf("pragma %s.%s: %v", check.table, check.column, err)
+		}
+		if found != 1 {
+			t.Fatalf("expected %s.%s to exist", check.table, check.column)
+		}
+	}
+
+	if _, err := s.AddObservation(AddObservationParams{
+		SessionID: "s1",
+		Type:      "decision",
+		Title:     "Modern",
+		Content:   "Modern content after migration",
+		Scope:     "project",
+	}); err != nil {
+		t.Fatalf("add observation without provenance after migration: %v", err)
+	}
+}

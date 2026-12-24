@@ -77,45 +77,13 @@ type Store struct {
 	activeTx *sql.Tx
 }
 
-type queryer interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-}
-
-type rowScanner interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-	Close() error
-}
-
-type sqlRowScanner struct {
-	rows *sql.Rows
-}
-
-func (r sqlRowScanner) Next() bool             { return r.rows.Next() }
-func (r sqlRowScanner) Scan(dest ...any) error { return r.rows.Scan(dest...) }
-func (r sqlRowScanner) Err() error             { return r.rows.Err() }
-func (r sqlRowScanner) Close() error           { return r.rows.Close() }
-
 type storeHooks struct {
-	query   func(db queryer, query string, args ...any) (*sql.Rows, error)
-	queryIt func(db queryer, query string, args ...any) (rowScanner, error)
 	beginTx func(db *sql.DB) (*sql.Tx, error)
 	commit  func(tx *sql.Tx) error
 }
 
 func defaultStoreHooks() storeHooks {
 	return storeHooks{
-		query: func(db queryer, query string, args ...any) (*sql.Rows, error) {
-			return db.Query(query, args...)
-		},
-		queryIt: func(db queryer, query string, args ...any) (rowScanner, error) {
-			rows, err := db.Query(query, args...)
-			if err != nil {
-				return nil, err
-			}
-			return sqlRowScanner{rows: rows}, nil
-		},
 		beginTx: func(db *sql.DB) (*sql.Tx, error) {
 			return db.Begin()
 		},
@@ -123,24 +91,6 @@ func defaultStoreHooks() storeHooks {
 			return tx.Commit()
 		},
 	}
-}
-
-func (s *Store) queryHook(db queryer, query string, args ...any) (*sql.Rows, error) {
-	if s.hooks.query != nil {
-		return s.hooks.query(db, query, args...)
-	}
-	return db.Query(query, args...)
-}
-
-func (s *Store) queryItHook(db queryer, query string, args ...any) (rowScanner, error) {
-	if s.hooks.queryIt != nil {
-		return s.hooks.queryIt(db, query, args...)
-	}
-	rows, err := s.queryHook(db, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	return sqlRowScanner{rows: rows}, nil
 }
 
 func (s *Store) beginTxHook() (*sql.Tx, error) {
