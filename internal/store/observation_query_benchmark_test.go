@@ -33,7 +33,7 @@ func BenchmarkObservationQueries(b *testing.B) {
 			const session = "benchmark-session"
 			// Seed through the production persistence methods in one transaction;
 			// setup and fixture writes are excluded from read measurements.
-			if err := s.withTx(func(tx *sql.Tx) error {
+			if err := s.withTx(context.Background(), func(tx *sql.Tx) error {
 				writer := *s
 				writer.activeTx = tx
 				writer.q = s.q.WithTx(tx)
@@ -43,7 +43,7 @@ func BenchmarkObservationQueries(b *testing.B) {
 				for i := 0; i < size; i++ {
 					status := "closed"
 					if i%4 < 2 { status = "open" }
-					_, err := writer.AddObservation(AddObservationParams{
+					_, err := writer.AddObservation(context.Background(), AddObservationParams{
 						Strict: true, SessionID: session, Project: project, Type: "asset",
 						Title: fmt.Sprintf("Item %d", i), Content: "benchmarktoken inventory record",
 						Extensions: protocol.Extensions{"inventory": {Version: int64(i%2+1), Fields: map[string]json.RawMessage{
@@ -82,7 +82,7 @@ func BenchmarkObservationQueries(b *testing.B) {
 				b.Run(query.name, func(b *testing.B) {
 					b.ReportAllocs()
 					for i := 0; i < b.N; i++ {
-						matches, err := s.Search(query.text, SearchOptions{
+						matches, err := s.Search(context.Background(), query.text, SearchOptions{
 							Project: project, Type: "asset", ExtensionFilters: filters, Limit: 20,
 						})
 						if err != nil || len(matches) != 20 {

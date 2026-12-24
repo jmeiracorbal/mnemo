@@ -10,14 +10,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
-func (s *Store) AddObservation(p AddObservationParams) (int64, error) {
-	return s.AddObservationContext(context.Background(), p)
-}
-
-func (s *Store) AddObservationContext(ctx context.Context, p AddObservationParams) (int64, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int64, error) {
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, &p.Title, &p.Content)
 	if err != nil {
 		return 0, err
@@ -28,7 +21,7 @@ func (s *Store) AddObservationContext(ctx context.Context, p AddObservationParam
 	topicKey := normalizeTopicKey(p.TopicKey)
 
 	var observationID int64
-	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
@@ -115,18 +108,15 @@ func (s *Store) AddObservationContext(ctx context.Context, p AddObservationParam
 	return observationID, nil
 }
 
-func (s *Store) RecentObservations(project, scope string, limit int, tags ...string) ([]Observation, error) {
-	return s.recentObservations(context.Background(), project, scope, limit, ContextOptions{Tags: tags})
+func (s *Store) RecentObservations(ctx context.Context, project, scope string, limit int, tags ...string) ([]Observation, error) {
+	return s.recentObservations(ctx, project, scope, limit, ContextOptions{Tags: tags})
 }
 
-func (s *Store) RecentObservationsOpts(project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
-	return s.recentObservations(context.Background(), project, scope, limit, opts)
+func (s *Store) RecentObservationsOpts(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
+	return s.recentObservations(ctx, project, scope, limit, opts)
 }
 
 func (s *Store) recentObservations(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if limit <= 0 {
 		limit = s.cfg.MaxContextResults
 	}
@@ -157,14 +147,7 @@ func (s *Store) recentObservations(ctx context.Context, project, scope string, l
 	return results,nil
 }
 
-func (s *Store) GetObservation(id int64) (*Observation, error) {
-	return s.GetObservationContext(context.Background(), id)
-}
-
-func (s *Store) GetObservationContext(ctx context.Context, id int64) (*Observation, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) GetObservation(ctx context.Context, id int64) (*Observation, error) {
 	row, err := s.q.GetLiveObservation(ctx, id)
 	if err != nil {
 		return nil, err
@@ -181,20 +164,13 @@ func (s *Store) GetObservationContext(ctx context.Context, id int64) (*Observati
 	return &o,nil
 }
 
-func (s *Store) UpdateObservation(id int64, p UpdateObservationParams) (*Observation, error) {
-	return s.UpdateObservationContext(context.Background(), id, p)
-}
-
-func (s *Store) UpdateObservationContext(ctx context.Context, id int64, p UpdateObservationParams) (*Observation, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) UpdateObservation(ctx context.Context, id int64, p UpdateObservationParams) (*Observation, error) {
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, p.Title, p.Content)
 	if err != nil {
 		return nil, err
 	}
 	var updated *Observation
-	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		obs, err := s.getObservationTx(ctx, tx, id)
 		if err != nil {
@@ -265,15 +241,8 @@ func (s *Store) UpdateObservationContext(ctx context.Context, id int64, p Update
 	return updated, nil
 }
 
-func (s *Store) DeleteObservation(id int64) error {
-	return s.DeleteObservationContext(context.Background(), id)
-}
-
-func (s *Store) DeleteObservationContext(ctx context.Context, id int64) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return s.withTxContext(ctx, func(tx *sql.Tx) error {
+func (s *Store) DeleteObservation(ctx context.Context, id int64) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		if err := q.SoftDeleteObservation(ctx, id); err != nil {
 			return err
@@ -282,14 +251,7 @@ func (s *Store) DeleteObservationContext(ctx context.Context, id int64) error {
 	})
 }
 
-func (s *Store) Timeline(observationID int64, before, after int) (*TimelineResult, error) {
-	return s.TimelineContext(context.Background(), observationID, before, after)
-}
-
-func (s *Store) TimelineContext(ctx context.Context, observationID int64, before, after int) (*TimelineResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) Timeline(ctx context.Context, observationID int64, before, after int) (*TimelineResult, error) {
 	if before <= 0 {
 		before = 5
 	}
@@ -297,12 +259,12 @@ func (s *Store) TimelineContext(ctx context.Context, observationID int64, before
 		after = 5
 	}
 
-	focus, err := s.GetObservationContext(ctx, observationID)
+	focus, err := s.GetObservation(ctx, observationID)
 	if err != nil {
 		return nil, fmt.Errorf("timeline: observation #%d not found: %w", observationID, err)
 	}
 
-	session, err := s.GetSessionContext(ctx, focus.SessionID)
+	session, err := s.GetSession(ctx, focus.SessionID)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -373,14 +335,7 @@ func (s *Store) TimelineContext(ctx context.Context, observationID int64, before
 	}, nil
 }
 
-func (s *Store) Search(query string, opts SearchOptions) ([]SearchResult, error) {
-	return s.SearchContext(context.Background(), query, opts)
-}
-
-func (s *Store) SearchContext(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -463,21 +418,14 @@ func (s *Store) searchFTS(ctx context.Context, query string, opts SearchOptions,
 	return results,nil
 }
 
-func (s *Store) AddPrompt(p AddPromptParams) (int64, error) {
-	return s.AddPromptContext(context.Background(), p)
-}
-
-func (s *Store) AddPromptContext(ctx context.Context, p AddPromptParams) (int64, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error) {
 	content := stripPrivateTags(p.Content)
 	if len(content) > s.cfg.MaxObservationLength {
 		content = content[:s.cfg.MaxObservationLength] + "... [truncated]"
 	}
 
 	var promptID int64
-	err := s.withTxContext(ctx, func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
 			return err
@@ -505,14 +453,7 @@ func (s *Store) AddPromptContext(ctx context.Context, p AddPromptParams) (int64,
 	return promptID, nil
 }
 
-func (s *Store) RecentPrompts(project string, limit int) ([]Prompt, error) {
-	return s.RecentPromptsContext(context.Background(), project, limit)
-}
-
-func (s *Store) RecentPromptsContext(ctx context.Context, project string, limit int) ([]Prompt, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) RecentPrompts(ctx context.Context, project string, limit int) ([]Prompt, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -538,12 +479,11 @@ func (s *Store) RecentPromptsContext(ctx context.Context, project string, limit 
 	return results, nil
 }
 
-func (s *Store) SearchPrompts(query string, project string, limit int) ([]Prompt, error) {
+func (s *Store) SearchPrompts(ctx context.Context, query string, project string, limit int) ([]Prompt, error) {
 	if limit <= 0 {
 		limit = 10
 	}
 
-	ctx := context.Background()
 	rows, err := s.q.SearchPromptsFTS(ctx, dbgen.SearchPromptsFTSParams{
 		FtsQuery: sanitizeFTS(query), Project: project, ResultLimit: int64(limit),
 	})

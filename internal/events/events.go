@@ -31,8 +31,6 @@ const (
 	commandStreamName   = "MNEMO_COMMANDS"
 	commandConsumerName = "mnemo-controller-commands"
 	commandSubject      = "mnemo.commands"
-	rpcEarlyCancelTTL   = 5 * time.Minute
-	rpcEarlyCancelLimit = 1024
 
 	EventExecutionStarted     = "execution.started"
 	EventExecutionClosed      = "execution.closed"
@@ -58,8 +56,8 @@ type DurableEvent struct {
 // Public callers interact only through the versioned protocol and never own SQLite.
 type ControllerStore interface {
 	InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error
-	ApplyDurableEvent(DurableEvent) error
-	ApplyCommandContext(ctx context.Context, id string, payload json.RawMessage) (json.RawMessage, error)
+	ApplyDurableEvent(ctx context.Context, event DurableEvent) error
+	ApplyCommand(ctx context.Context, id string, payload json.RawMessage) (json.RawMessage, error)
 	ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error)
 }
 
@@ -198,13 +196,17 @@ func Publish(ctx context.Context, cfg Config, event Event) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
+	connectTimeout, err := rpcConnectTimeout(ctx)
+	if err != nil {
+		return fmt.Errorf("connect event controller: %w", err)
+	}
 	body, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("encode event: %w", err)
 	}
 	adapter, err := goeventsnats.New(ctx, goeventsnats.Config{
 		URL: cfg.URL(), Stream: streamName,
-	}, nats.Timeout(2*time.Second))
+	}, nats.Timeout(connectTimeout))
 	if err != nil {
 		return fmt.Errorf("connect event controller: %w", err)
 	}
@@ -227,9 +229,6 @@ type Controller struct {
 	js     nats.JetStreamContext
 	gate sync.RWMutex
 	closed bool
-	rpcCancelsMu    sync.Mutex
-	rpcCancels      map[string]context.CancelFunc
-	rpcEarlyCancels map[string]time.Time
 	ready chan struct{}
 	requests chan LifecycleRequest
 	runtimeState ControllerState
@@ -266,7 +265,7 @@ func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
 		srv.Shutdown()
 		return nil, fmt.Errorf("open embedded JetStream: %w", err)
 	}
-	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js, rpcCancels: make(map[string]context.CancelFunc), rpcEarlyCancels: make(map[string]time.Time), ready: make(chan struct{}), requests: make(chan LifecycleRequest, 1)}
+	controller := &Controller{cfg: cfg, store: memory, server: srv, nc: nc, js: js, ready: make(chan struct{}), requests: make(chan LifecycleRequest, 1)}
 	if err := controller.ensureStream(); err != nil {
 		controller.Close()
 		return nil, err
@@ -345,14 +344,14 @@ func (c *Controller) validatePendingTransportIdentities() error {
 }
 
 func (c *Controller) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("controller context is required")
+	}
 	if err := c.validatePendingTransportIdentities(); err != nil {
 		return err
 	}
 	if _, err := c.nc.Subscribe(rpcSubject, func(msg *nats.Msg) { c.handleRPC(ctx, msg) }); err != nil {
 		return fmt.Errorf("subscribe controller RPC: %w", err)
-	}
-	if _, err := c.nc.Subscribe(rpcCancelSubject, c.handleRPCCancel); err != nil {
-		return fmt.Errorf("subscribe controller RPC cancellation: %w", err)
 	}
 	if err := c.nc.Flush(); err != nil {
 		return fmt.Errorf("flush controller RPC subscription: %w", err)
@@ -432,7 +431,7 @@ func transportErrorReporter(ctx context.Context, failures chan<- error) func(err
 	}
 }
 
-func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) error {
+func (c *Controller) handleEvent(ctx context.Context, delivery goevents.Event) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
 	if c.closed { return errRetryableDelivery }
@@ -461,7 +460,7 @@ func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) err
 	if event.Type == EventHealthProbe {
 		return nil // The event consumer and broker ACK are verified without a user memory write.
 	}
-	return c.store.ApplyDurableEvent(DurableEvent{
+	return c.store.ApplyDurableEvent(ctx, DurableEvent{
 		ID: event.ID, Type: event.Type, Project: event.Project,
 		ExecutionKey: event.ExecutionKey, Payload: event.Payload,
 	})
@@ -482,7 +481,7 @@ func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event)
 		c.replyProtocolError(command.Reply, protocol.CodeInvalidRequest, "invalid Mnemo durable command")
 		return nil
 	}
-	raw, err := c.store.ApplyCommandContext(ctx, command.ID, command.Payload)
+	raw, err := c.store.ApplyCommand(ctx, command.ID, command.Payload)
 	if err != nil {
 		// A failed transaction has no recorded outcome. Keep the delivery durable.
 		return fmt.Errorf("%w: %v", errRetryableDelivery, err)
@@ -491,94 +490,15 @@ func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event)
 	return nil
 }
 
-func (c *Controller) handleRPCCancel(message *nats.Msg) {
-	if message == nil {
-		return
-	}
-	cancelID := strings.TrimSpace(string(message.Data))
-	if cancelID == "" {
-		return
-	}
-	now := time.Now()
-	c.rpcCancelsMu.Lock()
-	cancel := c.rpcCancels[cancelID]
-	if cancel == nil {
-		c.recordEarlyRPCCancelLocked(cancelID, now)
-	}
-	c.rpcCancelsMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-func (c *Controller) recordEarlyRPCCancelLocked(cancelID string, now time.Time) {
-	if c.rpcEarlyCancels == nil {
-		c.rpcEarlyCancels = make(map[string]time.Time)
-	}
-	cutoff := now.Add(-rpcEarlyCancelTTL)
-	for id, recordedAt := range c.rpcEarlyCancels {
-		if !recordedAt.After(cutoff) {
-			delete(c.rpcEarlyCancels, id)
-		}
-	}
-	if _, exists := c.rpcEarlyCancels[cancelID]; !exists && len(c.rpcEarlyCancels) >= rpcEarlyCancelLimit {
-		var oldestID string
-		var oldestTime time.Time
-		for id, recordedAt := range c.rpcEarlyCancels {
-			if oldestID == "" || recordedAt.Before(oldestTime) {
-				oldestID = id
-				oldestTime = recordedAt
-			}
-		}
-		if oldestID != "" {
-			delete(c.rpcEarlyCancels, oldestID)
-		}
-	}
-	c.rpcEarlyCancels[cancelID] = now
-}
-
-func (c *Controller) rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, func()) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	var reqCtx context.Context
-	var cancel context.CancelFunc
+func rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, context.CancelFunc) {
 	if message != nil && message.Header != nil {
 		if raw := strings.TrimSpace(message.Header.Get(rpcDeadlineHeader)); raw != "" {
 			if nanos, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				reqCtx, cancel = context.WithDeadline(parent, time.Unix(0, nanos))
+				return context.WithDeadline(parent, time.Unix(0, nanos))
 			}
 		}
 	}
-	if reqCtx == nil {
-		reqCtx, cancel = context.WithCancel(parent)
-	}
-	var cancelID string
-	if message != nil && message.Header != nil {
-		cancelID = strings.TrimSpace(message.Header.Get(rpcCancelIDHeader))
-	}
-	if cancelID != "" {
-		c.rpcCancelsMu.Lock()
-		if _, canceled := c.rpcEarlyCancels[cancelID]; canceled {
-			delete(c.rpcEarlyCancels, cancelID)
-			c.rpcCancelsMu.Unlock()
-			cancel()
-			return reqCtx, cancel
-		}
-		if c.rpcCancels == nil {
-			c.rpcCancels = make(map[string]context.CancelFunc)
-		}
-		c.rpcCancels[cancelID] = cancel
-		c.rpcCancelsMu.Unlock()
-	}
-	return reqCtx, func() {
-		if cancelID != "" {
-			c.rpcCancelsMu.Lock()
-			delete(c.rpcCancels, cancelID)
-			c.rpcCancelsMu.Unlock()
-		}
-		cancel()
-	}
+	return context.WithCancel(parent)
 }
 
 func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
@@ -603,8 +523,8 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 		c.replyProtocolError(message.Reply, protocol.CodeUnavailable, "Mnemo upgrade in progress")
 		return
 	}
-	reqCtx, cleanup := c.rpcRequestContext(parent, message)
-	defer cleanup()
+	reqCtx, cancel := rpcRequestContext(parent, message)
+	defer cancel()
 	if err := reqCtx.Err(); err != nil {
 		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
 		return

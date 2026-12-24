@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,11 +100,10 @@ func (r sqlRowScanner) Err() error             { return r.rows.Err() }
 func (r sqlRowScanner) Close() error           { return r.rows.Close() }
 
 type storeHooks struct {
-	query      func(db queryer, query string, args ...any) (*sql.Rows, error)
-	queryIt    func(db queryer, query string, args ...any) (rowScanner, error)
-	beginTx    func(db *sql.DB) (*sql.Tx, error)
-	beginTxCtx func(ctx context.Context, db *sql.DB) (*sql.Tx, error)
-	commit     func(tx *sql.Tx) error
+	query   func(db queryer, query string, args ...any) (*sql.Rows, error)
+	queryIt func(db queryer, query string, args ...any) (rowScanner, error)
+	beginTx func(ctx context.Context, db *sql.DB) (*sql.Tx, error)
+	commit  func(tx *sql.Tx) error
 }
 
 func defaultStoreHooks() storeHooks {
@@ -118,7 +118,7 @@ func defaultStoreHooks() storeHooks {
 			}
 			return sqlRowScanner{rows: rows}, nil
 		},
-		beginTxCtx: func(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+		beginTx: func(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
 			return db.BeginTx(ctx, nil)
 		},
 		commit: func(tx *sql.Tx) error {
@@ -145,16 +145,9 @@ func (s *Store) queryItHook(db queryer, query string, args ...any) (rowScanner, 
 	return sqlRowScanner{rows: rows}, nil
 }
 
-func (s *Store) beginTxHook() (*sql.Tx, error) {
-	return s.beginTxContextHook(context.Background())
-}
-
-func (s *Store) beginTxContextHook(ctx context.Context) (*sql.Tx, error) {
+func (s *Store) beginTxHook(ctx context.Context) (*sql.Tx, error) {
 	if s.hooks.beginTx != nil {
-		return s.hooks.beginTx(s.db)
-	}
-	if s.hooks.beginTxCtx != nil {
-		return s.hooks.beginTxCtx(ctx, s.db)
+		return s.hooks.beginTx(ctx, s.db)
 	}
 	return s.db.BeginTx(ctx, nil)
 }
@@ -244,13 +237,9 @@ func (s *Store) checkUpgradeWrites() error {
 	return nil
 }
 
-func (s *Store) withTx(fn func(tx *sql.Tx) error) error {
-	return s.withTxContext(context.Background(), fn)
-}
-
-func (s *Store) withTxContext(ctx context.Context, fn func(tx *sql.Tx) error) error {
+func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if ctx == nil {
-		ctx = context.Background()
+		return errors.New("mnemo: transaction context is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -261,7 +250,7 @@ func (s *Store) withTxContext(ctx context.Context, fn func(tx *sql.Tx) error) er
 	if s.activeTx != nil {
 		return fn(s.activeTx)
 	}
-	tx, err := s.beginTxContextHook(ctx)
+	tx, err := s.beginTxHook(ctx)
 	if err != nil {
 		return err
 	}

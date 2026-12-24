@@ -98,14 +98,7 @@ func normalizeTag(s string) string {
 // NormalizeTag is the exported equivalent of normalizeTag.
 func NormalizeTag(s string) string { return normalizeTag(s) }
 
-func (s *Store) ListTags(project string) ([]TagInfo, error) {
-	return s.ListTagsContext(context.Background(), project)
-}
-
-func (s *Store) ListTagsContext(ctx context.Context, project string) ([]TagInfo, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) ListTags(ctx context.Context, project string) ([]TagInfo, error) {
 	rows, err := s.q.ListTagAggregates(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
@@ -117,14 +110,7 @@ func (s *Store) ListTagsContext(ctx context.Context, project string) ([]TagInfo,
 	return tags, nil
 }
 
-func (s *Store) TagStats(project string, opts TagStatsOptions) ([]TagInfo, error) {
-	return s.TagStatsContext(context.Background(), project, opts)
-}
-
-func (s *Store) TagStatsContext(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) TagStats(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
 	rows, err := s.q.ListTagAggregates(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("tag stats: %w", err)
@@ -167,14 +153,7 @@ func (s *Store) TagStatsContext(ctx context.Context, project string, opts TagSta
 	return tags, nil
 }
 
-func (s *Store) RelatedTags(project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
-	return s.RelatedTagsContext(context.Background(), project, tag, opts)
-}
-
-func (s *Store) RelatedTagsContext(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) RelatedTags(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
 	tag = NormalizeTag(tag)
 	if tag == "" {
 		return nil, fmt.Errorf("tag must not be empty")
@@ -270,14 +249,7 @@ func (s *Store) RelatedTagsContext(ctx context.Context, project, tag string, opt
 	return result, nil
 }
 
-func (s *Store) MergeTags(fromTag, toTag string) (obsCount int, sessCount int, err error) {
-	return s.MergeTagsContext(context.Background(), fromTag, toTag)
-}
-
-func (s *Store) MergeTagsContext(ctx context.Context, fromTag, toTag string) (obsCount int, sessCount int, err error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) MergeTags(ctx context.Context, fromTag, toTag string) (obsCount int, sessCount int, err error) {
 	from := normalizeTagBase(fromTag)
 	to := normalizeTag(toTag)
 	if from == "" || to == "" {
@@ -290,7 +262,7 @@ func (s *Store) MergeTagsContext(ctx context.Context, fromTag, toTag string) (ob
 		return 0, 0, fmt.Errorf("target tag %q is blocked (too generic)", to)
 	}
 
-	err = s.withTxContext(ctx, func(tx *sql.Tx) error {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		obsRows, err := q.ListObservationsAffectedByTag(ctx, from)
 		if err != nil {
@@ -325,9 +297,9 @@ func (s *Store) MergeTagsContext(ctx context.Context, fromTag, toTag string) (ob
 	return obsCount, sessCount, err
 }
 
-func (s *Store) SetSessionTags(id string, tags []string) error {
-	return s.withTx(func(tx *sql.Tx) error {
-		return s.setTagsForSessionTx(context.Background(), tx, id, tags)
+func (s *Store) SetSessionTags(ctx context.Context, id string, tags []string) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		return s.setTagsForSessionTx(ctx, tx, id, tags)
 	})
 }
 

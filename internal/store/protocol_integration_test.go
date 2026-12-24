@@ -125,7 +125,7 @@ func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {
 	if !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
 		t.Fatalf("request ID collision error = %v, want conflict", err)
 	}
-	observations, err := memory.SessionObservations("mnemo-protocol-project-alpha", 20)
+	observations, err := memory.SessionObservations(context.Background(), "mnemo-protocol-project-alpha", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	}
 	sessionID := "mnemo-protocol-" + input.ProjectID
 	for {
-		observations, err := memory.SessionObservations(sessionID, 10)
+		observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 		if err == nil && len(observations) == 1 {
 			break
 		}
@@ -222,7 +222,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry after missing response: %v", err)
 	}
-	observations, err := memory.SessionObservations(sessionID, 10)
+	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 	memory, api, _ := newProtocolFixture(t)
 	project := "project-agent-session"
-	sessionID, err := memory.ResolveMCPInstanceSession(project, t.TempDir(), "mcp-test", 1)
+	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), project, t.TempDir(), "mcp-test", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 	if ref.ProjectID != project {
 		t.Fatalf("observation stored under incorrect project: %s", ref.String())
 	}
-	rows, err := memory.SessionObservations(sessionID, 10)
+	rows, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 		t.Fatalf("public get changed memory session: %+v, %v", retrieved, err)
 	}
 
-	wrongSession, err := memory.ResolveMCPInstanceSession("other-project", t.TempDir(), "other-mcp", 1)
+	wrongSession, err := memory.ResolveMCPInstanceSession(context.Background(), "other-project", t.TempDir(), "other-mcp", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

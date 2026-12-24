@@ -10,7 +10,7 @@ import (
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
 
-func (s *Store) EnsureProject(id, name string) error {
+func (s *Store) EnsureProject(ctx context.Context, id, name string) error {
 	id = strings.TrimSpace(id)
 	name = strings.TrimSpace(name)
 	if id == "" {
@@ -19,8 +19,8 @@ func (s *Store) EnsureProject(id, name string) error {
 	if name == "" {
 		name = id
 	}
-	return s.withTx(func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).EnsureProject(context.Background(), dbgen.EnsureProjectParams{ID:id,Name:name})
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		return s.q.WithTx(tx).EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: name})
 	})
 }
 
@@ -32,8 +32,8 @@ func (s *Store) ensureProjectTx(ctx context.Context, tx *sql.Tx, id string) erro
 	return s.q.WithTx(tx).EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: id})
 }
 
-func (s *Store) GetProjectByID(id string) (*Project, error) {
-	p, err := s.q.GetProjectByID(context.Background(), id)
+func (s *Store) GetProjectByID(ctx context.Context, id string) (*Project, error) {
+	p, err := s.q.GetProjectByID(ctx, id)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	} else if err != nil {
@@ -42,8 +42,8 @@ func (s *Store) GetProjectByID(id string) (*Project, error) {
 	return &Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt}, nil
 }
 
-func (s *Store) ListProjects() ([]Project, error) {
-	rows, err := s.q.ListProjects(context.Background())
+func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
+	rows, err := s.q.ListProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +54,8 @@ func (s *Store) ListProjects() ([]Project, error) {
 	return projects, nil
 }
 
-func (s *Store) ListProjectSummaries() ([]ProjectSummary, error) {
-	rows, err := s.q.ListProjectSummaries(context.Background())
+func (s *Store) ListProjectSummaries(ctx context.Context) ([]ProjectSummary, error) {
+	rows, err := s.q.ListProjectSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (s *Store) ListProjectSummaries() ([]ProjectSummary, error) {
 	return projects, nil
 }
 
-func (s *Store) BuildProjectMergePlan(from, to string) (*ProjectMergePlan, error) {
+func (s *Store) BuildProjectMergePlan(ctx context.Context, from, to string) (*ProjectMergePlan, error) {
 	from = strings.TrimSpace(from)
 	to = strings.TrimSpace(to)
 	if from == "" {
@@ -88,7 +88,7 @@ func (s *Store) BuildProjectMergePlan(from, to string) (*ProjectMergePlan, error
 		return nil, fmt.Errorf("source and destination projects must differ")
 	}
 
-	projects, err := s.ListProjectSummaries()
+	projects, err := s.ListProjectSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,6 @@ func (s *Store) BuildProjectMergePlan(from, to string) (*ProjectMergePlan, error
 	}
 
 	q := s.q
-	ctx := context.Background()
 	observations, err := q.CountObservationProjectRows(ctx, from)
 	if err != nil {
 		return nil, fmt.Errorf("count source observations: %w", err)
@@ -135,8 +134,8 @@ func (s *Store) BuildProjectMergePlan(from, to string) (*ProjectMergePlan, error
 	}, nil
 }
 
-func (s *Store) MergeProjects(from, to string) (*ProjectMergeResult, error) {
-	plan, err := s.BuildProjectMergePlan(from, to)
+func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMergeResult, error) {
+	plan, err := s.BuildProjectMergePlan(ctx, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -146,9 +145,8 @@ func (s *Store) MergeProjects(from, to string) (*ProjectMergeResult, error) {
 		Merged: true,
 	}
 
-	err = s.withTx(func(tx *sql.Tx) error {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		ctx := context.Background()
 		result.ObservationsUpdated = plan.Observations
 		result.PromptsUpdated = plan.Prompts
 
@@ -174,7 +172,7 @@ func (s *Store) MergeProjects(from, to string) (*ProjectMergeResult, error) {
 	return result, nil
 }
 
-func (s *Store) BuildProjectRenamePlan(selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
+func (s *Store) BuildProjectRenamePlan(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
 	newName = strings.TrimSpace(newName)
 	if newName == "" {
 		return nil, fmt.Errorf("project name must not be empty")
@@ -186,7 +184,7 @@ func (s *Store) BuildProjectRenamePlan(selector ProjectRenameSelector, newName s
 		return nil, fmt.Errorf("select exactly one project with id or path")
 	}
 
-	projects, err := s.ListProjectSummaries()
+	projects, err := s.ListProjectSummaries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -238,8 +236,8 @@ func (s *Store) BuildProjectRenamePlan(selector ProjectRenameSelector, newName s
 	}, nil
 }
 
-func (s *Store) RenameProject(selector ProjectRenameSelector, newName string) (*ProjectRenameResult, error) {
-	plan, err := s.BuildProjectRenamePlan(selector, newName)
+func (s *Store) RenameProject(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenameResult, error) {
+	plan, err := s.BuildProjectRenamePlan(ctx, selector, newName)
 	if err != nil {
 		return nil, err
 	}
@@ -247,11 +245,13 @@ func (s *Store) RenameProject(selector ProjectRenameSelector, newName string) (*
 	if !plan.WillChange {
 		return result, nil
 	}
-	if err := s.withTx(func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).UpsertProjectName(context.Background(),dbgen.UpsertProjectNameParams{
-			ID:plan.Project.ID,Name:plan.NewName,
+	if err := s.withTx(ctx, func(tx *sql.Tx) error {
+		return s.q.WithTx(tx).UpsertProjectName(ctx, dbgen.UpsertProjectNameParams{
+			ID: plan.Project.ID, Name: plan.NewName,
 		})
-	});err!=nil{return nil,fmt.Errorf("rename project metadata: %w",err)}
+	}); err != nil {
+		return nil, fmt.Errorf("rename project metadata: %w", err)
+	}
 	return result, nil
 }
 
@@ -263,12 +263,12 @@ func normalizeProjectPath(path string) string {
 	return filepath.Clean(path)
 }
 
-func (s *Store) MigrateProject(oldName, newName string) (*MigrateResult, error) {
+func (s *Store) MigrateProject(ctx context.Context, oldName, newName string) (*MigrateResult, error) {
 	if oldName == "" || newName == "" || oldName == newName {
 		return &MigrateResult{}, nil
 	}
 
-	exists, err := s.q.ProjectExists(context.Background(), oldName)
+	exists, err := s.q.ProjectExists(ctx, oldName)
 	if err != nil {
 		return nil, fmt.Errorf("check old project: %w", err)
 	}
@@ -278,29 +278,29 @@ func (s *Store) MigrateProject(oldName, newName string) (*MigrateResult, error) 
 
 	result := &MigrateResult{Migrated: true}
 
-	err = s.withTx(func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(context.Background(), tx, newName); err != nil {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := s.ensureProjectTx(ctx, tx, newName); err != nil {
 			return fmt.Errorf("ensure destination project: %w", err)
 		}
 		q := s.q.WithTx(tx)
 		var err error
-		result.ObservationsUpdated, err = q.CountObservationProjectRows(context.Background(), oldName)
+		result.ObservationsUpdated, err = q.CountObservationProjectRows(ctx, oldName)
 		if err != nil {
 			return fmt.Errorf("count observations: %w", err)
 		}
-		result.PromptsUpdated, err = q.CountPromptProjectRows(context.Background(), oldName)
+		result.PromptsUpdated, err = q.CountPromptProjectRows(ctx, oldName)
 		if err != nil {
 			return fmt.Errorf("count prompts: %w", err)
 		}
 
-		result.SessionsUpdated, err = q.RenameSessionProject(context.Background(), dbgen.RenameSessionProjectParams{
+		result.SessionsUpdated, err = q.RenameSessionProject(ctx, dbgen.RenameSessionProjectParams{
 			NewName: newName, OldName: oldName,
 		})
 		if err != nil {
 			return fmt.Errorf("migrate sessions: %w", err)
 		}
 
-		if _, err = q.DeleteProjectByID(context.Background(), oldName); err != nil {
+		if _, err = q.DeleteProjectByID(ctx, oldName); err != nil {
 			return fmt.Errorf("migrate project metadata: %w", err)
 		}
 

@@ -11,17 +11,17 @@ import (
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
 
-func (s *Store) Export() (*ExportData, error) {
+func (s *Store) Export(ctx context.Context) (*ExportData, error) {
 	data := &ExportData{
 		Version:    "0.1.0",
 		ExportedAt: Now(),
 	}
 
-	rows, err := s.q.ExportSessions(context.Background())
+	rows, err := s.q.ExportSessions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("export sessions: %w", err)
 	}
-	data.ExtensionSchemas, err = listExtensionSchemas(context.Background(), s.q)
+	data.ExtensionSchemas, err = listExtensionSchemas(ctx, s.q)
 	if err != nil {
 		return nil, fmt.Errorf("export extension schemas: %w", err)
 	}
@@ -31,19 +31,19 @@ func (s *Store) Export() (*ExportData, error) {
 			EndedAt: nullablePtr(row.EndedAt), Summary: nullablePtr(row.Summary),
 		}
 		if row.ProvenanceID.Valid {
-			if provenance, err := s.getProvenance(context.Background(), row.ProvenanceID.Int64); err == nil {
+			if provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64); err == nil {
 				sess.Provenance = provenance
 			} else {
 				return nil, fmt.Errorf("export session provenance: %w", err)
 			}
 		}
-		if err := s.loadTagsForSession(context.Background(), &sess); err != nil {
+		if err := s.loadTagsForSession(ctx, &sess); err != nil {
 			return nil, fmt.Errorf("export sessions: load tags: %w", err)
 		}
 		data.Sessions = append(data.Sessions, sess)
 	}
 
-	obsRows, err := s.q.ExportObservations(context.Background())
+	obsRows, err := s.q.ExportObservations(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("export observations: %w", err)
 	}
@@ -51,18 +51,18 @@ func (s *Store) Export() (*ExportData, error) {
 		o := observationFromDB(row.ID, row.SyncID, row.SessionID, row.Type, row.Title, row.Content,
 			row.ToolName, sqlNullString(row.Project), row.Scope, row.TopicKey, row.RevisionCount, row.DuplicateCount,
 			row.LastSeenAt, row.CreatedAt, row.UpdatedAt, row.IsDeleted)
-		if err := s.attachObservationProvenance(context.Background(), &o, row.ProvenanceID); err != nil {
+		if err := s.attachObservationProvenance(ctx, &o, row.ProvenanceID); err != nil {
 			return nil, fmt.Errorf("export observation provenance: %w", err)
 		}
-		o.Extensions,err=readExtensions(context.Background(),s.q,o.ID,derefString(o.Project))
+		o.Extensions,err=readExtensions(ctx,s.q,o.ID,derefString(o.Project))
 		if err!=nil { return nil,err }
 		data.Observations = append(data.Observations, o)
 	}
-	if err := s.loadTagsForObservations(context.Background(), data.Observations); err != nil {
+	if err := s.loadTagsForObservations(ctx, data.Observations); err != nil {
 		return nil, fmt.Errorf("export observations: load tags: %w", err)
 	}
 
-	promptRows, err := s.q.ExportPrompts(context.Background())
+	promptRows, err := s.q.ExportPrompts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("export prompts: %w", err)
 	}
@@ -73,7 +73,7 @@ func (s *Store) Export() (*ExportData, error) {
 			IsDeleted: int64ToBool(row.IsDeleted),
 		})
 		if row.ProvenanceID.Valid {
-			provenance, err := s.getProvenance(context.Background(), row.ProvenanceID.Int64)
+			provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64)
 			if err != nil {
 				return nil, fmt.Errorf("export prompt provenance: %w", err)
 			}
@@ -84,15 +84,14 @@ func (s *Store) Export() (*ExportData, error) {
 	return data, nil
 }
 
-func (s *Store) Import(data *ExportData) (*ImportResult, error) {
+func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, error) {
 	if data == nil {
 		return nil, fmt.Errorf("import: nil export data")
 	}
 	var result *ImportResult
-	if err := s.withTx(func(tx *sql.Tx) error {
+	if err := s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		r := &ImportResult{}
-		ctx:=context.Background()
 		registered, err := listExtensionSchemas(ctx, q)
 		if err != nil { return err }
 		for _, schema := range data.ExtensionSchemas {
@@ -158,7 +157,7 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 				if len(obs.Extensions)!=0 {
 					return &protocol.Error{Code:protocol.CodeInvalidReference,Message:"archive extended observation requires a stable reference"}
 				}
-				count, err := q.CountObservationsByHash(context.Background(), sqlNullString(hashNormalized(obs.Content)))
+				count, err := q.CountObservationsByHash(ctx, sqlNullString(hashNormalized(obs.Content)))
 				if err != nil {
 					return fmt.Errorf("import observation check %d: %w", obs.ID, err)
 				}
@@ -166,7 +165,7 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 					continue
 				}
 			}
-			if err := s.validateImportedSessionProjectTx(tx, obs.SessionID, obs.Project); err != nil {
+			if err := s.validateImportedSessionProjectTx(ctx, tx, obs.SessionID, obs.Project); err != nil {
 				return fmt.Errorf("import observation %d project: %w", obs.ID, err)
 			}
 			hash := hashNormalized(obs.Content)
@@ -208,7 +207,7 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 		}
 
 		for _, p := range data.Prompts {
-			if err := s.validateImportedSessionProjectTx(tx, p.SessionID, nullableString(p.Project)); err != nil {
+			if err := s.validateImportedSessionProjectTx(ctx, tx, p.SessionID, nullableString(p.Project)); err != nil {
 				return fmt.Errorf("import prompt %d project: %w", p.ID, err)
 			}
 			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(
@@ -218,7 +217,7 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 			if err != nil {
 				return fmt.Errorf("import prompt %d provenance: %w", p.ID, err)
 			}
-			err = q.ImportPrompt(context.Background(), dbgen.ImportPromptParams{
+			err = q.ImportPrompt(ctx, dbgen.ImportPromptParams{
 				SyncID:    sqlNullString(normalizeExistingSyncID(p.SyncID, "prompt")),
 				SessionID: p.SessionID, Content: p.Content, CreatedAt: p.CreatedAt,
 				IsDeleted: boolToInt64(p.IsDeleted), ProvenanceID: provenanceID,
@@ -237,8 +236,8 @@ func (s *Store) Import(data *ExportData) (*ImportResult, error) {
 	return result, nil
 }
 
-func (s *Store) validateImportedSessionProjectTx(tx *sql.Tx, sessionID string, project *string) error {
-	sessionProject, err := s.sessionProjectTx(context.Background(), tx, sessionID)
+func (s *Store) validateImportedSessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID string, project *string) error {
+	sessionProject, err := s.sessionProjectTx(ctx, tx, sessionID)
 	if err != nil {
 		return err
 	}

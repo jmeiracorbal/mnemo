@@ -71,14 +71,7 @@ func cleanMarkdown(text string) string {
 }
 
 // PassiveCapture extracts learnings from text and saves them as observations.
-func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, error) {
-	return s.PassiveCaptureContext(context.Background(), p)
-}
-
-func (s *Store) PassiveCaptureContext(ctx context.Context, p PassiveCaptureParams) (*PassiveCaptureResult, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*PassiveCaptureResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,7 +116,7 @@ func (s *Store) PassiveCaptureContext(ctx context.Context, p PassiveCaptureParam
 			title = title[:60] + "..."
 		}
 
-		_, err = s.AddObservationContext(ctx, AddObservationParams{
+		_, err = s.AddObservation(ctx, AddObservationParams{
 			SessionID:  p.SessionID,
 			Type:       "passive",
 			Title:      title,

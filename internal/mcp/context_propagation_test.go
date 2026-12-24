@@ -16,6 +16,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 )
 
 type ctxKey struct{}
@@ -24,10 +25,8 @@ type contextCaptureBackend struct {
 	MemoryBackend
 	resolveCtx   context.Context
 	bindCtx      context.Context
-	createCtx    context.Context
-	searchCtx    context.Context
-	promptCtx    context.Context
-	passiveCtx   context.Context
+	closeCtx     context.Context
+	opCtx        context.Context
 	createCalled bool
 }
 
@@ -44,6 +43,11 @@ func (b *contextCaptureBackend) BindExecutionSession(ctx context.Context, _ stri
 	return ctx.Err()
 }
 
+func (b *contextCaptureBackend) CloseSession(ctx context.Context, _ string, _ protocol.SessionCloseInput) error {
+	b.closeCtx = ctx
+	return ctx.Err()
+}
+
 func (b *contextCaptureBackend) Limits(ctx context.Context) (protocol.LimitsOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return protocol.LimitsOutput{}, err
@@ -53,28 +57,20 @@ func (b *contextCaptureBackend) Limits(ctx context.Context) (protocol.LimitsOutp
 
 func (b *contextCaptureBackend) Create(ctx context.Context, _ string, input protocol.ObservationCreateInput) (protocol.ResourceRef, error) {
 	b.createCalled = true
-	b.createCtx = ctx
+	b.opCtx = ctx
 	if err := ctx.Err(); err != nil {
 		return protocol.ResourceRef{}, err
 	}
 	return protocol.NewObservationRef(input.ProjectID, "obs-ctx")
 }
 
-func (b *contextCaptureBackend) Search(ctx context.Context, _ protocol.ObservationSearchInput) ([]protocol.ObservationMatch, error) {
-	b.searchCtx = ctx
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return nil, nil
-}
-
 func (b *contextCaptureBackend) CreatePrompt(ctx context.Context, _ string, _ protocol.PromptCreateInput) error {
-	b.promptCtx = ctx
+	b.opCtx = ctx
 	return ctx.Err()
 }
 
 func (b *contextCaptureBackend) CapturePassive(ctx context.Context, _ string, _ protocol.CapturePassiveInput) (protocol.CapturePassiveOutput, error) {
-	b.passiveCtx = ctx
+	b.opCtx = ctx
 	if err := ctx.Err(); err != nil {
 		return protocol.CapturePassiveOutput{}, err
 	}
@@ -94,40 +90,68 @@ func resultText(result *gomcp.CallToolResult) string {
 	return b.String()
 }
 
-func TestRuntimeResolveSessionPropagatesRequestContext(t *testing.T) {
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-ctx-session")
-	runtime := &Runtime{instanceID: "mcp-ctx", pid: 1, agent: agents.AgentClaudeCode}
-	backend := &contextCaptureBackend{}
-
-	reqCtx := context.WithValue(context.Background(), ctxKey{}, "req-1")
-	sessionID, err := runtime.resolveSession(reqCtx, backend, "project-ctx", "/workspace", gomcp.CallToolRequest{})
-	if err != nil {
-		t.Fatalf("resolveSession: %v", err)
-	}
-	if sessionID != "session-ctx" {
-		t.Fatalf("sessionID = %q, want session-ctx", sessionID)
-	}
-	if backend.resolveCtx != reqCtx {
-		t.Fatal("ResolveSession did not receive request context")
-	}
-	if backend.bindCtx != reqCtx {
-		t.Fatal("BindExecutionSession did not receive request context")
-	}
-
-	canceledCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := runtime.resolveSession(canceledCtx, backend, "project-ctx", "/workspace", gomcp.CallToolRequest{}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("resolveSession with canceled context = %v, want context.Canceled", err)
-	}
-}
-
-func TestMCPHandlersPropagateRequestContextAndCancel(t *testing.T) {
+func TestMCPRequestContextPropagation(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-ctx"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 
-	t.Run("save stops on canceled request context during session resolution", func(t *testing.T) {
+	t.Run("write handlers and runtime forward request context", func(t *testing.T) {
+		t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-ctx-session")
+		runtime := &Runtime{instanceID: "mcp-ctx", pid: 1, agent: agents.AgentClaudeCode}
+		reqCtx := context.WithValue(context.Background(), ctxKey{}, "req-writes")
+
+		cases := []struct {
+			name    string
+			handler func(MemoryBackend) server.ToolHandlerFunc
+			args    map[string]any
+		}{
+			{
+				name:    "mem_save",
+				handler: func(b MemoryBackend) server.ToolHandlerFunc { return handleSave(b, runtime) },
+				args:    map[string]any{"title": "Title", "content": "Content", "project": "project-ctx", "directory": dir},
+			},
+			{
+				name:    "mem_save_prompt",
+				handler: func(b MemoryBackend) server.ToolHandlerFunc { return handleSavePrompt(b, runtime) },
+				args:    map[string]any{"content": "Prompt body", "project": "project-ctx", "directory": dir},
+			},
+			{
+				name:    "mem_session_summary",
+				handler: func(b MemoryBackend) server.ToolHandlerFunc { return handleSessionSummary(b, runtime) },
+				args:    map[string]any{"content": "Summary body", "project": "project-ctx", "directory": dir},
+			},
+			{
+				name:    "mem_capture_passive",
+				handler: func(b MemoryBackend) server.ToolHandlerFunc { return handleCapturePassive(b, runtime) },
+				args:    map[string]any{"content": "## Key Learnings\n- Always propagate context", "project": "project-ctx", "directory": dir},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				backend := &contextCaptureBackend{}
+				req := makeProtocolToolRequest(t, tc.name, tc.args)
+				res, err := tc.handler(backend)(reqCtx, req)
+				if err != nil || res == nil || res.IsError {
+					t.Fatalf("%s failed: res=%+v err=%v", tc.name, res, err)
+				}
+				if backend.resolveCtx != reqCtx || backend.bindCtx != reqCtx || backend.opCtx != reqCtx {
+					t.Fatalf("%s did not propagate request context across resolve/bind/op", tc.name)
+				}
+			})
+		}
+
+		closeBackend := &contextCaptureBackend{}
+		if err := runtime.Close(reqCtx, closeBackend); err != nil {
+			t.Fatalf("runtime.Close: %v", err)
+		}
+		if closeBackend.closeCtx != reqCtx {
+			t.Fatal("runtime.Close did not propagate context")
+		}
+	})
+
+	t.Run("save stops before Create when request context is already canceled", func(t *testing.T) {
 		backend := &contextCaptureBackend{}
 		runtime := &Runtime{instanceID: "mcp-ctx", pid: 1}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -150,55 +174,6 @@ func TestMCPHandlersPropagateRequestContextAndCancel(t *testing.T) {
 			t.Fatal("Create was called after ResolveSession failed with canceled context")
 		}
 	})
-
-	t.Run("write handlers forward request context through resolveSession and backend calls", func(t *testing.T) {
-		runtime := &Runtime{instanceID: "mcp-ctx", pid: 1}
-		reqCtx := context.WithValue(context.Background(), ctxKey{}, "req-writes")
-
-		backend := &contextCaptureBackend{}
-		saveReq := makeProtocolToolRequest(t, "mem_save", map[string]any{
-			"title": "Title", "content": "Content", "project": "project-ctx", "directory": dir,
-		})
-		if res, err := handleSave(backend, runtime)(reqCtx, saveReq); err != nil || res.IsError {
-			t.Fatalf("handleSave: res=%+v err=%v", res, err)
-		}
-		if backend.resolveCtx != reqCtx || backend.createCtx != reqCtx {
-			t.Fatal("handleSave did not propagate request context to ResolveSession and Create")
-		}
-
-		backend = &contextCaptureBackend{}
-		promptReq := makeProtocolToolRequest(t, "mem_save_prompt", map[string]any{
-			"content": "Prompt body", "project": "project-ctx", "directory": dir,
-		})
-		if res, err := handleSavePrompt(backend, runtime)(reqCtx, promptReq); err != nil || res.IsError {
-			t.Fatalf("handleSavePrompt: res=%+v err=%v", res, err)
-		}
-		if backend.resolveCtx != reqCtx || backend.promptCtx != reqCtx {
-			t.Fatal("handleSavePrompt did not propagate request context")
-		}
-
-		backend = &contextCaptureBackend{}
-		summaryReq := makeProtocolToolRequest(t, "mem_session_summary", map[string]any{
-			"content": "Summary body", "project": "project-ctx", "directory": dir,
-		})
-		if res, err := handleSessionSummary(backend, runtime)(reqCtx, summaryReq); err != nil || res.IsError {
-			t.Fatalf("handleSessionSummary: res=%+v err=%v", res, err)
-		}
-		if backend.resolveCtx != reqCtx || backend.createCtx != reqCtx {
-			t.Fatal("handleSessionSummary did not propagate request context")
-		}
-
-		backend = &contextCaptureBackend{}
-		passiveReq := makeProtocolToolRequest(t, "mem_capture_passive", map[string]any{
-			"content": "## Key Learnings\n- Always propagate context", "project": "project-ctx", "directory": dir,
-		})
-		if res, err := handleCapturePassive(backend, runtime)(reqCtx, passiveReq); err != nil || res.IsError {
-			t.Fatalf("handleCapturePassive: res=%+v err=%v", res, err)
-		}
-		if backend.resolveCtx != reqCtx || backend.passiveCtx != reqCtx {
-			t.Fatal("handleCapturePassive did not propagate request context")
-		}
-	})
 }
 
 type blockingControllerStore struct {
@@ -210,11 +185,11 @@ func (*blockingControllerStore) InstallExtensionSchemas(context.Context, []proto
 	return nil
 }
 
-func (*blockingControllerStore) ApplyDurableEvent(events.DurableEvent) error {
+func (*blockingControllerStore) ApplyDurableEvent(context.Context, events.DurableEvent) error {
 	return nil
 }
 
-func (*blockingControllerStore) ApplyCommandContext(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
+func (*blockingControllerStore) ApplyCommand(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -254,7 +229,7 @@ func freeLocalPort(t *testing.T) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func TestMCPControllerBackendPropagatesCancellationEndToEnd(t *testing.T) {
+func TestMCPControllerBackendPropagatesDeadlineEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	port := freeLocalPort(t)
 	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n", port)), 0600); err != nil {
@@ -291,44 +266,24 @@ func TestMCPControllerBackendPropagatesCancellationEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	type callOut struct {
-		res *gomcp.CallToolResult
-		err error
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+
+	req := makeProtocolToolRequest(t, "mem_search", map[string]any{"query": "blocking"})
+	res, err := handleSearch(backend)(ctx, req)
+	if err != nil {
+		t.Fatalf("unexpected handler error: %v", err)
 	}
-	done := make(chan callOut, 1)
-	go func() {
-		req := makeProtocolToolRequest(t, "mem_search", map[string]any{"query": "blocking"})
-		res, err := handleSearch(backend)(ctx, req)
-		done <- callOut{res: res, err: err}
-	}()
-
-	select {
-	case <-store.started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("controller store never received search request")
-	}
-
-	cancel()
-
-	select {
-	case out := <-done:
-		if out.err != nil {
-			t.Fatalf("unexpected handler error: %v", out.err)
-		}
-		if out.res == nil || !out.res.IsError || !strings.Contains(resultText(out.res), context.Canceled.Error()) {
-			t.Fatalf("expected canceled search tool error, got %+v", out.res)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("handleSearch did not return after context cancellation")
+	if res == nil || !res.IsError || !strings.Contains(resultText(res), context.DeadlineExceeded.Error()) {
+		t.Fatalf("expected deadline exceeded tool error, got %+v", res)
 	}
 
 	select {
 	case storeErr := <-store.doneErr:
-		if !errors.Is(storeErr, context.Canceled) {
-			t.Fatalf("controller store error = %v, want context.Canceled", storeErr)
+		if !errors.Is(storeErr, context.DeadlineExceeded) {
+			t.Fatalf("controller store error = %v, want context.DeadlineExceeded", storeErr)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("controller store did not observe request cancellation")
+		t.Fatal("controller store did not observe request deadline")
 	}
 }

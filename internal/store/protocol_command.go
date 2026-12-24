@@ -17,14 +17,9 @@ import (
 // mutable domain state. The first statement is a SQLite write: competing
 // commands cannot both make decisions against stale identity snapshots.
 // The reservation and final response are never committed separately.
-func (s *Store) ApplyCommand(id string, payload json.RawMessage) (json.RawMessage, error) {
-	return s.ApplyCommandContext(context.Background(), id, payload)
-}
-
-// ApplyCommandContext reserves and executes a durable protocol command using ctx.
-func (s *Store) ApplyCommandContext(ctx context.Context, id string, payload json.RawMessage) (json.RawMessage, error) {
+func (s *Store) ApplyCommand(ctx context.Context, id string, payload json.RawMessage) (json.RawMessage, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, errors.New("mnemo: command context is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -48,7 +43,7 @@ func (s *Store) ApplyCommandContext(ctx context.Context, id string, payload json
 	hash := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(hash[:])
 	var result json.RawMessage
-	err := s.withTxContext(ctx, func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		claimed, err := q.ClaimProcessedMCPCommand(ctx, dbgen.ClaimProcessedMCPCommandParams{
 			ID: key, Action: protocol.Version, RequestHash: fingerprint,

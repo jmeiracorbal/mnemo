@@ -17,14 +17,7 @@ import (
 // opaque execution key itself so MCP clients never submit a hash. Rebinding is
 // intentional: a new MCP runtime for the same execution supersedes the prior
 // runtime's session.
-func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeID, sessionID string) error {
-	return s.BindExecutionSessionContext(context.Background(), project, agent, nativeID, sessionID)
-}
-
-func (s *Store) BindExecutionSessionContext(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (s *Store) BindExecutionSession(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
 	identity, err := agents.NewIdentity(agent, project, nativeID)
 	if err != nil {
 		return fmt.Errorf("derive execution identity: %w", err)
@@ -32,7 +25,7 @@ func (s *Store) BindExecutionSessionContext(ctx context.Context, project string,
 	if strings.TrimSpace(sessionID) == "" {
 		return fmt.Errorf("session id must not be empty")
 	}
-	return s.withTxContext(ctx, func(tx *sql.Tx) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		if _, err := q.GetSessionPayload(ctx, sessionID); err != nil {
 			return fmt.Errorf("resolve session for execution key: %w", err)
@@ -46,7 +39,7 @@ func (s *Store) BindExecutionSessionContext(ctx context.Context, project string,
 // ApplyDurableEvent applies one typed broker event and its idempotency marker in
 // the same SQLite transaction. It is intentionally only called by the event
 // controller; hooks and publishers never open the store.
-func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
+func (s *Store) ApplyDurableEvent(ctx context.Context, event events.DurableEvent) error {
 	if strings.TrimSpace(event.ID) == "" || strings.TrimSpace(event.Type) == "" {
 		return fmt.Errorf("event id and type must not be empty")
 	}
@@ -54,12 +47,12 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 		return fmt.Errorf("event project and execution key must not be empty")
 	}
 
-	return s.withTx(func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(context.Background(), tx, event.Project); err != nil {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := s.ensureProjectTx(ctx, tx, event.Project); err != nil {
 			return err
 		}
 		q := s.q.WithTx(tx)
-		changed, err := q.InsertProcessedEvent(context.Background(), dbgen.InsertProcessedEventParams{
+		changed, err := q.InsertProcessedEvent(ctx, dbgen.InsertProcessedEventParams{
 			ID: event.ID, EventType: event.Type, Project: event.Project, ExecutionKey: event.ExecutionKey,
 		})
 		if err != nil {
@@ -76,10 +69,10 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if err := json.Unmarshal(event.Payload, &payload); err != nil || strings.TrimSpace(payload.Directory) == "" {
 				return fmt.Errorf("%s payload requires directory", event.Type)
 			}
-			_, err := s.ensureExecutionSessionTx(context.Background(), tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
+			_, err := s.ensureExecutionSessionTx(ctx, tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
 			return err
 		}
-		sessionID, err := q.GetExecutionSessionID(context.Background(), dbgen.GetExecutionSessionIDParams{
+		sessionID, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
 			Project: event.Project, ExecutionKey: event.ExecutionKey,
 		})
 		if err != nil {
@@ -87,12 +80,12 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 		}
 		switch event.Type {
 		case events.EventExecutionClosed:
-			return q.EndSession(context.Background(), dbgen.EndSessionParams{ID: sessionID})
+			return q.EndSession(ctx, dbgen.EndSessionParams{ID: sessionID})
 		case events.EventSessionCompacted:
 			if !json.Valid(event.Payload) {
 				return fmt.Errorf("invalid %s payload", event.Type)
 			}
-			return q.TouchSessionCompact(context.Background(), sessionID)
+			return q.TouchSessionCompact(ctx, sessionID)
 		case events.EventAgentToolResult:
 			var payload struct {
 				Tool string `json:"tool"`
@@ -103,7 +96,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if strings.TrimSpace(payload.Tool) == "" {
 				return fmt.Errorf("%s payload requires tool", event.Type)
 			}
-			_, err := q.InsertObservation(context.Background(), dbgen.InsertObservationParams{
+			_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
 				SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
 				Type: "tool_use", Title: "Tool used: " + payload.Tool,
 				Content: string(event.Payload), Scope: "project",
@@ -121,7 +114,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if strings.TrimSpace(payload.Path) == "" || strings.TrimSpace(payload.Action) == "" {
 				return fmt.Errorf("%s payload requires path and action", event.Type)
 			}
-			_, err := q.InsertObservation(context.Background(), dbgen.InsertObservationParams{
+			_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
 				SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
 				Type: "file_change", Title: "File " + payload.Action + ": " + payload.Path,
 				Content: string(event.Payload), Scope: "project",
@@ -139,7 +132,7 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 			if strings.TrimSpace(payload.Hash) == "" || strings.TrimSpace(payload.Message) == "" {
 				return fmt.Errorf("%s payload requires hash and message", event.Type)
 			}
-			_, err := q.InsertObservation(context.Background(), dbgen.InsertObservationParams{
+			_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
 				SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
 				Type: "decision", Title: "Git commit: " + payload.Hash,
 				Content: payload.Message, Scope: "project",

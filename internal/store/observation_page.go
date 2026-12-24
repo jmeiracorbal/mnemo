@@ -140,7 +140,7 @@ func (s *Store) readObservationPage(ctx context.Context, input protocol.Observat
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		item, err := s.GetObservationContext(ctx, id)
+		item, err := s.GetObservation(ctx, id)
 		if err != nil {
 			return out, err
 		}

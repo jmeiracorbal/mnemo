@@ -13,9 +13,9 @@ func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
 	src, err := New(FallbackConfig(t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = src.Close() })
-	sessionID, err := src.ResolveMCPInstanceSession("import-project", t.TempDir(), "instance-import", 1)
+	sessionID, err := src.ResolveMCPInstanceSession(context.Background(), "import-project", t.TempDir(), "instance-import", 1)
 	if err != nil { t.Fatal(err) }
-	if _, err := src.AddObservation(AddObservationParams{
+	if _, err := src.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessionID, Project: "import-project", Type: "manual",
 		Title: "imported obs", Content: "content for import test",
 	}); err != nil { t.Fatal(err) }
@@ -30,7 +30,7 @@ func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = dst.Close() })
 	request := mustPublicRequest(t, protocol.OperationArchiveImport, "import-cmd-1", protocol.ArchiveImportInput{Archive: archive})
-	first, err := dst.ApplyCommand("transport-1", request)
+	first, err := dst.ApplyCommand(context.Background(), "transport-1", request)
 	if err != nil { t.Fatal(err) }
 	var firstResponse protocol.Response
 	if err := json.Unmarshal(first, &firstResponse); err != nil { t.Fatal(err) }
@@ -38,7 +38,7 @@ func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
 	var imported protocol.ArchiveImportOutput
 	if err := json.Unmarshal(firstResponse.Payload, &imported); err != nil { t.Fatal(err) }
 	if imported.ObservationsImported != 1 { t.Fatalf("imported %d observations", imported.ObservationsImported) }
-	second, err := dst.ApplyCommand("transport-2", request)
+	second, err := dst.ApplyCommand(context.Background(), "transport-2", request)
 	if err != nil { t.Fatal(err) }
 	if string(first) != string(second) { t.Fatal("replayed import returned a different result") }
 	rows, err := dst.q.ExportObservations(context.Background())
@@ -63,7 +63,7 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = memory.Close() })
-	sessionID, err := memory.ResolveMCPInstanceSession("project-command", t.TempDir(), "instance-command", 1)
+	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), "project-command", t.TempDir(), "instance-command", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,18 +78,18 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := memory.ApplyCommand("delivery-1", payload)
+	first, err := memory.ApplyCommand(context.Background(), "delivery-1", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := memory.ApplyCommand("delivery-2", payload)
+	second, err := memory.ApplyCommand(context.Background(), "delivery-2", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(first) != string(second) {
 		t.Fatalf("replayed result = %s, want %s", second, first)
 	}
-	observations, err := memory.SessionObservations(sessionID, 10)
+	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestNativeSessionResolveUsesCanonicalExecutionIdentity(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	body, err := json.Marshal(request)
 	if err != nil { t.Fatal(err) }
-	raw, err := memory.ApplyCommand("delivery-1", body)
+	raw, err := memory.ApplyCommand(context.Background(), "delivery-1", body)
 	if err != nil { t.Fatal(err) }
 	var response protocol.Response
 	if err := json.Unmarshal(raw, &response); err != nil { t.Fatal(err) }
@@ -134,7 +134,7 @@ func TestRetiredActionStringIsNotPublicProtocol(t *testing.T) {
 		request := protocol.Request{Version: protocol.Version, Operation: operation, RequestID: "old-command", Payload: json.RawMessage(`{}`)}
 		payload, err := json.Marshal(request)
 		if err != nil { t.Fatal(err) }
-		body, err := memory.ApplyCommand("old-command", payload)
+		body, err := memory.ApplyCommand(context.Background(), "old-command", payload)
 		if err != nil { t.Fatal(err) }
 		var response protocol.Response
 		if err := json.Unmarshal(body, &response); err != nil { t.Fatal(err) }

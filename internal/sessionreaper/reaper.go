@@ -13,7 +13,7 @@ import (
 // Store closes the open sessions of MCP servers that alive reports as gone,
 // returning how many MCP instances it closed.
 type Store interface {
-	CloseOrphanedMCPSessions(alive func(pid int) bool) (int, error)
+	CloseOrphanedMCPSessions(ctx context.Context, alive func(pid int) bool) (int, error)
 }
 
 // Reaper sweeps orphaned MCP sessions at start and then every Interval.
@@ -29,7 +29,7 @@ func (r Reaper) Run(ctx context.Context) {
 	ticker := time.NewTicker(r.Interval)
 	defer ticker.Stop()
 	for {
-		r.sweep()
+		r.sweep(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -38,8 +38,8 @@ func (r Reaper) Run(ctx context.Context) {
 	}
 }
 
-func (r Reaper) sweep() {
-	closed, err := r.Store.CloseOrphanedMCPSessions(r.Alive)
+func (r Reaper) sweep(ctx context.Context) {
+	closed, err := r.Store.CloseOrphanedMCPSessions(ctx, r.Alive)
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintf(r.Log, "mnemo controller: close orphaned MCP sessions: %v\n", err)

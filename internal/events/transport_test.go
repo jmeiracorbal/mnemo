@@ -24,12 +24,12 @@ func (*transportTestStore) InstallExtensionSchemas(context.Context, []protocol.E
 	return nil
 }
 
-func (s *transportTestStore) ApplyDurableEvent(event DurableEvent) error {
+func (s *transportTestStore) ApplyDurableEvent(_ context.Context, event DurableEvent) error {
 	s.applied <- event
 	return nil
 }
 
-func (*transportTestStore) ApplyCommandContext(context.Context, string, json.RawMessage) (json.RawMessage, error) {
+func (*transportTestStore) ApplyCommand(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(`null`), nil
 }
 
