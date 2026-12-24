@@ -185,7 +185,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		value, err := s.FormatContextOpts(input.ProjectID, input.Scope, ContextOptions{
-			TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
+			Limit: input.Limit, TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
 		})
 		if err != nil { return nil, err }
 		result = protocol.ContextBuildOutput{Text: value}

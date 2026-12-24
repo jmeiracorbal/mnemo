@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,17 @@ indexed = true
 	assertCode(err, protocol.CodeConflict, protocol.ConflictIdentityExists)
 	save["request_id"], save["topic_key"], save["extensions"] = "native-second", "item/two", `{"inventory":{"version":2,"fields":{"quantity":9007199254740994}}}`
 	if _, err := invoke("mem_save", save); err != nil { t.Fatal(err) }
+	rawContext, err := invoke("mem_context", map[string]any{"project": project, "limit": float64(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contextText string
+	if err := json.Unmarshal([]byte(rawContext), &contextText); err != nil || strings.Count(contextText, "- [asset] **") != 1 {
+		t.Fatalf("native context did not honor limit: %s (%v)", rawContext, err)
+	}
+	if _, err := invoke("mem_context", map[string]any{"project": project, "limit": 1.5}); err == nil {
+		t.Fatal("native context accepted a fractional limit")
+	}
 	const filters = `[{"namespace":"inventory","field":"quantity","operator":"gte","value":9007199254740993}]`
 	search, err := invoke("mem_search", map[string]any{"extension_filters": filters})
 	if err != nil { t.Fatal(err) }

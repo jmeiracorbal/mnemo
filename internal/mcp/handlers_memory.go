@@ -199,16 +199,11 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 
 func handleContext(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := req.GetArguments()
-		project, _ := args["project"].(string)
-		scope, _ := args["scope"].(string)
-		topicKey, _ := args["topic_key"].(string)
-		tagsRaw, _ := args["tags"].(string)
-		boostRaw, _ := args["prefer_tags"].(string)
-		contextText, err := s.Context(ctx, protocol.ContextBuildInput{
-			ProjectID: project, Scope: scope, TopicKey: topicKey,
-			Tags: observationargs.Tags(tagsRaw), PreferTags: observationargs.Tags(boostRaw),
-		})
+		input, err := observationargs.Context(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		contextText, err := s.Context(ctx, input)
 		if err != nil { return mcp.NewToolResultError("Failed to get context: " + err.Error()), nil }
 		if contextText == "" { return mcp.NewToolResultText("No previous session memories found."), nil }
 		stats, err := s.Stats(ctx)

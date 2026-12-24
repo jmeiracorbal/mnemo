@@ -273,7 +273,7 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 					mcp.Description("Filter observations by scope: project (default) or personal"),
 				),
 				mcp.WithNumber("limit",
-					mcp.Description("Number of observations to retrieve (default: 20)"),
+					mcp.Description("Maximum recent observations. Omitted or non-positive uses the configured default; positive integers are capped at that maximum."),
 				),
 				mcp.WithString("tags",
 					mcp.Description("Comma-separated tags to filter observations (e.g. \"auth,backend\"). Only observations with ALL listed tags are included."),

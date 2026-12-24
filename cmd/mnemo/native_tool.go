@@ -36,7 +36,6 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 		if !ok { return fallback }
 		return int(value)
 	}
-	tags := func(key string) []string { return observationargs.Tags(stringArg(key)) }
 	// These tools only read Mnemo data; no execution session is created.
 	switch tool {
 	case "mem_search":
@@ -60,10 +59,11 @@ func invokeNativeMnemoTool(ctx context.Context, api *client.Client,
 			"suggested_tags": store.SuggestTags(stringArg("type"), title, content),
 		})
 	case "mem_context":
-		value, err := api.Context(ctx, protocol.ContextBuildInput{
-			ProjectID: stringArg("project"), Scope: stringArg("scope"),
-			TopicKey: stringArg("topic_key"), Tags: tags("tags"), PreferTags: tags("prefer_tags"),
-		})
+		input, err := observationargs.Context(args)
+		if err != nil {
+			return "", err
+		}
+		value, err := api.Context(ctx, input)
 		if err != nil { return "", err }
 		return jsonText(value)
 	case "mem_get_observation":
