@@ -35,21 +35,23 @@ mnemo doctor --agent=all --path=.
 
 ## How it works
 
-**Session 1 — Claude Code**
+```text
+Session 1 — Claude Code
 
-> **You:** Use UUIDs for public identifiers, never database row IDs.
->
-> **Agent:** I'll follow that convention.
+You: Use UUIDs for public identifiers, never database row IDs.
 
-*Mnemo stores the project decision in the background.*
+Agent: I'll follow that convention.
 
-**Session 2 — Codex, same project**
+[Mnemo stores the project decision in the background.]
 
-> **You:** Add an endpoint to retrieve a customer.
->
-> **Agent:** I'll use the customer's UUID in the endpoint, following our previous decision.
+Session 2 — Codex, same project
 
-*Mnemo supplies the relevant memory. No manual save or search command is needed.*
+You: Add an endpoint to retrieve a customer.
+
+Agent: I'll use the customer's UUID in the endpoint, following our previous decision.
+
+[Mnemo supplies the relevant memory. No manual save or search command is needed.]
+```
 
 Illustrative interaction with an enabled Mnemo integration.
 

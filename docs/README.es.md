@@ -35,21 +35,23 @@ mnemo doctor --agent=all --path=.
 
 ## Cómo funciona
 
-**Sesión 1 — Claude Code**
+```text
+Sesión 1 — Claude Code
 
-> **Tú:** Usa UUID como identificadores públicos, nunca los identificadores internos de la base de datos.
->
-> **Agente:** Seguiré esa convención.
+Tú: Usa UUID como identificadores públicos, nunca los identificadores internos de la base de datos.
 
-*Mnemo guarda la decisión del proyecto en segundo plano.*
+Agente: Seguiré esa convención.
 
-**Sesión 2 — Codex, mismo proyecto**
+[Mnemo guarda la decisión del proyecto en segundo plano.]
 
-> **Tú:** Añade un endpoint para consultar un cliente.
->
-> **Agente:** Usaré el UUID del cliente en el endpoint, siguiendo nuestra decisión anterior.
+Sesión 2 — Codex, mismo proyecto
 
-*Mnemo proporciona la memoria relevante. No necesitas ejecutar comandos para guardar o buscar.*
+Tú: Añade un endpoint para consultar un cliente.
+
+Agente: Usaré el UUID del cliente en el endpoint, siguiendo nuestra decisión anterior.
+
+[Mnemo proporciona la memoria relevante. No necesitas ejecutar comandos para guardar o buscar.]
+```
 
 Ejemplo ilustrativo con la integración de Mnemo activada.
 
