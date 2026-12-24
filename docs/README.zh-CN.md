@@ -1,10 +1,8 @@
 <p align="center">
   <a href="https://jmeiracorbal.github.io/mnemo/">
-    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="920">
+    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="620">
   </a>
 </p>
-
-<p align="center"><strong>为编程代理和应用提供统一的持久记忆。</strong></p>
 
 <p align="center">
   <a href="../README.md">English</a> ·
@@ -36,6 +34,17 @@ mnemo doctor --agent=all --path=.
 ```
 
 让代理使用 `mem_save` 保存一项决策，再在新会话中检索该决策。
+
+检索先前保存的决策（示例输出）：
+
+```console
+$ mnemo search "SQLite" --project="$(mnemo json id < .mnemo)"
+Found 1 memories:
+
+[1] (decision) — Use SQLite for local memory
+    Store project observations locally with FTS5 search.
+    ...
+```
 
 ## 文档
 
