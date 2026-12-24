@@ -1,10 +1,10 @@
 <p align="center">
   <a href="https://jmeiracorbal.github.io/mnemo/">
-    <img src="assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="920">
+    <img src="assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="340">
   </a>
 </p>
 
-<p align="center"><strong>One persistent memory across coding agents and applications.</strong></p>
+<p align="center">Persistent memory for AI coding agents.</p>
 
 <p align="center">
   <a href="README.md">English</a> ·
@@ -35,7 +35,16 @@ mnemo init --agent=all
 mnemo doctor --agent=all --path=.
 ```
 
-Ask your agent to save a decision using `mem_save`, then recall it in a new session.
+After your agent saves a decision with `mem_save`, search for it from the project directory (example output, abbreviated):
+
+```console
+$ mnemo search "SQLite" --project="$(mnemo json id < .mnemo)" --limit=1
+Found 1 memories:
+
+[1] (decision) — Use SQLite for local persistence
+    Keep project memory on the local machine.
+    ...
+```
 
 ## Documentation
 
