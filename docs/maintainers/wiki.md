@@ -12,6 +12,8 @@ The source of the public GitHub wiki is the normal `.wiki/` directory, not a sub
 
 ## Publication
 
+Wiki-only changes (including its workflow and auxiliary scripts) do not trigger the general CI. Changes to application code or the general CI configuration still trigger it. Release verification through `workflow_call` is unchanged.
+
 Workflow-specific scripts live in `.github/workflows/wiki/scripts/`. The YAML entry point remains directly in `.github/workflows/` as required by GitHub Actions. The validator accepts a wiki source directory and can be invoked from other workflows without duplicating it.
 
 The Wiki workflow validates pull requests without write credentials. After a push to main affecting the wiki source or publication tooling, it checks out main, clones the wiki with the repository's built-in token and publishes only a changed tree. It can also be run manually from main. It never force-pushes or writes on a pull request.
