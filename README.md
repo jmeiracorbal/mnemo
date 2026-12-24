@@ -33,18 +33,25 @@ mnemo init --agent=all
 mnemo doctor --agent=all --path=.
 ```
 
-Ask your agent to save a decision using `mem_save`, then recall it in a new session.
+## How it works
 
-Search previously saved decisions (example output):
+**Session 1 — Claude Code**
 
-```console
-$ mnemo search "SQLite" --project="$(mnemo json id < .mnemo)"
-Found 1 memories:
+> **You:** Use UUIDs for public identifiers, never database row IDs.
+>
+> **Agent:** I'll follow that convention.
 
-[1] (decision) — Use SQLite for local memory
-    Store project observations locally with FTS5 search.
-    ...
-```
+*Mnemo stores the project decision in the background.*
+
+**Session 2 — Codex, same project**
+
+> **You:** Add an endpoint to retrieve a customer.
+>
+> **Agent:** I'll use the customer's UUID in the endpoint, following our previous decision.
+
+*Mnemo supplies the relevant memory. No manual save or search command is needed.*
+
+Illustrative interaction with an enabled Mnemo integration.
 
 ## Documentation
 
