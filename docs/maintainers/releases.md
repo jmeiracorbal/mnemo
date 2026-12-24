@@ -8,11 +8,10 @@ or preparing a release.
 The binary version is injected with build flags. The MCP server must advertise
 that same binary version and must not use an independent constant.
 
-For a release, update the example pinned version in `install.sh` and the
-README installation commands (English, Spanish and Chinese). Search for stale
-references before tagging. The installation commands for a release must match
-an actually published tag: do not advertise a new tag before its assets exist.
-Unpinned installation follows the latest stable GitHub release.
+The README installation commands are unpinned and follow the latest published
+stable release. Detailed guidance belongs in `.wiki/Installation.md`.
+Concrete pinned examples must refer to a published tag with assets. Search
+for stale references before tagging, including the installer comment.
 
 ## Post-merge release workflow
 
@@ -24,8 +23,8 @@ Only after an approved PR is merged into `main`:
 3. Run verification and merge the release-ready changes into `main`.
 4. Tag the exact verified `main` commit and publish its release assets only if
    the release workflow's reusable CI verification passes.
-5. Once assets exist, update pinned examples and remove temporary beta-only
-   wording from the English, Spanish and Chinese READMEs and installer comment.
+5. Once assets exist, update any concrete pinned examples and remove temporary
+   beta-only wording from installation documentation and the installer comment.
 6. Run the remote installer in an isolated `HOME` and `MNEMO_INSTALL_DIR`.
    Verify the downloaded binary version, warning-free global setup, fresh
    project init/doctor, and one affected command end to end.

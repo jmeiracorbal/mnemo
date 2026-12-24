@@ -1,0 +1,34 @@
+# Public protocol
+
+`mnemo/1` is the public, versioned domain contract. It is independent of the executable version, the resource URI scheme and the internal NATS subjects. Go consumers use `github.com/jmeiracorbal/mnemo/v2/client` and `github.com/jmeiracorbal/mnemo/v2/protocol`.
+
+## Resource identity
+
+`mnemo://<project-id>/observations/<sync-id>`
+
+Project identity belongs to Mnemo; the observation identity is persistent. SQLite row IDs are internal. An observation update cannot change project ownership. Use project-level operations for deliberate project consolidation.
+
+## Operation model
+
+The operation catalog classifies each operation as query, command or event. The catalog is the source of truth; do not introduce a second string-based RPC interface.
+
+| Domain | Examples |
+|---|---|
+| Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
+| Context | context.build |
+| Sessions and prompts | session.resolve, session.bind_execution, session.close, prompt.create |
+| Tags | tag.list, tag.stats, tag.related, tag.merge |
+| Curation | memory.review, memory.consolidation.plan, memory.consolidate |
+| Projects | project.list, project.merge.plan, project.merge, project.rename |
+| Schema and limits | extension.schema.list, limits.get |
+| Archive and events | archive.export, archive.import, event.publish |
+
+The [catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operations.go) is exhaustive; the table is illustrative.
+
+## Requests and errors
+
+Requests carry a protocol version, operation, request ID where required, and typed payload. A response carries its version, correlation identity and either payload or a typed error. Strict creation, stale revisions and incompatible request-ID reuse produce machine-readable conflict reasons. Exact content writes reject incompatible input rather than silently transform it.
+
+For all durable mutations, preserve the original request ID and payload across retries. The request outcome is recorded inside the same transaction. Read-only calls do not use the durable mutation ledger.
+
+See [Go client](Go-Client), [Observation extensions](Observation-Extensions) and [Durable events](Durable-Events).

@@ -46,6 +46,10 @@ git diff --check
 For hook or setup changes, also follow the validation checklist in the
 relevant maintainer guide.
 
+## Documentation
+
+The user wiki is sourced from [`.wiki/`](.wiki/). Update the relevant English page and its sidebar entry in the same PR as a behavior change. The Wiki workflow publishes reviewed pages from main; do not edit the remote wiki independently. See [wiki maintenance](docs/maintainers/wiki.md).
+
 ## Pull requests
 
 - Keep the diff focused. Prefer one concern per PR.

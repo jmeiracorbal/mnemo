@@ -1,0 +1,38 @@
+# Go client
+
+Use the public Go modules rather than importing controller or storage internals. The client locates the active installed controller using the data directory and validates the public protocol responses.
+
+
+```bash
+go get github.com/jmeiracorbal/mnemo/v2@latest
+```
+
+
+Example function (the application supplies its canonical project ID):
+
+```go
+package memory
+
+import (
+    "context"
+
+    "github.com/jmeiracorbal/mnemo/v2/client"
+    "github.com/jmeiracorbal/mnemo/v2/protocol"
+)
+
+func Search(ctx context.Context, dataDir, projectID, query string) ([]protocol.ObservationMatch, error) {
+    api, err := client.New(dataDir)
+    if err != nil {
+        return nil, err
+    }
+    return api.Search(ctx, protocol.ObservationSearchInput{
+        ProjectID: projectID,
+        Query: query,
+        Limit: 10,
+    })
+}
+```
+
+For mutations, supply a stable logical request ID and retain it with the original input when retrying after an uncertain result. Use typed resource references and typed errors rather than internal integer IDs or NATS subjects. Check `Health` before diagnosing controller availability.
+
+See the [client API](https://github.com/jmeiracorbal/mnemo/blob/main/client/client.go) and [Public protocol](Public-Protocol). For typed extensions, exact content and conditional updates, see [Observation extensions](Observation-Extensions).
