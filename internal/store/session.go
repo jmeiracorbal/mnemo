@@ -313,6 +313,9 @@ func (s *Store) ensureExecutionSession(identity agents.Identity, directory strin
 
 func (s *Store) ensureExecutionSessionTx(tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
 	q := s.q.WithTx(tx)
+	if err := requireActiveExecution(context.Background(), q, identity.Project, identity.Execution); err != nil {
+		return "", err
+	}
 	// An existing binding is authoritative, including bindings created by
 	// MCP. Never create a second session or accept a stale foreign binding.
 	boundID, err := q.GetExecutionSessionID(context.Background(), dbgen.GetExecutionSessionIDParams{

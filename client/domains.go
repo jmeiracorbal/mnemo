@@ -108,8 +108,8 @@ func (c *Client) CheckExecutionBindings(ctx context.Context) (protocol.Execution
 }
 
 // RepairExecutionBindings submits an idempotent durable maintenance command.
-func (c *Client) RepairExecutionBindings(ctx context.Context, requestID string) (protocol.ExecutionBindingsRepairOutput, error) {
+func (c *Client) RepairExecutionBindings(ctx context.Context, requestID string, input protocol.ExecutionBindingsRepairInput) (protocol.ExecutionBindingsRepairOutput, error) {
 	var output protocol.ExecutionBindingsRepairOutput
-	err := c.invoke(ctx, protocol.OperationExecutionBindingsRepair, requestID, struct{}{}, &output)
+	err := c.invoke(ctx, protocol.OperationExecutionBindingsRepair, requestID, input, &output)
 	return output, err
 }

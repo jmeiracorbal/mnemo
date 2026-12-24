@@ -214,3 +214,147 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 		t.Fatalf("second repair result: %+v (%v)", result, err)
 	}
 }
+
+func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *testing.T) {
+	for _, action := range []string{"integrate", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			source := newTestSession(t, s, "orphan-source", "local")
+			target := newTestSession(t, s, "integration-target", "local")
+			identity, err := agents.NewIdentity(agents.AgentPi, "local", "native-resolution")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.BindExecutionSession("local", agents.AgentPi, "native-resolution", source); err != nil {
+				t.Fatal(err)
+			}
+			previous := events.DurableEvent{
+				ID: "previous", Type: events.EventWorkspaceFileChanged, Project: "local",
+				ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"path":"prior.go","action":"modified"}`),
+			}
+			if err := s.ApplyDurableEvent(previous); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.AddPrompt(AddPromptParams{SessionID: source, Project: "local", Content: "orphan prompt"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetSessionTags(source, []string{"orphan-tag"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.Exec("UPDATE sessions SET is_deleted = 1 WHERE id = ?", source); err != nil {
+				t.Fatal(err)
+			}
+			pending := previous
+			pending.ID = "pending"
+			if err := s.ApplyDurableEvent(pending); err == nil {
+				t.Fatal("invalid binding accepted")
+			}
+			checked, err := s.checkExecutionBindings(ctx)
+			if err != nil || len(checked.Problems) != 1 {
+				t.Fatalf("diagnosis: %+v (%v)", checked, err)
+			}
+			problem := checked.Problems[0]
+			if !problem.OrphanSession || problem.OrphanObservations != 1 || problem.OrphanPrompts != 1 || len(problem.OrphanTags) != 1 {
+				t.Fatalf("incorrect orphan impact: %+v", problem)
+			}
+			input := protocol.ExecutionBindingsRepairInput{
+				Action: action, ProjectID: problem.ProjectID, ExecutionKey: problem.ExecutionKey,
+				PlanToken: problem.PlanToken,
+			}
+			if action == "integrate" {
+				input.TargetSessionID = target
+			}
+			stale := input
+			stale.PlanToken = "stale"
+			var response protocol.Response
+			apply := func(id string, input protocol.ExecutionBindingsRepairInput) json.RawMessage {
+				t.Helper()
+				raw, err := s.ApplyCommand("delivery-"+id, mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, id, input))
+				if err != nil {
+					t.Fatal(err)
+				}
+				response = protocol.Response{}
+				if err := json.Unmarshal(raw, &response); err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			apply("stale", stale)
+			if response.Error == nil || response.Error.Code != protocol.CodeConflict {
+				t.Fatalf("stale plan was accepted: %+v", response)
+			}
+			first := apply("resolution", input)
+			var result protocol.ExecutionBindingsRepairOutput
+			if response.Error != nil || json.Unmarshal(response.Payload, &result) != nil || result.Remaining != 0 || result.Observations != 1 || result.Prompts != 1 {
+				t.Fatalf("resolution: %s", first)
+			}
+			if replay := apply("resolution", input); string(replay) != string(first) {
+				t.Fatalf("resolution replay differs: %s", replay)
+			}
+			for _, event := range []events.DurableEvent{previous, pending, pending} {
+				if err := s.ApplyDurableEvent(event); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start := events.DurableEvent{
+				ID: "late-start", Type: events.EventExecutionStarted, Project: "local",
+				ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"directory":"/tmp/local"}`),
+			}
+			if err := s.ApplyDurableEvent(start); err != nil {
+				t.Fatal(err)
+			}
+			var priorOutcome, pendingOutcome, startOutcome string
+			for _, row := range []struct {
+				id string
+				out *string
+			}{{"previous", &priorOutcome}, {"pending", &pendingOutcome}, {"late-start", &startOutcome}} {
+				if err := s.db.QueryRow("SELECT disposition FROM processed_events WHERE id = ?", row.id).Scan(row.out); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if priorOutcome != "applied" {
+				t.Fatalf("previous outcome changed: %s", priorOutcome)
+			}
+			count, err := s.q.CountSessionObservations(ctx, source)
+			if err != nil || count != 0 {
+				t.Fatalf("orphan observations remain: %d (%v)", count, err)
+			}
+			prompts, err := s.q.CountOrphanPrompts(ctx, source)
+			if err != nil || prompts != 0 {
+				t.Fatalf("orphan prompts remain: %d (%v)", prompts, err)
+			}
+			tags, err := s.q.ListSessionTags(ctx, source)
+			if err != nil || len(tags) != 0 {
+				t.Fatalf("orphan tags remain: %v (%v)", tags, err)
+			}
+			count, err = s.q.CountSessionObservations(ctx, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "integrate" {
+				if count != 2 || result.Repaired != 1 || pendingOutcome != "applied" || startOutcome != "applied" {
+					t.Fatalf("integration lost effects: count=%d, result=%+v, outcomes=%s/%s", count, result, pendingOutcome, startOutcome)
+				}
+				prompts, err := s.q.CountOrphanPrompts(ctx, target)
+				if err != nil || prompts != 1 {
+					t.Fatalf("integration lost prompt: %d (%v)", prompts, err)
+				}
+				tags, err := s.q.ListSessionTags(ctx, target)
+				if err != nil || len(tags) != 1 || tags[0] != "orphan-tag" {
+					t.Fatalf("integration lost tag: %v (%v)", tags, err)
+				}
+			} else {
+				if count != 0 || result.Retired != 1 || pendingOutcome != "discarded" || startOutcome != "discarded" {
+					t.Fatalf("retirement recreated effects: count=%d, result=%+v, outcomes=%s/%s", count, result, pendingOutcome, startOutcome)
+				}
+				if _, err := s.ensureExecutionSession(identity, "/tmp/local"); err == nil {
+					t.Fatal("retired execution was recreated")
+				}
+				if err := s.BindExecutionSession("local", agents.AgentPi, "native-resolution", target); err == nil {
+					t.Fatal("retired execution was rebound")
+				}
+			}
+		})
+	}
+}

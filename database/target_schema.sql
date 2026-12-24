@@ -88,12 +88,20 @@ CREATE TABLE execution_sessions (
     UNIQUE (session_id)
 );
 
+CREATE TABLE retired_executions (
+    project TEXT NOT NULL REFERENCES projects(id),
+    execution_key TEXT NOT NULL,
+    retired_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (project, execution_key)
+);
+
 CREATE TABLE processed_events (
     id TEXT PRIMARY KEY,
     event_type TEXT NOT NULL,
     project TEXT NOT NULL REFERENCES projects(id),
     execution_key TEXT NOT NULL,
-    processed_at TEXT NOT NULL DEFAULT (datetime('now'))
+    processed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    disposition TEXT NOT NULL DEFAULT 'applied' CHECK (disposition IN ('applied', 'discarded'))
 );
 
 CREATE TABLE processed_mcp_commands (

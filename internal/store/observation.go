@@ -501,6 +501,9 @@ func (s *Store) sessionProjectTx(tx *sql.Tx, sessionID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if payload.IsDeleted != 0 {
+		return "", &protocol.Error{Code: protocol.CodeNotFound, Message: "session is deleted"}
+	}
 	project := strings.TrimSpace(payload.Project)
 	if project == "" {
 		return "", fmt.Errorf("session %q has empty project", sessionID)

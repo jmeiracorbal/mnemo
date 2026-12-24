@@ -28,6 +28,9 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 	}
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
+		if err := requireActiveExecution(context.Background(), q, project, identity.Execution); err != nil {
+			return err
+		}
 		session, err := executionSessionPayload(q, project, sessionID)
 		if err != nil {
 			return err
@@ -73,10 +76,25 @@ func (s *Store) ApplyDurableEvent(event events.DurableEvent) error {
 	}
 
 	return s.withTx(func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		retired, err := q.ExecutionRetired(context.Background(), dbgen.ExecutionRetiredParams{
+			Project: event.Project, ExecutionKey: event.ExecutionKey,
+		})
+		if err != nil {
+			return err
+		}
+		if retired {
+			// A user-authorized retirement is a durable domain outcome.
+			// Record the discard before acknowledging the delivery, without
+			// resurrecting the project or altering prior processed outcomes.
+			_, err := q.InsertDiscardedEvent(context.Background(), dbgen.InsertDiscardedEventParams{
+				ID: event.ID, EventType: event.Type, Project: event.Project, ExecutionKey: event.ExecutionKey,
+			})
+			return err
+		}
 		if err := s.ensureProjectTx(tx, event.Project); err != nil {
 			return err
 		}
-		q := s.q.WithTx(tx)
 		changed, err := q.InsertProcessedEvent(context.Background(), dbgen.InsertProcessedEventParams{
 			ID: event.ID, EventType: event.Type, Project: event.Project, ExecutionKey: event.ExecutionKey,
 		})

@@ -2,7 +2,12 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -12,8 +17,6 @@ func canonicalExecutionSessionID(executionKey string) string {
 	return "execution-" + executionKey
 }
 
-// executionBindingProblems evaluates the same rules for diagnosis and repair.
-// All reads use the caller's transaction snapshot.
 func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol.ExecutionBindingProblem, error) {
 	rows, err := q.ListInvalidExecutionBindings(ctx)
 	if err != nil {
@@ -23,40 +26,57 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 	for _, row := range rows {
 		problem := protocol.ExecutionBindingProblem{
 			ProjectID: row.Project, ExecutionKey: row.ExecutionKey, SessionID: row.SessionID,
+			IntegrationTargets: []string{}, OrphanTags: []string{},
 		}
-		candidate := canonicalExecutionSessionID(row.ExecutionKey)
-		switch {
-		case candidate == row.SessionID:
-			problem.Reason = "canonical_session_invalid"
-		default:
-			_, err := q.GetProjectByID(ctx, row.Project)
-			if err == sql.ErrNoRows {
-				problem.Reason = "project_inactive"
-			} else if err != nil {
+		source, err := q.GetSessionPayload(ctx, row.SessionID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		// A live session in another project belongs to that project, not to
+		// this execution. Only already-deleted sessions with proven matching
+		// ownership can have their remaining live children resolved here.
+		if err == nil && source.Project == row.Project && source.IsDeleted != 0 {
+			problem.OrphanSession = true
+			problem.OrphanObservations, err = q.CountSessionObservations(ctx, row.SessionID)
+			if err != nil {
 				return nil, err
-			} else {
-				session, err := q.GetSessionPayload(ctx, candidate)
-				switch {
-				case err == sql.ErrNoRows:
-					problem.Reason = "canonical_session_missing"
-				case err != nil:
-					return nil, err
-				case session.Project != row.Project || session.IsDeleted != 0:
-					problem.Reason = "canonical_session_invalid"
-				default:
-					bound, err := q.ExecutionSessionBound(ctx, candidate)
-					if err != nil {
-						return nil, err
-					}
-					if bound {
-						problem.Reason = "canonical_session_already_bound"
-					} else {
-						problem.RepairSessionID = candidate
-						problem.Reason = "canonical_session_available"
-					}
-				}
+			}
+			problem.OrphanPrompts, err = q.CountOrphanPrompts(ctx, row.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			problem.OrphanTags, err = q.ListSessionTags(ctx, row.SessionID)
+			if err != nil {
+				return nil, err
 			}
 		}
+		candidate := canonicalExecutionSessionID(row.ExecutionKey)
+		_, err = q.GetProjectByID(ctx, row.Project)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			problem.Reason = "project_inactive"
+		case err != nil:
+			return nil, err
+		default:
+			problem.IntegrationTargets, err = q.ListIntegrationSessions(ctx, dbgen.ListIntegrationSessionsParams{
+				Project: row.Project, CanonicalID: candidate,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if slices.Contains(problem.IntegrationTargets, candidate) {
+				problem.Reason = "canonical_session_available"
+				problem.RepairSessionID = candidate
+			} else {
+				problem.Reason = "canonical_session_unavailable"
+			}
+		}
+		encoded, err := json.Marshal(problem)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(encoded)
+		problem.PlanToken = hex.EncodeToString(digest[:])
 		problems = append(problems, problem)
 	}
 	return problems, nil
@@ -72,11 +92,47 @@ func (s *Store) checkExecutionBindings(ctx context.Context) (protocol.ExecutionB
 	return protocol.ExecutionBindingsCheckOutput{Problems: problems}, err
 }
 
-// repairExecutionBindings is dispatched only as a durable command. Recompute
-// eligibility inside its transaction rather than trusting a diagnostic snapshot.
-// A closed canonical session is still a valid historical identity for delayed
-// events. Never create sessions, move observations, or edit the event ledger.
-func (s *Store) repairExecutionBindings(ctx context.Context) (protocol.ExecutionBindingsRepairOutput, error) {
+// Resolve only the association's proven orphaned children. The source session
+// already has a deletion marker; preserve it and historical resource identities.
+func resolveOrphanChildren(ctx context.Context, q *dbgen.Queries, problem protocol.ExecutionBindingProblem, target string, result *protocol.ExecutionBindingsRepairOutput) error {
+	if !problem.OrphanSession {
+		return nil
+	}
+	var err error
+	if target != "" {
+		result.Observations, err = q.MoveOrphanObservations(ctx, dbgen.MoveOrphanObservationsParams{
+			TargetID: target, SourceID: problem.SessionID,
+		})
+		if err != nil {
+			return err
+		}
+		result.Prompts, err = q.MoveOrphanPrompts(ctx, dbgen.MoveOrphanPromptsParams{
+			TargetID: target, SourceID: problem.SessionID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, tag := range problem.OrphanTags {
+			if err := q.InsertSessionTag(ctx, dbgen.InsertSessionTagParams{SessionID: target, Tag: tag}); err != nil {
+				return err
+			}
+		}
+	} else {
+		result.Observations, err = q.SoftDeleteOrphanObservations(ctx, problem.SessionID)
+		if err != nil {
+			return err
+		}
+		result.Prompts, err = q.SoftDeleteOrphanPrompts(ctx, problem.SessionID)
+		if err != nil {
+			return err
+		}
+	}
+	return q.DeleteSessionTags(ctx, problem.SessionID)
+}
+
+// The repair command recomputes the plan under the durable command's write
+// transaction. No stale diagnostic can authorize deleting or reassigning data.
+func (s *Store) repairExecutionBindings(ctx context.Context, input protocol.ExecutionBindingsRepairInput) (protocol.ExecutionBindingsRepairOutput, error) {
 	var result protocol.ExecutionBindingsRepairOutput
 	err := s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
@@ -84,19 +140,97 @@ func (s *Store) repairExecutionBindings(ctx context.Context) (protocol.Execution
 		if err != nil {
 			return err
 		}
-		for _, problem := range problems {
-			if problem.RepairSessionID == "" {
-				result.Remaining++
-				continue
+		if input.Action == "" {
+			if input != (protocol.ExecutionBindingsRepairInput{}) {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "automatic repair requires an empty input"}
 			}
-			if err := q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
-				Project: problem.ProjectID, ExecutionKey: problem.ExecutionKey, SessionID: problem.RepairSessionID,
-			}); err != nil {
-				return err
+			for _, problem := range problems {
+				// Moving children requires an explicit user decision, even
+				// when the canonical target is known.
+				if problem.RepairSessionID == "" || problem.OrphanSession {
+					continue
+				}
+				// Earlier repairs may have consumed an eligible target.
+				bound, err := q.ExecutionSessionBound(ctx, problem.RepairSessionID)
+				if err != nil {
+					return err
+				}
+				if bound {
+					continue
+				}
+				if err := q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+					Project: problem.ProjectID, ExecutionKey: problem.ExecutionKey, SessionID: problem.RepairSessionID,
+				}); err != nil {
+					return err
+				}
+				result.Repaired++
 			}
-			result.Repaired++
+		} else {
+			if input.Action != "integrate" && input.Action != "delete" {
+				return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "choose integrate or delete"}
+			}
+			var selected *protocol.ExecutionBindingProblem
+			for i := range problems {
+				if problems[i].ProjectID == input.ProjectID && problems[i].ExecutionKey == input.ExecutionKey {
+					selected = &problems[i]
+					break
+				}
+			}
+			if selected == nil || selected.PlanToken != input.PlanToken {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: "execution binding plan changed; diagnose again"}
+			}
+			problem := *selected
+			switch input.Action {
+			case "integrate":
+				if !slices.Contains(problem.IntegrationTargets, input.TargetSessionID) {
+					return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "select an eligible session in the same project"}
+				}
+				if err := resolveOrphanChildren(ctx, q, problem, input.TargetSessionID, &result); err != nil {
+					return err
+				}
+				if err := q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+					Project: problem.ProjectID, ExecutionKey: problem.ExecutionKey, SessionID: input.TargetSessionID,
+				}); err != nil {
+					return err
+				}
+				result.Repaired++
+			case "delete":
+				if input.TargetSessionID != "" {
+					return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "delete must not specify a target session"}
+				}
+				if err := resolveOrphanChildren(ctx, q, problem, "", &result); err != nil {
+					return err
+				}
+				if err := q.RetireExecution(ctx, dbgen.RetireExecutionParams{
+					Project: problem.ProjectID, ExecutionKey: problem.ExecutionKey,
+				}); err != nil {
+					return err
+				}
+				if _, err := q.DeleteExecutionBinding(ctx, dbgen.DeleteExecutionBindingParams{
+					Project: problem.ProjectID, ExecutionKey: problem.ExecutionKey,
+				}); err != nil {
+					return err
+				}
+				result.Retired++
+			}
 		}
+		remaining, err := q.ListInvalidExecutionBindings(ctx)
+		if err != nil {
+			return err
+		}
+		result.Remaining = len(remaining)
 		return nil
 	})
 	return result, err
+}
+
+func requireActiveExecution(ctx context.Context, q *dbgen.Queries, project, executionKey string) error {
+	retired, err := q.ExecutionRetired(ctx, dbgen.ExecutionRetiredParams{Project: project, ExecutionKey: executionKey})
+	if err != nil {
+		return err
+	}
+	if retired {
+		return &protocol.Error{Code: protocol.CodeConflict, Message: "execution has been explicitly retired"}
+	}
+	return nil
 }

@@ -234,11 +234,13 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		if err != nil { return nil, err }
 		result = checked
 	case protocol.OperationExecutionBindingsRepair:
-		var input map[string]json.RawMessage
-		if err := json.Unmarshal(request.Payload, &input); err != nil || input == nil || len(input) != 0 {
-			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "execution binding repair requires an empty object"}
+		var input *protocol.ExecutionBindingsRepairInput
+		decoder := json.NewDecoder(strings.NewReader(string(request.Payload)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input == nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid execution binding resolution"}
 		}
-		repaired, err := s.repairExecutionBindings(ctx)
+		repaired, err := s.repairExecutionBindings(ctx, *input)
 		if err != nil { return nil, err }
 		result = repaired
 	case protocol.OperationSessionBindExecution:

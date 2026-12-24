@@ -31,6 +31,13 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
    mnemo configuration for the affected agents. It also repairs invalid execution
    bindings only when an existing, unambiguous canonical session belongs to the
    same project and is not bound elsewhere. It is safe to run repeatedly.
+   For unresolved bindings, present the exact impact and eligible destinations
+   from `mnemo doctor --json`. Ask the user to integrate, delete, or cancel.
+   Never select a destination or confirm deletion for the user. After explicit
+   confirmation submit `mnemo doctor --fix --json --resolution='<JSON>'`, using
+   the reported `project_id`, `execution_key`, `plan_token`, the chosen `action`
+   (`integrate` or `delete`), and `target_session_id` only for integration.
+   A changed plan requires fresh diagnosis and confirmation.
 4. Run `mnemo doctor` again and report the final status to the user.
 5. If the MCP server or hooks changed, tell the user to restart the agent
    session so it loads them.
@@ -40,9 +47,12 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
 - Never edit `.claude.json`, `settings.json`, `config.toml`, `hooks.json` or
   plugin registries by hand to make mnemo work. Use `mnemo doctor --fix` or
   `mnemo setup refresh`.
-- Never edit SQLite, move observations between projects, invent a session identity,
-  or discard pending events to fix an execution binding. Report unresolved
-  associations and explain that automatic repair could not establish their identity.
+- Never edit SQLite, move observations between projects or invent a session
+  identity. A confirmed deletion retires the execution, removes its invalid
+  binding, soft-deletes proven orphaned children and records discards of pending
+  and future events. Valid sessions and memories in other projects remain intact.
+  Do not purge streams or force acknowledgments. Explain remaining unresolved
+  bindings and never claim that a cancelled or failed resolution succeeded.
 - Never create an alternative memory store while mnemo is broken. Report that
   persistent memory is unavailable and continue without it.
 - If `--fix` cannot finish (for example, the agent CLI it needs is not on
