@@ -1,10 +1,8 @@
 <p align="center">
   <a href="https://jmeiracorbal.github.io/mnemo/">
-    <img src="assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="920">
+    <img src="assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="620">
   </a>
 </p>
-
-<p align="center"><strong>One persistent memory across coding agents and applications.</strong></p>
 
 <p align="center">
   <a href="README.md">English</a> ·
@@ -35,7 +33,27 @@ mnemo init --agent=all
 mnemo doctor --agent=all --path=.
 ```
 
-Ask your agent to save a decision using `mem_save`, then recall it in a new session.
+## How it works
+
+```text
+Session 1 — Claude Code
+
+You: Use UUIDs for public identifiers, never database row IDs.
+
+Agent: I'll follow that convention.
+
+[Mnemo stores the project decision in the background.]
+
+Session 2 — Codex, same project
+
+You: Add an endpoint to retrieve a customer.
+
+Agent: I'll use the customer's UUID in the endpoint, following our previous decision.
+
+[Mnemo supplies the relevant memory. No manual save or search command is needed.]
+```
+
+Illustrative interaction with an enabled Mnemo integration.
 
 ## Documentation
 

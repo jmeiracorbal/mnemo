@@ -1,10 +1,8 @@
 <p align="center">
   <a href="https://jmeiracorbal.github.io/mnemo/">
-    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="920">
+    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="620">
   </a>
 </p>
-
-<p align="center"><strong>Una memoria persistente para agentes de programación y aplicaciones.</strong></p>
 
 <p align="center">
   <a href="../README.md">English</a> ·
@@ -35,7 +33,27 @@ mnemo init --agent=all
 mnemo doctor --agent=all --path=.
 ```
 
-Pide al agente que guarde una decisión mediante `mem_save` y que la recupere en una nueva sesión.
+## Cómo funciona
+
+```text
+Sesión 1 — Claude Code
+
+Tú: Usa UUID como identificadores públicos, nunca los identificadores internos de la base de datos.
+
+Agente: Seguiré esa convención.
+
+[Mnemo guarda la decisión del proyecto en segundo plano.]
+
+Sesión 2 — Codex, mismo proyecto
+
+Tú: Añade un endpoint para consultar un cliente.
+
+Agente: Usaré el UUID del cliente en el endpoint, siguiendo nuestra decisión anterior.
+
+[Mnemo proporciona la memoria relevante. No necesitas ejecutar comandos para guardar o buscar.]
+```
+
+Ejemplo ilustrativo con la integración de Mnemo activada.
 
 ## Documentación
 

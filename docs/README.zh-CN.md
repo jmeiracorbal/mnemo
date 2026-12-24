@@ -1,10 +1,8 @@
 <p align="center">
   <a href="https://jmeiracorbal.github.io/mnemo/">
-    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="920">
+    <img src="../assets/brand/mnemo-banner.png" alt="mnemo — persistent memory for AI coding agents" width="620">
   </a>
 </p>
-
-<p align="center"><strong>为编程代理和应用提供统一的持久记忆。</strong></p>
 
 <p align="center">
   <a href="../README.md">English</a> ·
@@ -35,7 +33,27 @@ mnemo init --agent=all
 mnemo doctor --agent=all --path=.
 ```
 
-让代理使用 `mem_save` 保存一项决策，再在新会话中检索该决策。
+## 工作原理
+
+```text
+会话 1 — Claude Code
+
+你： 对外标识符使用 UUID，不使用数据库内部行 ID。
+
+代理： 我会遵循这一约定。
+
+[Mnemo 在后台保存项目决策。]
+
+会话 2 — Codex，同一项目
+
+你： 添加一个查询客户的 API 端点。
+
+代理： 根据之前的决策，我会在端点中使用客户的 UUID。
+
+[Mnemo 提供相关记忆，无需手动执行保存或检索命令。]
+```
+
+以上为启用 Mnemo 集成后的示例交互。
 
 ## 文档
 
