@@ -4,6 +4,9 @@ import "time"
 
 // Typed session and tag contracts are independent of transport and SQLite.
 
+// SessionResolveInput carries explicit native identity, transport ownership,
+// or both. When both are present the controller resolves and binds the
+// execution within a single durable command.
 type SessionResolveInput struct {
 	ProjectID string `json:"project_id"`
 	Directory string `json:"directory"`

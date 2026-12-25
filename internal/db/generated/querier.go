@@ -10,6 +10,7 @@ import (
 )
 
 type Querier interface {
+	AttachMCPInstanceSession(ctx context.Context, arg AttachMCPInstanceSessionParams) error
 	BindExecutionSessionKey(ctx context.Context, arg BindExecutionSessionKeyParams) error
 	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
 	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error

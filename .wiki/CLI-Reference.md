@@ -14,6 +14,7 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 | List projects | `mnemo projects list` |
 | Inspect schemas | `mnemo extensions list` |
 | Inspect installation | `mnemo doctor --agent=all --path=.` |
+| Sign a hook tool call (used by agent hooks) | `mnemo credential --agent=AGENT` |
 | Controller status | `mnemo controller status --json` |
 | Transfer archive | `mnemo export FILE` / `mnemo import FILE` |
 | Check update | `mnemo update --check` |

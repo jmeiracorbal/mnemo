@@ -85,20 +85,29 @@ func eventFail(err error) {
 // reaches the controller over NATS.
 func eventValidateMarker(project, directory string) error {
 	root := eventGitRoot(directory)
+	id, err := markerProject(root)
+	if err != nil {
+		return err
+	}
+	if id != project {
+		return fmt.Errorf("project id mismatch — .mnemo has %q but --project is %q", id, project)
+	}
+	return nil
+}
+
+// markerProject returns the project id recorded in root's .mnemo marker.
+func markerProject(root string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(root, ".mnemo"))
 	if err != nil {
-		return fmt.Errorf("project not initialized at %s — run 'mnemo init' to activate persistent memory", root)
+		return "", fmt.Errorf("project not initialized at %s — run 'mnemo init' to activate persistent memory", root)
 	}
 	var m struct {
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(data, &m); err != nil || strings.TrimSpace(m.ID) == "" {
-		return fmt.Errorf("invalid .mnemo marker at %s — run 'mnemo init'", root)
+		return "", fmt.Errorf("invalid .mnemo marker at %s — run 'mnemo init'", root)
 	}
-	if m.ID != project {
-		return fmt.Errorf("project id mismatch — .mnemo has %q but --project is %q", m.ID, project)
-	}
-	return nil
+	return m.ID, nil
 }
 
 func eventGitRoot(dir string) string {

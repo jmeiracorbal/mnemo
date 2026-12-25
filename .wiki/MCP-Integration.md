@@ -21,6 +21,6 @@ The `agent` profile contains tools for coding-session memory workflows; `admin` 
 
 This is a usage grouping, not a second registry. Tool schemas describe required arguments.
 
-For writes, provide the canonical project ID and directory. Use `mem_current_project` to resolve identity. The runtime resolves native execution context and the controller creates and closes sessions; agents submit summaries, not explicit session start/end calls.
+For writes, provide the canonical project ID and directory. Use `mem_current_project` to resolve identity. The runtime extracts verified native execution context and submits a single durable session-resolution command. The controller atomically resolves the execution and transport ownership. One connection may own multiple sessions, and connection closure only closes its owned sessions. Session-associated tools are unavailable for configured agents without a verified carrier; other tools remain available. Agents submit summaries, not explicit session start/end calls.
 
 `mem_context(limit)` bounds recent observations, not the session or prompt sections. Omitted or non-positive integers use the configured maximum; a larger positive value is capped. `mem_update`, `mem_delete` and `mem_merge_tags` require a validated workspace. Exact and strict writes require explicit stable request IDs. See [Observation extensions](Observation-Extensions).

@@ -9,10 +9,15 @@ those integrations. Do not add a second registration path.
 
 - Project identity is only the `id` in `.mnemo`; never derive it from a path.
 - Every memory-writing MCP caller explicitly passes canonical `project` and
-  session-workspace `directory`. The MCP runtime creates and owns the session;
-  callers never pass, infer or generate a session identifier.
+  session-workspace `directory`. The controller resolves the execution and
+  transport ownership atomically from a verified carrier. Callers never pass,
+  infer or generate a Mnemo session identifier. One transport can own multiple
+  executions; a configured agent without a verified carrier cannot write
+  session-associated memory.
 - Equivalent events preserve identical memory semantics across supported
-  agents. Hooks may inject context, but must not create, close or write
+  agents. A platform without a verified carrier declares that capability gap and
+  does not register the affected tools; available tools keep identical
+  semantics. Hooks may inject context, but must not create, close or write
   sessions.
 - Schema changes require a new incremental migration and an updated
   `database/target_schema.sql`; never edit an existing migration.

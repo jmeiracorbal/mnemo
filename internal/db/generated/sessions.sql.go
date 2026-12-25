@@ -10,6 +10,23 @@ import (
 	"database/sql"
 )
 
+const attachMCPInstanceSession = `-- name: AttachMCPInstanceSession :exec
+UPDATE sessions
+SET mcp_instance_id = ?1, mcp_pid = ?2
+WHERE id = ?3 AND mcp_instance_id IS NULL AND ended_at IS NULL AND is_deleted = 0
+`
+
+type AttachMCPInstanceSessionParams struct {
+	McpInstanceID sql.NullString `json:"mcp_instance_id"`
+	McpPid        sql.NullInt64  `json:"mcp_pid"`
+	ID            string         `json:"id"`
+}
+
+func (q *Queries) AttachMCPInstanceSession(ctx context.Context, arg AttachMCPInstanceSessionParams) error {
+	_, err := q.db.ExecContext(ctx, attachMCPInstanceSession, arg.McpInstanceID, arg.McpPid, arg.ID)
+	return err
+}
+
 const closeMCPInstanceSessions = `-- name: CloseMCPInstanceSessions :exec
 UPDATE sessions
 SET ended_at = datetime('now')
@@ -100,11 +117,12 @@ func (q *Queries) EndSession(ctx context.Context, arg EndSessionParams) error {
 }
 
 const getOpenSessionByMCPInstance = `-- name: GetOpenSessionByMCPInstance :one
-SELECT id FROM sessions
-WHERE project = ?1
-  AND mcp_instance_id = ?2
-  AND ended_at IS NULL
-  AND is_deleted = 0
+SELECT sessions.id FROM sessions
+WHERE sessions.project = ?1
+  AND sessions.mcp_instance_id = ?2
+  AND sessions.ended_at IS NULL
+  AND sessions.is_deleted = 0
+  AND NOT EXISTS (SELECT 1 FROM execution_sessions e WHERE e.session_id = sessions.id)
 `
 
 type GetOpenSessionByMCPInstanceParams struct {
@@ -150,16 +168,17 @@ func (q *Queries) GetSession(ctx context.Context, id string) (GetSessionRow, err
 }
 
 const getSessionPayload = `-- name: GetSessionPayload :one
-SELECT project, directory, ended_at, summary, is_deleted, provenance_id FROM sessions WHERE id = ?
+SELECT project, directory, ended_at, summary, is_deleted, provenance_id, mcp_instance_id FROM sessions WHERE id = ?
 `
 
 type GetSessionPayloadRow struct {
-	Project      string         `json:"project"`
-	Directory    string         `json:"directory"`
-	EndedAt      sql.NullString `json:"ended_at"`
-	Summary      sql.NullString `json:"summary"`
-	IsDeleted    int64          `json:"is_deleted"`
-	ProvenanceID sql.NullInt64  `json:"provenance_id"`
+	Project       string         `json:"project"`
+	Directory     string         `json:"directory"`
+	EndedAt       sql.NullString `json:"ended_at"`
+	Summary       sql.NullString `json:"summary"`
+	IsDeleted     int64          `json:"is_deleted"`
+	ProvenanceID  sql.NullInt64  `json:"provenance_id"`
+	McpInstanceID sql.NullString `json:"mcp_instance_id"`
 }
 
 func (q *Queries) GetSessionPayload(ctx context.Context, id string) (GetSessionPayloadRow, error) {
@@ -172,6 +191,7 @@ func (q *Queries) GetSessionPayload(ctx context.Context, id string) (GetSessionP
 		&i.Summary,
 		&i.IsDeleted,
 		&i.ProvenanceID,
+		&i.McpInstanceID,
 	)
 	return i, err
 }

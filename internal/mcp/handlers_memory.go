@@ -74,7 +74,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 
 		suggestedTopicKey := suggestTopicKey(typ, title, content)
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
@@ -89,8 +89,11 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		}
 		truncated := writeMode != protocol.WriteExact && len(content) > limits.MaxObservationLength
 
-		input.SessionID = sessionID
+		input.SessionID = session.ID
 		input.Provenance = provenance
+		if _, supplied := args["request_id"]; !supplied {
+			requestID = session.requestID("mem_save")
+		}
 		ref, err := s.Create(ctx, requestID, input)
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save: " + err.Error()), nil
@@ -195,14 +198,14 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
 		provenance := mcpProvenance("mem_save_prompt")
 
-		err = s.CreatePrompt(ctx, uuid.NewString(), protocol.PromptCreateInput{
-			SessionID: sessionID, ProjectID: project, Content: content,
+		err = s.CreatePrompt(ctx, session.requestID("mem_save_prompt"), protocol.PromptCreateInput{
+			SessionID: session.ID, ProjectID: project, Content: content,
 			Provenance: provenance,
 		})
 		if err != nil {

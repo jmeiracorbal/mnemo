@@ -26,6 +26,16 @@ The operation catalog classifies each operation as query, command or event. The 
 
 The [catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operations.go) is exhaustive; the table is illustrative.
 
+## Session resolution
+
+`session.resolve` accepts native identity (`agent_id`, `native_id`), explicit
+transport identity (`instance_id`, `pid`), or both. Configured MCP adapters
+submit both identities in one durable command; the controller creates or
+resolves the session and its association atomically. Independent native
+executions sharing a connection remain separate. A missing native identity
+must not trigger transport-only resolution for a configured agent.
+The existing explicit binding operation is not part of routine MCP resolution.
+
 ## Requests and errors
 
 Requests carry a protocol version, operation, request ID where required, and typed payload. A response carries its version, correlation identity and either payload or a typed error. Strict creation, stale revisions and incompatible request-ID reuse produce machine-readable conflict reasons. Exact content writes reject incompatible input rather than silently transform it.

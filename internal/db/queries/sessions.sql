@@ -45,7 +45,7 @@ ORDER BY MAX(COALESCE(o.created_at, s.started_at)) DESC
 LIMIT sqlc.arg('result_limit');
 
 -- name: GetSessionPayload :one
-SELECT project, directory, ended_at, summary, is_deleted, provenance_id FROM sessions WHERE id = ?;
+SELECT project, directory, ended_at, summary, is_deleted, provenance_id, mcp_instance_id FROM sessions WHERE id = ?;
 
 -- name: ListSessionTags :many
 SELECT tag FROM session_tags WHERE session_id = ? AND is_deleted = 0 ORDER BY tag;
@@ -63,11 +63,17 @@ SET last_compact_at = datetime('now'), updated_at = datetime('now')
 WHERE id = ?;
 
 -- name: GetOpenSessionByMCPInstance :one
-SELECT id FROM sessions
-WHERE project = sqlc.arg('project')
-  AND mcp_instance_id = sqlc.arg('mcp_instance_id')
-  AND ended_at IS NULL
-  AND is_deleted = 0;
+SELECT sessions.id FROM sessions
+WHERE sessions.project = sqlc.arg('project')
+  AND sessions.mcp_instance_id = sqlc.arg('mcp_instance_id')
+  AND sessions.ended_at IS NULL
+  AND sessions.is_deleted = 0
+  AND NOT EXISTS (SELECT 1 FROM execution_sessions e WHERE e.session_id = sessions.id);
+
+-- name: AttachMCPInstanceSession :exec
+UPDATE sessions
+SET mcp_instance_id = sqlc.arg('mcp_instance_id'), mcp_pid = sqlc.arg('mcp_pid')
+WHERE id = sqlc.arg('id') AND mcp_instance_id IS NULL AND ended_at IS NULL AND is_deleted = 0;
 
 -- name: InsertMCPInstanceSession :exec
 INSERT INTO sessions (id, project, directory, mcp_pid, mcp_instance_id)

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -43,11 +41,49 @@ type HookAdapter interface {
 	ParseHook(payload []byte, project string) (Identity, error)
 }
 
-// ToolCallAdapter extracts an adapter's native execution identifier from MCP
-// tools/call metadata.
+// ToolCall is the agent-neutral view of a single inbound MCP invocation.
+// Adapters extract identity from their platform carrier. Carrier provenance
+// must be verified before an integration is released.
+type ToolCall struct {
+	Name      string
+	Metadata  map[string]any
+	Arguments map[string]any
+}
+
+// ToolCallAdapter extracts the native execution identity from an individual
+// MCP invocation. It must not infer identity from earlier invocations.
 type ToolCallAdapter interface {
 	Adapter
-	ParseToolCallMeta(meta map[string]any, project string) (Identity, error)
+	ParseToolCall(call ToolCall, project string) (Identity, error)
+}
+
+// HookToolCall is what an agent's pre-tool hook reports about one tool call:
+// the native execution identity, the tool being called and its arguments.
+type HookToolCall struct {
+	NativeID  string
+	Action    string
+	Workspace string
+	Arguments map[string]any
+}
+
+// CredentialAdapter is implemented by integrations whose runtime lets a hook
+// rewrite tool arguments, so the hook can attach a signed credential for the
+// native execution identity. Implementing it is what makes the installation's
+// request authentication key mandatory for the agent: its MCP server refuses
+// to start without the key, setup provisions it and doctor checks it. The adapter only translates its platform's hook
+// formats: signing and verification belong to the shared request
+// authentication, and an unsigned or invalid credential is never accepted.
+type CredentialAdapter interface {
+	Adapter
+	// CredentialArgument names the reserved argument that carries the credential.
+	CredentialArgument() string
+	// ParseToolCallHook interprets the platform's pre-tool hook payload.
+	ParseToolCallHook(payload []byte) (HookToolCall, error)
+	// CredentialHookResponse encodes the hook output that forwards the original
+	// arguments together with the credential.
+	CredentialHookResponse(call HookToolCall, credential string) ([]byte, error)
+	// DenyHookResponse encodes the hook output that rejects the call.
+	DenyHookResponse(reason string) []byte
 }
 
 // EnvironmentAdapter declares the process environment variable through which
@@ -55,25 +91,6 @@ type ToolCallAdapter interface {
 type EnvironmentAdapter interface {
 	Adapter
 	NativeIDEnvironmentVariable() string
-}
-
-// SideChannelAdapter reads the native execution identifier from a filesystem
-// side-channel written by the agent's hook before each MCP call arrives.
-type SideChannelAdapter interface {
-	Adapter
-	ReadNativeID(project string) (string, error)
-}
-
-// CursorSideChannelPath returns the canonical path where the Cursor
-// beforeSubmitPrompt hook writes conversation_id for the MCP server to read.
-func CursorSideChannelPath(project string) string {
-	return filepath.Join(os.TempDir(), "mnemo-cursor-"+project)
-}
-
-// OpenCodeSideChannelPath returns the canonical path where the OpenCode
-// session.created plugin event writes the session id for the MCP server to read.
-func OpenCodeSideChannelPath(project string) string {
-	return filepath.Join(os.TempDir(), "mnemo-opencode-"+project)
 }
 
 // BaseJSONAdapter provides a reusable base for agents whose hook payloads are

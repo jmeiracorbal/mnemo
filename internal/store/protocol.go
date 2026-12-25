@@ -200,20 +200,27 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id and directory are required"}
 			break
 		}
-		mcpIdentity := input.InstanceID != ""
+		mcpIdentity := strings.TrimSpace(input.InstanceID) != ""
 		nativeIdentity := input.AgentID != "" && input.NativeID != ""
-		if mcpIdentity == nativeIdentity {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "choose exactly one of instance_id or agent_id and native_id"}
+		if (input.AgentID == "") != (input.NativeID == "") || (input.InstanceID != "" && !mcpIdentity) ||
+			(!mcpIdentity && (!nativeIdentity || input.PID != 0)) {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session.resolve requires complete native identity, MCP instance identity, or both"}
 			break
 		}
 		var sessionID string
 		var err error
-		if mcpIdentity {
-			sessionID, err = s.ResolveMCPInstanceSession(input.ProjectID, input.Directory, input.InstanceID, input.PID)
-		} else {
+		if nativeIdentity {
 			var identity agents.Identity
 			identity, err = agents.NewIdentity(agents.Agent(input.AgentID), input.ProjectID, input.NativeID)
-			if err == nil { sessionID, err = s.ensureExecutionSession(identity, input.Directory) }
+			if err == nil {
+				if mcpIdentity {
+					sessionID, err = s.resolveMCPExecutionSession(identity, input.Directory, input.InstanceID, input.PID)
+				} else {
+					sessionID, err = s.ensureExecutionSession(identity, input.Directory)
+				}
+			}
+		} else {
+			sessionID, err = s.ResolveMCPInstanceSession(input.ProjectID, input.Directory, input.InstanceID, input.PID)
 		}
 		if err != nil { return nil, err }
 		result = protocol.SessionResolveOutput{SessionID: sessionID}

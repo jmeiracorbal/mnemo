@@ -17,7 +17,7 @@ Before any memory operation:
 4. Use that `id` as `project` in every mnemo tool call.
 5. Use the Git repository root (or current workspace) as `directory` in every mnemo write call — `mem_save`, `mem_session_summary`, `mem_save_prompt`, `mem_capture_passive`. The MCP server resolves the active session automatically from the project and directory; do not pass a `session_id`.
 
-If `.mnemo` is missing or invalid, tell the user to run `mnemo init` and stop the memory workflow. If mnemo tools are unavailable, report that integration is incomplete. Never create `MEMORY.md`, write into an agent's native memory directory, or use arbitrary text files as a fallback.
+If `.mnemo` is missing or invalid, tell the user to run `mnemo init` and stop the memory workflow. If session-associated tools are unavailable because the configured agent lacks a verified native execution identity, report that limitation and use only available recall or independent curation tools. Do not retry with a different identity or bypass the adapter. If mnemo tools are otherwise unavailable, report that integration is incomplete. Never create `MEMORY.md`, write into an agent's native memory directory, or use arbitrary text files as a fallback.
 
 ### Troubleshoot integration
 
@@ -93,7 +93,7 @@ Use:
 
 For an evolving topic, call `mem_suggest_topic_key` and reuse the returned key. Use `mem_update` only when correcting a known observation by its canonical `mnemo://<project-id>/observations/<sync-id>` reference; local SQLite IDs are not public. Do not save routine progress, guesses, or information already obvious from the code.
 
-When the user explicitly asks to remember something, always use `mem_save`.
+When the user explicitly asks to remember something, use `mem_save` if the integration supports session-associated writes. Otherwise report that saving is unavailable.
 
 ## 4. Capture delegated work
 
@@ -108,7 +108,7 @@ Omit the section only when no durable learning was produced. This supports passi
 
 ## 5. Close the session
 
-Before any response that signals completion or goodbye, call `mem_session_summary` with:
+If session-associated tools are available, before any response that signals completion or goodbye, call `mem_session_summary` with:
 
 ```markdown
 ## Goal

@@ -73,9 +73,9 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 	}
 
 	// ─── mem_save ───────────────────────────────────────────────────────
-	if shouldRegister("mem_save", allowlist) {
+	if runtime.supportsSessionWrites() && shouldRegister("mem_save", allowlist) {
 		srv.AddTool(
-			mcp.NewTool("mem_save",
+			runtime.sessionTool("mem_save",
 				mcp.WithTitleAnnotation("Save Memory"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
@@ -245,9 +245,9 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 	}
 
 	// ─── mem_save_prompt (deferred) ─────────────────────────────────────
-	if shouldRegister("mem_save_prompt", allowlist) {
+	if runtime.supportsSessionWrites() && shouldRegister("mem_save_prompt", allowlist) {
 		srv.AddTool(
-			mcp.NewTool("mem_save_prompt",
+			runtime.sessionTool("mem_save_prompt",
 				mcp.WithDescription(strings.TrimSpace(memSavePromptDescription)),
 				mcp.WithDeferLoading(true),
 				mcp.WithTitleAnnotation("Save User Prompt"),
@@ -487,9 +487,9 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 	}
 
 	// ─── mem_session_summary ────────────────────────────────────────────
-	if shouldRegister("mem_session_summary", allowlist) {
+	if runtime.supportsSessionWrites() && shouldRegister("mem_session_summary", allowlist) {
 		srv.AddTool(
-			mcp.NewTool("mem_session_summary",
+			runtime.sessionTool("mem_session_summary",
 				mcp.WithTitleAnnotation("Save Session Summary"),
 				mcp.WithReadOnlyHintAnnotation(false),
 				mcp.WithDestructiveHintAnnotation(false),
@@ -514,9 +514,9 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 	}
 
 	// ─── mem_capture_passive (deferred) ─────────────────────────────────
-	if shouldRegister("mem_capture_passive", allowlist) {
+	if runtime.supportsSessionWrites() && shouldRegister("mem_capture_passive", allowlist) {
 		srv.AddTool(
-			mcp.NewTool("mem_capture_passive",
+			runtime.sessionTool("mem_capture_passive",
 				mcp.WithDeferLoading(true),
 				mcp.WithTitleAnnotation("Capture Learnings"),
 				mcp.WithReadOnlyHintAnnotation(false),

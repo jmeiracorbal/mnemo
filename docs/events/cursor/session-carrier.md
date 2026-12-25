@@ -1,83 +1,88 @@
-# Cursor MCP session carrier
+# Cursor session credential
 
-## Status
+## Why a credential
 
-This is an empirical compatibility record, not an MCP-standard contract.
-Revalidate it after upgrading Cursor or when the Cursor adapter test fails.
+Cursor does not send a session or conversation identity to MCP servers. This
+was measured with a probe MCP server on 2026-09-16 and again on 2026-12-25:
+`initialize` and `tools/call` carried no identity, the MCP process environment
+had no session variable, and `tools/call` metadata held only `progressToken`
+(an integer unrelated to the hook's `tool_use_id`).
 
-## Capture
+Cursor does expose `conversation_id` in hook payloads. Mnemo does not correlate
+hooks and MCP calls through shared files or temporal ordering, because
+overlapping conversations make that ambiguous. Instead the hook attaches the
+identity to the call itself, and the MCP server accepts it only if it is signed.
 
-- **Date:** 2026-09-16
-- **Client:** Cursor 1.0.0 (MCP protocol version `2025-11-25`)
-- **Method:** local probe MCP recording the inbound `initialize` request and
-  `tools/call` requests from the MCP child process environment.
-- **Result:** Cursor does not supply a session or conversation identity in the
-  MCP `initialize` handshake, in the MCP child process environment, or in any
-  `tools/call` request metadata.
+## Flow
 
-```json
-{
-  "method": "initialize",
-  "params": {
-    "protocolVersion": "2025-11-25",
-    "capabilities": { "elicitation": { "form": {} } },
-    "clientInfo": { "name": "Cursor", "version": "1.0.0" }
-  }
-}
-```
+1. `mnemo setup refresh` (or `mnemo doctor --fix`) creates
+   `~/.mnemo/request-auth.key` (mode 0600, random 32 bytes) if absent and
+   installs a `preToolUse` hook with `failClosed: true`, matching only
+   `MCP:mem_save`, `mem_save_prompt`, `mem_session_summary` and
+   `mem_capture_passive`. An existing key is never rotated.
+2. For each matching call the hook runs `mnemo credential --agent=cursor`. The
+   Cursor adapter parses the payload; the command resolves the project from
+   the `.mnemo` marker at the workspace root, signs the call and the adapter
+   formats the response: `updated_input` with the original arguments and
+   `_mnemo_credential`.
+3. The MCP server (`MNEMO_AGENT=cursor`) loads the key at startup, verifies the
+   credential against the exact agent, project, tool and arguments, then derives
+   the identity with the adapter and sends `session.resolve`.
 
-No `_meta`, no `conversation_id`, no `session_id`. MCP child process environment
-contained only `MNEMO_PROBE_*` variables — nothing Cursor-session-specific.
+The credential binds agent, project, native ID, tool, a digest of the
+arguments, a timestamp (30 s window) and a one-time nonce. A value supplied by
+the model is overwritten by the hook, and a forged or reused one is rejected.
 
-`tools/call` requests equally carried no `_meta` session field.
+## What this does and does not protect
 
-## Side-channel carrier
+An adapter that implements `CredentialAdapter` makes the key mandatory for its
+agent: the MCP server refuses to start without it, setup provisions it and
+`doctor` checks it. Those components contain no agent-specific logic.
 
-Cursor does supply `conversation_id` in the `beforeSubmitPrompt` hook's stdin
-JSON payload. This hook fires before every prompt submission, which guarantees
-the value is written before any MCP tool call for that turn arrives.
+## Trust model
 
-```json
-{
-  "conversation_id": "...",
-  "generation_id": "...",
-  "prompt": "...",
-  "workspace_roots": ["..."],
-  "transcript_path": null,
-  "hook_event_name": "beforeSubmitPrompt"
-}
-```
+Mnemo is a local application that runs with the user's permissions. The
+credential guarantees the integrity of MCP requests within that trust model:
+an identity cannot be invented or altered by the model. It does not isolate
+Mnemo from processes with the same privileges. `mnemo credential` signs
+whatever hook payload it receives, so a process that can run it, or read the
+key, can sign a fabricated identity. Separating privileges is out of scope.
 
-`session_id` (carried by `sessionStart` / `sessionEnd` hook events) is
-documented by Cursor as equivalent to `conversation_id`.
+## Replay
 
-## Adapter contract
+Each MCP process remembers the nonces it has accepted, so a credential is
+single-use per process. Two processes could both accept one credential within
+its 30 s window. Writes therefore take their idempotency key from the verified
+nonce and the operation (`mem_save`, `mem_save_prompt`, `mem_session_summary`,
+`mem_capture_passive`), never from the token text, so a replay reaches the
+controller with the same key and creates no second memory. `session.resolve`
+keeps a fresh key: resolving is idempotent and must not skip transport
+ownership. A `request_id` supplied explicitly to `mem_save` is used as given.
 
-mnemo reads `conversation_id` from a filesystem side-channel written by the
-`beforeSubmitPrompt` hook. The canonical path is:
+Known limitation: resolving the session and writing are separate controller
+commands. If the first process closed and a second one replays the credential,
+the write is rejected (`request_id_reuse`) but the second process has already
+resolved a successor session, which stays empty and open until that process
+closes. Removing it needs resolution and write in one controller transaction,
+a separate architectural decision. The controller integration test checks
+that replay does not duplicate memory or move the original observation;
+the successor's remaining open is not a required behavior.
 
-```
-${TMPDIR:-/tmp}/mnemo-cursor-<project-id>
-```
+It protects against a model that invents or copies an identity, a prompt
+injection that does the same, and a hook that does not run (the call is then
+rejected, not accepted unsigned).
 
-where `<project-id>` is the UUID from the project's `.mnemo` file.
+## Measured behavior
 
-The hook writes the value with `printf '%s'` before the prompt is submitted; the
-MCP runtime reads it on each memory-writing tool call via `SideChannelAdapterFor`
-and passes it to the controller as `agent + native_id`. The controller derives
-the execution key deterministically — the MCP process never computes or submits
-it directly.
+- `cursor-agent` 2026.09.28 delivers the hook's `updated_input` to the MCP
+  server and overwrites a model-supplied value; without the hook, a supplied
+  value passes through, which is why an unsigned value is never accepted.
+- The IDE's handling of `updated_input`, overlapping conversations and
+  compaction has not been verified. Revalidate after upgrading Cursor.
 
-A missing or empty side-channel file is an input error and must not be replaced
-with a PID, path, MCP instance ID, or recent session.
+## Operations
 
-## Session lifecycle
-
-Session open and close are both owned by the MCP stdio connection, not by hooks:
-
-- **Open:** first memory-writing tool call triggers `BindExecutionSession`,
-  linking the `conversation_id`-derived execution key to the MCP instance session.
-- **Close:** Cursor closing the MCP stdio connection triggers
-  `CloseMCPInstanceSessions`.
-
-The Cursor `stop` hook is intentionally a no-op for session lifecycle.
+- Missing or unsafe key: the Cursor MCP server refuses to start and
+  `mnemo doctor` reports it; `mnemo doctor --fix` recreates a missing key.
+- Replacing the key invalidates only in-flight credentials.
+- Uninstalling the Cursor integration leaves the key, as it is shared.

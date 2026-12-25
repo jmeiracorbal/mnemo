@@ -228,6 +228,9 @@ type Controller struct {
 	requests chan LifecycleRequest
 	runtimeState ControllerState
 	recoveryTargets map[string]uint64
+	// failingCommands holds IDs already reported as retrying, so a stuck
+	// command is logged once per controller process.
+	failingCommands sync.Map
 }
 
 func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
@@ -322,17 +325,28 @@ func (c *Controller) validatePendingTransportIdentities() error {
 			// pending counter, before handing messages to go-events.
 			from = consumer.AckFloor.Stream + 1
 		}
-		for seq := from; seq <= stream.State.LastSeq; seq++ {
-			message, err := c.js.GetMsg(durable.stream, seq)
-			if errors.Is(err, nats.ErrMsgNotFound) {
-				continue
-			}
-			if err != nil {
-				return fmt.Errorf("inspect pending message in %s: %w", durable.stream, err)
-			}
-			if message.Header.Get("Nats-Msg-Id") == "" {
-				return fmt.Errorf("invalid durable transport identity: stream %s contains unacknowledged messages without Nats-Msg-Id", durable.stream)
-			}
+		if err := validateTransportIdentities(context.Background(), c.js, durable.stream, from, stream.State.LastSeq); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateTransportIdentities inspects retained deliveries without changing them.
+func validateTransportIdentities(ctx context.Context, js nats.JetStreamContext, stream string, from, last uint64) error {
+	for seq := from; seq <= last; seq++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		message, err := js.GetMsg(stream, seq, nats.Context(ctx))
+		if errors.Is(err, nats.ErrMsgNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect pending message in %s: %w", stream, err)
+		}
+		if message.Header.Get("Nats-Msg-Id") == "" {
+			return fmt.Errorf("invalid durable transport identity: stream %s contains unacknowledged messages without Nats-Msg-Id", stream)
 		}
 	}
 	return nil
@@ -341,12 +355,6 @@ func (c *Controller) validatePendingTransportIdentities() error {
 func (c *Controller) Run(ctx context.Context) error {
 	if err := c.validatePendingTransportIdentities(); err != nil {
 		return err
-	}
-	if _, err := c.nc.Subscribe(rpcSubject, c.handleRPC); err != nil {
-		return fmt.Errorf("subscribe controller RPC: %w", err)
-	}
-	if err := c.nc.Flush(); err != nil {
-		return fmt.Errorf("flush controller RPC subscription: %w", err)
 	}
 	transportErrors := make(chan error, 1)
 	onTransportError := transportErrorReporter(ctx, transportErrors)
@@ -396,6 +404,11 @@ func (c *Controller) Run(ctx context.Context) error {
 	generation := c.runtimeState.Generation
 	if _, err := c.nc.Subscribe(lifecycleSubject, func(msg *nats.Msg) { c.handleLifecycleRequest(ctx, generation, msg) }); err != nil {
 		return fmt.Errorf("subscribe controller lifecycle: %w", err)
+	}
+	// Public health is available only after both durable subscriptions and
+	// lifecycle handling are installed, even while backlog recovery is fenced.
+	if _, err := c.nc.Subscribe(rpcSubject, c.handleRPC); err != nil {
+		return fmt.Errorf("subscribe controller RPC: %w", err)
 	}
 	if err := c.nc.Flush(); err != nil { return err }
 	close(c.ready)
@@ -475,9 +488,15 @@ func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) e
 	}
 	raw, err := c.store.ApplyCommand(command.ID, command.Payload)
 	if err != nil {
-		// A failed transaction has no recorded outcome. Keep the delivery durable.
+		// A failed transaction has no recorded outcome. Keep the delivery durable,
+		// but say so once: retryable failures are not reported as transport
+		// errors, and a command that never completes blocks upgrades.
+		if _, reported := c.failingCommands.LoadOrStore(command.ID, struct{}{}); !reported {
+			_, _ = fmt.Fprintf(os.Stderr, "mnemo controller: durable command %s failed and will be retried: %v\n", command.ID, err)
+		}
 		return fmt.Errorf("%w: %v", errRetryableDelivery, err)
 	}
+	c.failingCommands.Delete(command.ID)
 	c.replyTo(command.Reply, raw)
 	return nil
 }
@@ -544,57 +563,10 @@ func (c *Controller) Close() {
 func (c *Controller) LocalAddress() net.Addr { return c.server.Addr() }
 
 
-// WaitUpgradeReady gives in-flight saves time to finish before an upgrade.
-// Both durable consumers must remain drained for the full quiet period.
-// A timeout leaves the old controller running; no messages are discarded.
-func WaitUpgradeReady(ctx context.Context, cfg Config, quietPeriod time.Duration) error {
-	if quietPeriod <= 0 {
-		return fmt.Errorf("upgrade quiet period must be positive")
-	}
-	const pollInterval = 200 * time.Millisecond
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	var quietSince time.Time
-	var lastPending error
-	for {
-		if err := ctx.Err(); err != nil {
-			if lastPending != nil {
-				return fmt.Errorf("upgrade blocked: pending saves did not finish within the grace period: %v: %w", lastPending, err)
-			}
-			return fmt.Errorf("upgrade grace period ended: %w", err)
-		}
-		err := CheckUpgradeReady(ctx, cfg)
-		switch {
-		case err == nil:
-			lastPending = nil
-			if quietSince.IsZero() {
-				quietSince = time.Now()
-			}
-			if time.Since(quietSince) >= quietPeriod {
-				return nil
-			}
-		case errors.Is(err, errUpgradePending):
-			quietSince = time.Time{}
-			lastPending = err
-		default:
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			if lastPending != nil {
-				return fmt.Errorf("upgrade blocked: pending saves did not finish within the grace period: %v: %w", lastPending, ctx.Err())
-			}
-			return fmt.Errorf("upgrade grace period ended: %w", ctx.Err())
-		case <-ticker.C:
-		}
-	}
-}
-
-var errUpgradePending = errors.New("pending durable deliveries")
-
 // CheckUpgradeReady inspects the running, pre-upgrade controller without
 // altering stream, consumer, or message state. The installer calls it before
-// replacing the binary. Both event and command streams must be fully drained.
+// replacing the binary. Pending deliveries are not active writers: they
+// remain in JetStream across the fenced stop, snapshot and restart.
 func CheckUpgradeReady(ctx context.Context, cfg Config) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -620,6 +592,10 @@ func CheckUpgradeReady(ctx context.Context, cfg Config) error {
 		if err != nil {
 			return fmt.Errorf("inspect existing stream %s: %w", durable.stream, err)
 		}
+		if stream.Config.Storage != nats.FileStorage || stream.Config.Retention != nats.LimitsPolicy ||
+			len(stream.Config.Subjects) != 1 || stream.Config.Subjects[0] != durable.subject {
+			return fmt.Errorf("upgrade blocked: stream %s has an incompatible durable configuration", durable.stream)
+		}
 		consumer, err := js.ConsumerInfo(durable.stream, durable.consumer, nats.Context(ctx))
 		if errors.Is(err, nats.ErrConsumerNotFound) {
 			if stream.State.Msgs != 0 {
@@ -633,15 +609,10 @@ func CheckUpgradeReady(ctx context.Context, cfg Config) error {
 		if consumer.Config.FilterSubject != durable.subject || consumer.Config.AckPolicy != nats.AckExplicitPolicy || consumer.Config.DeliverSubject != "" {
 			return fmt.Errorf("upgrade blocked: durable %s has an incompatible configuration", durable.consumer)
 		}
-		// JetStream's NumPending can lag immediately after a publish. The
-		// consumer covers the entire stream, so every sequence past the ACK
-		// floor is still in flight even if its pending counters read zero.
-		// Never upgrade while an unacknowledged message could be dropped.
-		behindAckFloor := stream.State.LastSeq > consumer.AckFloor.Stream
-		if consumer.NumPending != 0 || consumer.NumAckPending != 0 || behindAckFloor {
-			return fmt.Errorf("upgrade blocked: %w: durable %s has %d pending and %d awaiting acknowledgment (last sequence %d, ACK floor %d)",
-				errUpgradePending, durable.consumer, consumer.NumPending, consumer.NumAckPending,
-				stream.State.LastSeq, consumer.AckFloor.Stream)
+		// Validate the retained range from the ACK floor, not the eventually
+		// consistent pending counters. Do not ACK, purge or reset the consumer.
+		if err := validateTransportIdentities(ctx, js, durable.stream, consumer.AckFloor.Stream+1, stream.State.LastSeq); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -662,9 +633,11 @@ func CheckHealth(ctx context.Context, cfg Config) error {
 }
 
 
-// VerifyUpgrade proves that the controller can execute a durable mnemo/1
-// command, read SQLite and acknowledge a real JetStream event. This is run by
-// the installer automatically after the service restart, not by the user.
+// VerifyUpgrade checks the restarted controller. During a release transaction
+// its read-only health endpoint proves SQLite readiness and subscription
+// startup; retained deliveries are checked without acknowledging user work.
+// Outside maintenance (fresh installation), also exercise a real durable
+// command and event.
 func VerifyUpgrade(ctx context.Context, cfg Config) error {
 	// During upgrade maintenance only read-only protocol health is safe. At
 	// normal startup also verify the durable command stream using a no-op
@@ -697,6 +670,16 @@ func VerifyUpgrade(ctx context.Context, cfg Config) error {
 	}
 	if response.Error != nil {
 		return fmt.Errorf("controller did not confirm SQLite readiness: %w", response.Error)
+	}
+	if UpgradeMaintenance(cfg) {
+		var health protocol.HealthOutput
+		if err := json.Unmarshal(response.Payload, &health); err != nil || !health.Ready {
+			return fmt.Errorf("controller did not confirm read-only health")
+		}
+		// The ACK floor cannot advance past intentionally fenced user events.
+		// Health is exposed after subscription setup; inspecting the durables
+		// is sufficient here without publishing another probe into the queue.
+		return CheckUpgradeReady(ctx, cfg)
 	}
 
 	probe, err := NewEvent(EventHealthProbe, "_mnemo_upgrade_probe", "upgrade", struct{}{})
