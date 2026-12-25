@@ -19,10 +19,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -35,7 +35,32 @@ type Runtime struct {
 	instanceID string
 	pid        int
 	agent      agents.Agent
-	mu         sync.Mutex
+	verifier   *requestauth.Verifier
+}
+
+// RuntimeOption configures a Runtime before its tools are registered.
+type RuntimeOption func(*Runtime) error
+
+// WithRequestAuth loads the installation's request authentication key from
+// dataDir. Only agents whose adapter is a CredentialAdapter need it; for them a
+// missing or unsafe key stops startup instead of weakening the check. Other
+// agents are unaffected.
+func WithRequestAuth(dataDir string) RuntimeOption {
+	return func(r *Runtime) error {
+		if _, ok := agents.CredentialAdapterFor(r.agent); !ok {
+			return nil
+		}
+		key, err := requestauth.LoadKey(dataDir)
+		if err != nil {
+			return err
+		}
+		verifier, err := requestauth.NewVerifier(key, requestauth.DefaultWindow)
+		if err != nil {
+			return err
+		}
+		r.verifier = verifier
+		return nil
+	}
 }
 
 // NewServer creates an MCP server with ALL tools registered.
@@ -53,7 +78,7 @@ func NewServerWithTools(s MemoryBackend, version string, allowlist map[string]bo
 
 // NewServerWithRuntime creates an MCP server and the runtime that owns its
 // sessions. Call Close after the stdio transport terminates.
-func NewServerWithRuntime(s MemoryBackend, version string, allowlist map[string]bool) (*server.MCPServer, *Runtime, error) {
+func NewServerWithRuntime(s MemoryBackend, version string, allowlist map[string]bool, opts ...RuntimeOption) (*server.MCPServer, *Runtime, error) {
 	if strings.TrimSpace(version) == "" {
 		return nil, nil, fmt.Errorf("mcp server version is required")
 	}
@@ -64,6 +89,14 @@ func NewServerWithRuntime(s MemoryBackend, version string, allowlist map[string]
 		}
 	}
 	runtime := &Runtime{instanceID: uuid.NewString(), pid: os.Getpid(), agent: agent}
+	for _, opt := range opts {
+		if err := opt(runtime); err != nil {
+			return nil, nil, fmt.Errorf("request authentication: %w", err)
+		}
+	}
+	if _, ok := agents.CredentialAdapterFor(agent); ok && runtime.verifier == nil {
+		return nil, nil, fmt.Errorf("%s requires request authentication to be configured", agent)
+	}
 
 	srv := server.NewMCPServer(
 		"mnemo",
@@ -82,63 +115,131 @@ func (r *Runtime) Close(s MemoryBackend) error {
 	return s.CloseSession(context.Background(), uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
 }
 
-func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req mcp.CallToolRequest) (string, error) {
-	identity, bindExecution, err := r.executionIdentity(project, req)
+func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req mcp.CallToolRequest) (resolvedSession, error) {
+	identity, native, nonce, err := r.executionIdentity(project, req)
 	if err != nil {
-		return "", err
+		return resolvedSession{}, err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sessionID, err := s.ResolveSession(context.Background(), uuid.NewString(), protocol.SessionResolveInput{
+	input := protocol.SessionResolveInput{
 		ProjectID: project, Directory: directory, InstanceID: r.instanceID, PID: r.pid,
-	})
+	}
+	if native {
+		input.AgentID = string(identity.Agent)
+		input.NativeID = identity.NativeID
+	}
+	// The controller resolves the session and its binding in one command.
+	id, err := s.ResolveSession(context.Background(), uuid.NewString(), input)
 	if err != nil {
-		return "", err
+		return resolvedSession{}, err
 	}
-	if !bindExecution {
-		return sessionID, nil
-	}
-	if err := s.BindExecutionSession(context.Background(), uuid.NewString(), protocol.SessionBindExecutionInput{
-		ProjectID: project, AgentID: string(identity.Agent), NativeID: identity.NativeID, SessionID: sessionID,
-	}); err != nil {
-		return "", err
-	}
-	return sessionID, nil
+	return resolvedSession{ID: id, nonce: nonce}, nil
 }
 
-func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (agents.Identity, bool, error) {
+// supportsSessionWrites is a transport capability, not a platform exception.
+func (r *Runtime) supportsSessionWrites() bool {
+	if r.agent == "" {
+		return true // explicitly transport-scoped MCP client
+	}
+	_, perCall := agents.ToolCallAdapterFor(r.agent)
+	_, credential := agents.CredentialAdapterFor(r.agent)
+	_, environment := agents.EnvironmentAdapterFor(r.agent)
+	return perCall || credential || environment
+}
+
+// verifiedIdentity accepts a native identity only when the hook's signed
+// credential matches this exact call: agent, project, tool and arguments.
+func (r *Runtime) verifiedIdentity(adapter agents.CredentialAdapter, project string, req mcp.CallToolRequest) (agents.Identity, string, error) {
+	if r.verifier == nil {
+		return agents.Identity{}, "", fmt.Errorf("%s requires request authentication to be configured", r.agent)
+	}
+	argument := adapter.CredentialArgument()
+	arguments := req.GetArguments()
+	credential, ok := arguments[argument].(string)
+	if !ok || credential == "" {
+		return agents.Identity{}, "", fmt.Errorf("%s tool call has no credential from its hook; session-associated writes require it", r.agent)
+	}
+	claims, err := r.verifier.Verify(credential, requestauth.Request{
+		Agent: string(r.agent), Project: project, Action: req.Params.Name,
+		Arguments: arguments, Omit: []string{argument},
+	})
+	if err != nil {
+		return agents.Identity{}, "", fmt.Errorf("%s credential rejected: %w", r.agent, err)
+	}
+	identity, err := adapter.Identity(project, claims.Subject)
+	if err != nil {
+		return agents.Identity{}, "", err
+	}
+	return identity, claims.Nonce, nil
+}
+
+// sessionTool exposes only the identity argument declared by the selected
+// adapter. Other tool schemas and agents are unchanged.
+func (r *Runtime) sessionTool(name string, opts ...mcp.ToolOption) mcp.Tool {
+	if adapter, ok := agents.CredentialAdapterFor(r.agent); ok {
+		opts = append(opts, mcp.WithString(adapter.CredentialArgument(),
+			mcp.Description("Reserved for the agent runtime hook; never supply a value.")))
+	}
+	return mcp.NewTool(name, opts...)
+}
+
+// executionIdentity returns the native identity of the call, whether the agent
+// supplies one, and, for authenticated calls, the verified request nonce.
+func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (agents.Identity, bool, string, error) {
+	if adapter, ok := agents.CredentialAdapterFor(r.agent); ok {
+		identity, nonce, err := r.verifiedIdentity(adapter, project, req)
+		return identity, true, nonce, err
+	}
 	if adapter, ok := agents.ToolCallAdapterFor(r.agent); ok {
-		if req.Params.Meta == nil {
-			return agents.Identity{}, true, fmt.Errorf("%s tools/call metadata is required", r.agent)
+		call := agents.ToolCall{
+			Name:      req.Params.Name,
+			Arguments: req.GetArguments(),
 		}
-		identity, err := adapter.ParseToolCallMeta(req.Params.Meta.AdditionalFields, project)
+		if req.Params.Meta != nil {
+			call.Metadata = req.Params.Meta.AdditionalFields
+		}
+		identity, err := adapter.ParseToolCall(call, project)
 		if err != nil {
-			return agents.Identity{}, true, err
+			return agents.Identity{}, true, "", err
 		}
-		return identity, true, nil
+		return identity, true, "", nil
 	}
 	if adapter, ok := agents.EnvironmentAdapterFor(r.agent); ok {
 		variable := adapter.NativeIDEnvironmentVariable()
 		nativeID := strings.TrimSpace(os.Getenv(variable))
 		if nativeID == "" {
-			return agents.Identity{}, true, fmt.Errorf("%s requires %s", r.agent, variable)
+			return agents.Identity{}, true, "", fmt.Errorf("%s requires %s", r.agent, variable)
 		}
 		identity, err := adapter.Identity(project, nativeID)
 		if err != nil {
-			return agents.Identity{}, true, err
+			return agents.Identity{}, true, "", err
 		}
-		return identity, true, nil
+		return identity, true, "", nil
 	}
-	if adapter, ok := agents.SideChannelAdapterFor(r.agent); ok {
-		nativeID, err := adapter.ReadNativeID(project)
-		if err != nil {
-			return agents.Identity{}, true, err
-		}
-		identity, err := adapter.Identity(project, nativeID)
-		if err != nil {
-			return agents.Identity{}, true, err
-		}
-		return identity, true, nil
+	if r.agent != "" {
+		return agents.Identity{}, true, "", fmt.Errorf("%s has no verified MCP execution identity carrier; session-associated writes are unavailable", r.agent)
 	}
-	return agents.Identity{}, false, nil
+	// Unclassified, explicitly configured MCP clients use the transport
+	// session contract. A known agent never falls back to this identity.
+	return agents.Identity{}, false, "", nil
+}
+
+// requestIDNamespace scopes the identifiers derived from authenticated requests.
+var requestIDNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("mnemo.requestauth.v1"))
+
+// resolvedSession is a session resolved for one authenticated tool call.
+type resolvedSession struct {
+	ID    string
+	nonce string
+}
+
+// requestID returns the idempotency key of one of the call's writes. When the
+// call was authenticated it derives from the verified nonce and the
+// operation, so a replay of the same credential in another MCP process reaches
+// the controller with the same key and has no second effect. Agents that do
+// not authenticate their calls have no nonce and keep a fresh random key.
+func (s resolvedSession) requestID(operation string) string {
+	if s.nonce == "" {
+		return uuid.NewString()
+	}
+	return uuid.NewSHA1(requestIDNamespace, []byte(s.nonce+"\x00"+operation)).String()
 }

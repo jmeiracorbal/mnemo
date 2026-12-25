@@ -41,7 +41,7 @@ func runMCP() {
 	}
 
 	allowlist := mcpserver.ResolveTools(tools)
-	srv, runtime, err := mcpserver.NewServerWithRuntime(backend, version, allowlist)
+	srv, runtime, err := mcpserver.NewServerWithRuntime(backend, version, allowlist, mcpserver.WithRequestAuth(storeConfig.DataDir))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo: mcp server: %v\n", err)
 		os.Exit(1)

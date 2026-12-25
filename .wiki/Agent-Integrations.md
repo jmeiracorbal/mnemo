@@ -4,11 +4,11 @@
 |---|---|---|
 | Claude Code | MCP | Session hooks |
 | Codex | MCP | Session hooks |
-| Cursor | MCP | Prompt hook |
-| OpenCode | MCP | Agent extension events |
+| Cursor | MCP; signed per-call credential from a `preToolUse` hook | Prompt context; session writes verified by `internal/requestauth` |
+| OpenCode | MCP (verified native metadata in v2.6.7) | Agent extension events |
 | Pi | Native tools | Native extension |
 
-The installer configures global instructions, tool registration, hooks and skills through the Mnemo binary. Project activation is explicit. Agent-native identifiers remain native; the controller owns the corresponding Mnemo session.
+The installer configures global instructions, tool registration, hooks and skills through the Mnemo binary. Project activation is explicit. Agent-native identifiers remain native; the controller owns the corresponding Mnemo session. A configured agent must supply an unambiguous per-call or inherited identity for session-associated writes. The Cursor candidate carrier in this branch requires local transport and provenance validation before merge. No temporary file or hook ordering substitutes for identity.
 
 
 ```bash

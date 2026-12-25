@@ -3,7 +3,6 @@ package mnemo_opencode
 
 import (
 	"errors"
-	"os"
 	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
@@ -12,16 +11,13 @@ import (
 
 type openCodeAdapter struct{ agents.BaseDirectAdapter }
 
-func (a openCodeAdapter) ReadNativeID(project string) (string, error) {
-	data, err := os.ReadFile(agents.OpenCodeSideChannelPath(project))
-	if err != nil {
-		return "", errors.New("opencode side-channel: " + err.Error())
+// ParseToolCall uses the per-request carrier implemented by OpenCode.
+func (a openCodeAdapter) ParseToolCall(call agents.ToolCall, project string) (agents.Identity, error) {
+	nativeID, ok := call.Metadata["ai.opencode/sessionID"].(string)
+	if !ok || strings.TrimSpace(nativeID) == "" {
+		return agents.Identity{}, errors.New("opencode tools/call metadata requires ai.opencode/sessionID")
 	}
-	id := strings.TrimSpace(string(data))
-	if id == "" {
-		return "", errors.New("opencode side-channel: empty session_id")
-	}
-	return id, nil
+	return a.Identity(project, nativeID)
 }
 
 func init() {

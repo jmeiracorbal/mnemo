@@ -340,30 +340,70 @@ func TestCursorCheckRuntimeValidatesHookCommands(t *testing.T) {
 	}
 }
 
-func TestCursorCheckRuntimeRequiresSessionProtocol(t *testing.T) {
-	for _, tc := range []struct {
-		agent        string
-		protocolPath string
-	}{
-		{
-			agent:        "cursor",
-			protocolPath: filepath.Join(".cursor", "hooks", "session-start-protocol.md"),
-		},
-	} {
-		t.Run(tc.agent, func(t *testing.T) {
-			home := t.TempDir()
-			if _, err := Refresh(home, "/bin/mnemo", tc.agent); err != nil {
-				t.Fatalf("refresh %s: %v", tc.agent, err)
-			}
-			if err := os.Remove(filepath.Join(home, tc.protocolPath)); err != nil {
-				t.Fatalf("remove protocol fixture: %v", err)
-			}
+func TestCursorRefreshRemovesObsoleteSessionProtocol(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".cursor", "hooks", "session-start-protocol.md")
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, "obsolete session instructions")
+	if check := CheckRuntime(home, "cursor"); check.Status != "warning" {
+		t.Fatalf("obsolete protocol not detected: %+v", check)
+	}
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("obsolete protocol remains: %v", err)
+	}
+	if check := CheckRuntime(home, "cursor"); check.Status != "ok" {
+		t.Fatalf("runtime after refresh: %+v", check)
+	}
+	if check := CheckMCP(home, "cursor"); check.Status != "ok" {
+		t.Fatalf("Cursor MCP check: %+v", check)
+	}
+}
 
-			check := CheckRuntime(home, tc.agent)
-			if check.Status != "warning" || !strings.Contains(check.Details["missing"], "session-start-protocol.md") {
-				t.Fatalf("runtime check = %+v, want missing protocol warning", check)
-			}
-		})
+func TestCursorHooksSignSessionToolCalls(t *testing.T) {
+	home := t.TempDir()
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(home, ".cursor", "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		Hooks map[string][]map[string]any `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		t.Fatal(err)
+	}
+	entries := config.Hooks["preToolUse"]
+	if len(entries) != 1 {
+		t.Fatalf("preToolUse hooks = %d, want 1", len(entries))
+	}
+	hook := filepath.Join(home, ".cursor", "hooks", "pre-tool-use.sh")
+	if entries[0]["command"] != hook || entries[0]["matcher"] != cursorCredentialTools || entries[0]["failClosed"] != true {
+		t.Fatalf("unexpected preToolUse hook: %+v", entries[0])
+	}
+	if info, err := os.Stat(hook); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("hook script not installed executable: %v %v", info, err)
+	}
+	// A second refresh must not duplicate the hook.
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(filepath.Join(home, ".cursor", "hooks.json"))
+	if got := strings.Count(string(data), "pre-tool-use.sh"); got != 1 {
+		t.Fatalf("pre-tool-use.sh registered %d times", got)
+	}
+	// Removing the script must be reported.
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckRuntime(home, "cursor"); check.Status == "ok" {
+		t.Fatalf("missing preToolUse script not detected: %+v", check)
 	}
 }
 
@@ -502,5 +542,65 @@ func TestPiLifecycleExtensionPublishesNativeSessionEvents(t *testing.T) {
 		if !strings.Contains(content, want) {
 			t.Fatalf("Pi extension missing %q:\n%s", want, content)
 		}
+	}
+}
+
+func TestCursorRefreshProvisionsAndRepairsTheRequestKey(t *testing.T) {
+	home := t.TempDir()
+	keyPath := filepath.Join(home, ".mnemo", "request-auth.key")
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(keyPath)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key not provisioned privately: %v %v", info, err)
+	}
+	first, _ := os.ReadFile(keyPath)
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(keyPath); string(again) != string(first) {
+		t.Fatal("refresh must not rotate the key")
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckRuntime(home, "cursor"); check.Status != "error" {
+		t.Fatalf("missing key not reported: %+v", check)
+	}
+	if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckRuntime(home, "cursor"); check.Status != "ok" {
+		t.Fatalf("refresh did not repair the key: %+v", check)
+	}
+}
+
+func TestCursorCheckRejectsWeakenedCredentialHook(t *testing.T) {
+	for name, mutate := range map[string]func(map[string]any){
+		"matcher":  func(e map[string]any) { e["matcher"] = ".*" },
+		"failOpen": func(e map[string]any) { e["failClosed"] = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if _, err := Refresh(home, "/bin/mnemo", "cursor"); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, ".cursor", "hooks.json")
+			data, _ := os.ReadFile(path)
+			var root map[string]any
+			if err := json.Unmarshal(data, &root); err != nil {
+				t.Fatal(err)
+			}
+			entry := root["hooks"].(map[string]any)["preToolUse"].([]any)[0].(map[string]any)
+			mutate(entry)
+			out, _ := json.Marshal(root)
+			if err := os.WriteFile(path, out, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if check := CheckRuntime(home, "cursor"); check.Status != "error" {
+				t.Fatalf("weakened hook not reported: %+v", check)
+			}
+		})
 	}
 }

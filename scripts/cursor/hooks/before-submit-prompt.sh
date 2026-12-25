@@ -2,9 +2,7 @@
 export MNEMO_AGENT="${MNEMO_AGENT:-cursor}"
 export MNEMO_SOURCE="${MNEMO_SOURCE:-hook}"
 # mnemo — beforeSubmitPrompt hook for Cursor 2.6+
-# Fires before every prompt. We use it as session start by tracking
-# conversation_id — first time we see it we create the session, emit general
-# context, and search for memories relevant to the opening prompt.
+# Fires before every prompt and injects project context. No session mutation.
 #
 # Input: {
 #   "conversation_id": "...", "generation_id": "...", "prompt": "...",
@@ -13,24 +11,23 @@ export MNEMO_SOURCE="${MNEMO_SOURCE:-hook}"
 # }
 
 INPUT=$(cat)
-CONVERSATION_ID=$(echo "$INPUT" | mnemo json conversation_id 2>/dev/null)
 WORKSPACE=$(echo "$INPUT" | mnemo json workspace_roots 0 2>/dev/null)
 PROMPT=$(echo "$INPUT" | mnemo json prompt 2>/dev/null)
 
-[ -z "$CONVERSATION_ID" ] && exit 0
-[ -z "$WORKSPACE" ] && WORKSPACE="$(pwd)"
+# Only an explicitly supplied, existing absolute workspace is authoritative.
+case "$WORKSPACE" in
+  /*) ;;
+  *) exit 0 ;;
+esac
+[ -d "$WORKSPACE" ] || exit 0
 
 PROJECT_ROOT=$(git -C "$WORKSPACE" rev-parse --show-toplevel 2>/dev/null || echo "$WORKSPACE")
 MNEMO_FILE="${PROJECT_ROOT}/.mnemo"
 [ -f "$MNEMO_FILE" ] && PROJECT=$(mnemo json id < "$MNEMO_FILE" 2>/dev/null)
 [ -z "$PROJECT" ] && exit 0
 
-# Write conversation_id to the side-channel so the MCP server can correlate
-# the native Cursor identity without a per-call metadata carrier.
-printf '%s' "$CONVERSATION_ID" > "${TMPDIR:-/tmp}/mnemo-cursor-${PROJECT}" 2>/dev/null || true
-
-# Emit context. MCP owns session creation and closure on its stdio connection.
-printf "\n[mnemo] MCP memory connection active (project: %s)\n" "$PROJECT"
+# Inject project context without publishing a guessed session identity.
+printf "\n[mnemo] Project context (%s). Session-associated MCP writes require the native identity from the per-call hook.\n" "$PROJECT"
 
 CONTEXT=$(mnemo context "$PROJECT" 2>/dev/null)
 if [ -n "$CONTEXT" ]; then
@@ -47,7 +44,6 @@ if [ "$PROMPT_LEN" -gt 20 ]; then
   fi
 fi
 
-HOOKS_DIR="$(dirname "$0")"
-cat "${HOOKS_DIR}/session-start-protocol.md" 2>/dev/null
+printf '\n[mnemo] Use memory search and context for recall. For saving, the per-call hook must supply the execution identity. Do not create another memory store or invent a session identity.\n'
 
 exit 0

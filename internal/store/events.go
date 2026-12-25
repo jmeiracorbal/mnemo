@@ -20,11 +20,13 @@ import (
 // runtime's session.
 func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeID, sessionID string) error {
 	identity, err := agents.NewIdentity(agent, project, nativeID)
+	// These inputs can never become valid by retrying. They are typed so the
+	// durable command receives an outcome instead of being redelivered forever.
 	if err != nil {
-		return fmt.Errorf("derive execution identity: %w", err)
+		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("derive execution identity: %v", err)}
 	}
 	if strings.TrimSpace(sessionID) == "" {
-		return fmt.Errorf("session id must not be empty")
+		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session id must not be empty"}
 	}
 	return s.withTx(func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)

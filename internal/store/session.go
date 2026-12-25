@@ -44,16 +44,84 @@ func (s *Store) ResolveMCPInstanceSession(project, directory, instanceID string,
 			return err
 		}
 
-		sessionID = "mcp-" + uuid.NewString()
-		return q.InsertMCPInstanceSession(context.Background(), dbgen.InsertMCPInstanceSessionParams{
-			ID: sessionID, Project: project, Directory: directory,
-			McpPid: sql.NullInt64{Int64: int64(mcpPID), Valid: true}, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
-		})
+		sessionID, err = insertMCPInstanceSession(q, project, directory, instanceID, mcpPID)
+		return err
 	})
 	if err != nil {
 		return "", err
 	}
 	return sessionID, nil
+}
+
+// insertMCPInstanceSession creates a transport-owned session. The caller
+// decides its domain identity and performs any binding in the same transaction.
+func insertMCPInstanceSession(q *dbgen.Queries, project, directory, instanceID string, pid int) (string, error) {
+	id := "mcp-" + uuid.NewString()
+	err := q.InsertMCPInstanceSession(context.Background(), dbgen.InsertMCPInstanceSessionParams{
+		ID: id, Project: project, Directory: directory,
+		McpPid: sql.NullInt64{Int64: int64(pid), Valid: true}, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
+	})
+	return id, err
+}
+
+// resolveMCPExecutionSession resolves an explicitly identified execution and
+// its transport ownership atomically. Independent executions can share one
+// transport. An open session owned by another connection cannot be stolen.
+// A new connection can start a successor to its predecessor's closed MCP
+// session (the established connection lifecycle); native-only closed sessions
+// cannot be reopened or replaced by this operation.
+func (s *Store) resolveMCPExecutionSession(identity agents.Identity, directory, instanceID string, pid int) (string, error) {
+	var sessionID string
+	err := s.withTx(func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		ctx := context.Background()
+		if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
+			return err
+		}
+		id, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
+			Project: identity.Project, ExecutionKey: identity.Execution,
+		})
+		if err == sql.ErrNoRows {
+			id, err = s.ensureExecutionSessionTx(tx, identity, directory, false)
+		}
+		if err != nil {
+			return err
+		}
+		session, err := executionSessionPayload(q, identity.Project, id)
+		if err != nil {
+			return err
+		}
+		if session.EndedAt.Valid {
+			if !session.McpInstanceID.Valid || session.McpInstanceID.String == instanceID {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
+			}
+			// This is an explicit new transport lifetime, not a guessed
+			// execution identity. Preserve the prior closed session.
+			id, err = insertMCPInstanceSession(q, identity.Project, directory, instanceID, pid)
+			if err != nil {
+				return err
+			}
+			if err := q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+				Project: identity.Project, ExecutionKey: identity.Execution, SessionID: id,
+			}); err != nil {
+				return err
+			}
+		} else if session.McpInstanceID.Valid {
+			if session.McpInstanceID.String != instanceID {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is owned by another active MCP connection"}
+			}
+		} else {
+			if err := q.AttachMCPInstanceSession(ctx, dbgen.AttachMCPInstanceSessionParams{
+				ID: id, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
+				McpPid: sql.NullInt64{Int64: int64(pid), Valid: true},
+			}); err != nil {
+				return err
+			}
+		}
+		sessionID = id
+		return nil
+	})
+	return sessionID, err
 }
 
 // CloseMCPInstanceSessions closes every still-open session owned by an MCP

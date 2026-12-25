@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 )
 
 // Check is a diagnostic result for one agent-owned concern.
@@ -96,10 +100,23 @@ func CheckRuntime(home, agent string) Check {
 		}
 		check := hook.Check(home)
 		if check.ID != "" {
+			if _, ok := agents.CredentialAdapterFor(agents.Agent(agent)); ok && check.Status == "ok" {
+				return checkRequestAuthKey(agent, home, check)
+			}
 			return check
 		}
 	}
 	return Check{}
+}
+
+// checkRequestAuthKey downgrades an otherwise healthy runtime check when the
+// agent's adapter is a CredentialAdapter and the key is unusable.
+func checkRequestAuthKey(agent, home string, ok Check) Check {
+	dir := filepath.Join(home, ".mnemo")
+	if _, err := requestauth.LoadKey(dir); err != nil {
+		return checkError(agent, ok.ID, "request authentication key unavailable: "+err.Error(), filepath.Join(dir, requestauth.KeyFilename))
+	}
+	return ok
 }
 
 func checkInstructionFile(agent, path string, requireMarkers bool) Check {

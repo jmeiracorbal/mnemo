@@ -7,4 +7,6 @@ alwaysApply: true
 
 mnemo provides persistent memory for coding sessions via MCP tools (`mem_save`, `mem_search`, `mem_context`, `mem_session_summary`).
 
-mnemo is active only in repositories initialized with `mnemo init` (a valid `.mnemo` file at the project root). If a mnemo tool returns an error indicating the project is not initialized, inform the user and suggest running `mnemo init` in the project directory. Do not retry the failed call.
+Session-associated writes (`mem_save`, `mem_save_prompt`, `mem_session_summary`, `mem_capture_passive`) carry a credential that a Cursor hook attaches to each call. Never supply, copy or invent the `_mnemo_credential` argument. If a write is rejected, report the error and do not retry it by other means or create an alternative persistent memory store.
+
+Mnemo is active only in projects initialized with `mnemo init` and a valid `.mnemo` marker. Use the canonical project ID when querying memory.

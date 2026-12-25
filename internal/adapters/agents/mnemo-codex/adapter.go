@@ -10,8 +10,8 @@ import (
 
 type codexAdapter struct{ agents.BaseJSONAdapter }
 
-func (a codexAdapter) ParseToolCallMeta(meta map[string]any, project string) (agents.Identity, error) {
-	raw, ok := meta["x-codex-turn-metadata"]
+func (a codexAdapter) ParseToolCall(call agents.ToolCall, project string) (agents.Identity, error) {
+	raw, ok := call.Metadata["x-codex-turn-metadata"]
 	if !ok {
 		return agents.Identity{}, errors.New("codex tools/call metadata requires x-codex-turn-metadata")
 	}

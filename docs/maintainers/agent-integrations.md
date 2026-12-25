@@ -12,14 +12,43 @@ Every memory-writing MCP call must explicitly receive:
 
 The controller creates and owns the session bound to the adapter's native
 execution ID. Callers must not provide, recover or generate mnemo session IDs.
-MCP request metadata, inherited process environment, or an adapter-defined
-hook-written side channel supplies the native ID. The runtime rejects a missing
-or malformed documented carrier rather than substituting its PID, path or a
-recent session.
+A verified per-call MCP carrier, a documented inherited process environment or
+a signed hook credential supplies the native ID. The common ToolCallAdapter
+receives the invocation's name, metadata and arguments; the adapter selects its
+verified carrier. Ordinary tool arguments are not trusted as identity. Native
+extensions supply the ID from their invocation context.
+There is no filesystem or hook-order correlation. The runtime rejects missing
+or malformed carriers rather than substituting a PID, path or recent session.
+If an integration lacks a verified carrier, do not register session-associated
+MCP tools. Other tools remain available.
 
-Every supported agent therefore has the same session semantics. The controller
-derives the canonical execution key in Go from adapter + project + native ID;
-no hook, extension or MCP client submits a precomputed key.
+The controller derives the canonical execution key from agent + project +
+native ID. A single durable `session.resolve` command carries native identity
+and, for MCP, the transport instance and PID. The controller resolves the
+binding and transport ownership in the same transaction. An MCP instance can
+own multiple independent native sessions; it is not their execution identity.
+Existing open native sessions can acquire transport ownership, but another
+active connection cannot steal them. Closing a connection closes its owned
+sessions; a new connection can establish a successor to its predecessor's
+closed transport session without reopening historical sessions. Native-only
+sessions retain their native lifecycle. Explicit transport-only clients
+remain supported; this is never a fallback for a configured agent.
+
+OpenCode supplies `params._meta["ai.opencode/sessionID"]` (verified in
+[OpenCode v2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/mcp/client.ts)).
+Cursor supplies its conversation identity only in hook payloads, never to MCP
+servers. Its adapter implements `CredentialAdapter`: a `preToolUse` hook runs
+`mnemo credential --agent=cursor`, which asks the adapter to read the payload,
+signs the native ID together with the agent, project, tool, arguments and a
+nonce (`internal/requestauth`), and returns the original arguments plus the
+reserved `_mnemo_credential` argument through the hook's `updated_input`. The
+MCP runtime verifies the credential before `session.resolve`; a missing,
+altered, replayed or expired credential is rejected. See
+[Cursor session credential](../events/cursor/session-carrier.md).
+
+Hooks may rewrite tool arguments only to attach such a credential. This is the
+one sanctioned exception to "hooks do not change the call": the signature, not
+the hook's position in the call path, is what makes the identity trustworthy.
 
 ## Native extension transports
 

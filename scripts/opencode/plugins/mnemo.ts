@@ -1,6 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 function gitRoot(cwd: string): string {
@@ -16,10 +15,6 @@ function mnemoProject(root: string): string | null {
   } catch {
     return null
   }
-}
-
-function sideChannelPath(project: string): string {
-  return join(tmpdir(), `mnemo-opencode-${project}`)
 }
 
 function run(cmd: string[]): { ok: boolean; out: string } {
@@ -59,7 +54,6 @@ export default Plugin.define({
     const sessions = new Map<string, Entry>()
 
     function startSession(sessionId: string): Entry {
-      try { writeFileSync(sideChannelPath(project!), sessionId) } catch {}
       publish("execution.started", project!, directory, sessionId, { directory })
       const context = invoke("mem_context", project!, directory, sessionId, { project: project! })
       const entry: Entry = { nativeID: sessionId, context, injected: false }

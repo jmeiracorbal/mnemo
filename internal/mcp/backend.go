@@ -16,7 +16,6 @@ type MemoryBackend interface {
 	ListObservations(context.Context, protocol.ObservationListInput) (protocol.ObservationListOutput, error)
 	ResolveSession(context.Context, string, protocol.SessionResolveInput) (string, error)
 	CloseSession(context.Context, string, protocol.SessionCloseInput) error
-	BindExecutionSession(context.Context, string, protocol.SessionBindExecutionInput) error
 	Create(context.Context, string, protocol.ObservationCreateInput) (protocol.ResourceRef, error)
 	Update(context.Context, string, protocol.ObservationUpdateInput) (protocol.Observation, error)
 	Delete(context.Context, string, protocol.ResourceRef) error

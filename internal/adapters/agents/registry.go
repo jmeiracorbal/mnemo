@@ -36,8 +36,8 @@ func HookAdapterFor(agent Agent) (HookAdapter, bool) {
 	return h, ok
 }
 
-// ToolCallAdapterFor returns the MCP metadata parser when an agent documents
-// a native execution identifier in every tools/call request.
+// ToolCallAdapterFor returns the per-request parser for agents with a
+// native execution identity carrier in MCP tools/call requests.
 func ToolCallAdapterFor(agent Agent) (ToolCallAdapter, bool) {
 	a, ok := AdapterFor(agent)
 	if !ok {
@@ -58,15 +58,15 @@ func EnvironmentAdapterFor(agent Agent) (EnvironmentAdapter, bool) {
 	return e, ok
 }
 
-// SideChannelAdapterFor returns the filesystem side-channel reader when an
-// agent delivers its native execution identifier via a hook-written file.
-func SideChannelAdapterFor(agent Agent) (SideChannelAdapter, bool) {
+// CredentialAdapterFor returns the adapter that lets a hook attach a signed
+// credential to tool calls, if the agent's platform supports it.
+func CredentialAdapterFor(agent Agent) (CredentialAdapter, bool) {
 	a, ok := AdapterFor(agent)
 	if !ok {
 		return nil, false
 	}
-	sc, ok := a.(SideChannelAdapter)
-	return sc, ok
+	c, ok := a.(CredentialAdapter)
+	return c, ok
 }
 
 // Supports reports whether an adapter can currently correlate a native

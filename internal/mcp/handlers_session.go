@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 		"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -21,14 +20,14 @@ func handleSessionSummary(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
 		provenance := mcpProvenance("mem_session_summary")
 
-		_, err = s.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
-			SessionID: sessionID, ProjectID: project, Type: "session_summary",
+		_, err = s.Create(ctx, session.requestID("mem_session_summary"), protocol.ObservationCreateInput{
+			SessionID: session.ID, ProjectID: project, Type: "session_summary",
 			Title: fmt.Sprintf("Session summary: %s", project),
 			Content: content,
 			Provenance: provenance,
@@ -56,7 +55,7 @@ func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		sessionID, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
@@ -65,8 +64,8 @@ func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			source = "mcp-passive"
 		}
 
-		result, err := s.CapturePassive(ctx, uuid.NewString(), protocol.CapturePassiveInput{
-			SessionID: sessionID, ProjectID: project, Content: content,
+		result, err := s.CapturePassive(ctx, session.requestID("mem_capture_passive"), protocol.CapturePassiveInput{
+			SessionID: session.ID, ProjectID: project, Content: content,
 			Source: source, Provenance: mcpProvenance("mem_capture_passive"),
 		})
 		if err != nil {
