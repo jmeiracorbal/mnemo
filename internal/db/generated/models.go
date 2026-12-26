@@ -16,6 +16,21 @@ type Agent struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+type DurableDeliveryFailure struct {
+	Kind           string `json:"kind"`
+	DeliveryID     string `json:"delivery_id"`
+	Fingerprint    string `json:"fingerprint"`
+	Operation      string `json:"operation"`
+	ProjectID      string `json:"project_id"`
+	ExecutionKey   string `json:"execution_key"`
+	Classification string `json:"classification"`
+	Reason         string `json:"reason"`
+	ErrorCode      string `json:"error_code"`
+	Attempts       int64  `json:"attempts"`
+	FirstSeenAt    string `json:"first_seen_at"`
+	LastSeenAt     string `json:"last_seen_at"`
+}
+
 type ExecutionSession struct {
 	Project      string `json:"project"`
 	ExecutionKey string `json:"execution_key"`

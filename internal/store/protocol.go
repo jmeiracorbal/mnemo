@@ -236,6 +236,10 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		if err := s.CloseMCPInstanceSessions(input.InstanceID); err != nil { return nil, err }
 		result = struct{}{}
+	case protocol.OperationDeliveryFailuresCheck:
+		checked, err := s.checkDeliveryFailures(ctx)
+		if err != nil { return nil, err }
+		result = checked
 	case protocol.OperationExecutionBindingsCheck:
 		checked, err := s.checkExecutionBindings(ctx)
 		if err != nil { return nil, err }

@@ -164,6 +164,11 @@ It also checks the agent-specific skill discovery links. Stale or missing
 files are repaired through the existing `mnemo doctor --fix` / setup refresh
 path. The memory skill uses the canonical project resolver and delegates
 integration failures to the doctor skill; neither retries uncertain writes.
+Doctor and `mem_doctor` read the same `delivery.failures.check` snapshot through
+the public client. They report pending dependencies, transient failures and
+permanent rejection history without payloads or raw errors. Repair is limited
+to the existing authorized setup/controller and execution binding paths; the
+original delivery is retried by the transport and resolved by Mnemo.
 
 ## Skills
 

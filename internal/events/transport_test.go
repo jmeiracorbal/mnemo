@@ -17,19 +17,23 @@ import (
 )
 
 type transportTestStore struct {
-	applied chan DurableEvent
+	applied chan protocol.Event
 }
 
 func (*transportTestStore) InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error {
 	return nil
 }
 
-func (s *transportTestStore) ApplyDurableEvent(event DurableEvent) error {
+func (s *transportTestStore) ApplyDurableEvent(_ protocol.DeliveryIdentity, event protocol.Event) error {
 	s.applied <- event
 	return nil
 }
 
-func (*transportTestStore) ApplyCommand(string, json.RawMessage) (json.RawMessage, error) {
+func (*transportTestStore) RecordRejectedDelivery(protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error) {
+	return nil, nil
+}
+
+func (*transportTestStore) ApplyCommand(protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(`null`), nil
 }
 
@@ -39,38 +43,36 @@ func (*transportTestStore) ExecuteProtocolRequest(_ context.Context, _ json.RawM
 
 func TestPublishedEventRetainsWireShapeAndAddsTransportIdentity(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
+	store := &transportTestStore{applied: make(chan protocol.Event, 2)}
 	controller, err := NewController(cfg, store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer controller.Close()
-	event, err := NewEvent(EventExecutionStarted, "test-project", "test-execution", map[string]string{"name":"sample"})
-	if err != nil {
-		t.Fatal(err)
+	event := protocol.Event{
+		ID: "wire-event", Type: protocol.EventExecutionStarted, ProjectID: "test-project",
+		AgentID: "codex", NativeID: "native-id", OccurredAt: time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC),
+		Payload: json.RawMessage(`{"directory":"/project"}`),
 	}
 	if err := Publish(context.Background(), cfg, event); err != nil {
 		t.Fatal(err)
 	}
-	message, err := controller.js.GetLastMsg(streamName, cfg.publishSubject(event.Project))
+	message, err := controller.js.GetLastMsg(streamName, cfg.publishSubject(event.ProjectID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if message.Header.Get("Nats-Msg-Id") != event.ID {
 		t.Fatalf("transport ID = %q; expected %q", message.Header.Get("Nats-Msg-Id"), event.ID)
 	}
-	original, err := json.Marshal(event)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(message.Data) != string(original) {
-		t.Fatalf("event JSON changed: %s; expected %s", message.Data, original)
+	const original = `{"id":"wire-event","type":"execution.started","project":"test-project","agent":"codex","native_id":"native-id","payload":{"directory":"/project"},"occurred_at":"2026-11-12T00:00:00Z"}`
+	if string(message.Data) != original {
+		t.Fatalf("event wire encoding changed: %s; expected %s", message.Data, original)
 	}
 }
 
 func TestPendingMessagesWithoutTransportIdentityAreRejected(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
+	store := &transportTestStore{applied: make(chan protocol.Event, 2)}
 	controller, err := NewController(cfg, store)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +93,7 @@ func TestPendingMessagesWithoutTransportIdentityAreRejected(t *testing.T) {
 
 func TestAcknowledgedHistorySurvivesRestartWithoutReplay(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	store := &transportTestStore{applied: make(chan DurableEvent, 2)}
+	store := &transportTestStore{applied: make(chan protocol.Event, 2)}
 	old, err := NewController(cfg, store)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +131,7 @@ func TestAcknowledgedHistorySurvivesRestartWithoutReplay(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- updated.Run(ctx) }()
-	event, err := NewEvent(EventExecutionStarted, "new-project", "new-execution", map[string]string{"name":"new"})
+	event, err := protocol.NewEvent(protocol.EventExecutionStarted, "new-project", "new-execution", map[string]string{"name":"new"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +140,7 @@ func TestAcknowledgedHistorySurvivesRestartWithoutReplay(t *testing.T) {
 	}
 	select {
 	case applied := <-store.applied:
-		if applied.ID != event.ID || applied.Project != event.Project {
+		if applied.ID != event.ID || applied.ProjectID != event.ProjectID {
 			t.Fatalf("unexpected replayed event: %+v", applied)
 		}
 	case <-time.After(5*time.Second):
@@ -178,7 +180,7 @@ func transportTestFreePort(t *testing.T) int {
 
 func TestUpgradeReadinessPreservesPendingAndUnacknowledgedDeliveries(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan protocol.Event, 2)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +240,7 @@ func TestUpgradeReadinessPreservesPendingAndUnacknowledgedDeliveries(t *testing.
 
 func TestUpgradeReadinessRejectsPendingMessagesWithoutTransportIdentity(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan protocol.Event, 2)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +258,7 @@ func TestUpgradeReadinessRejectsPendingMessagesWithoutTransportIdentity(t *testi
 
 func TestUpgradeReadinessRejectsHistoryWithoutConsumer(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan protocol.Event, 2)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +304,7 @@ func TestTransportErrorReporterPropagatesFatalErrorsOnly(t *testing.T) {
 
 func TestVerifyUpgradeProvesDurableCommandAndEventAcknowledgment(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan protocol.Event, 2)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +339,7 @@ func TestUpgradeMaintenanceDefersUserEventsUntilReleaseCommit(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("release transaction"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store := &transportTestStore{applied: make(chan DurableEvent, 1)}
+	store := &transportTestStore{applied: make(chan protocol.Event, 1)}
 	controller, err := NewController(cfg, store)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +348,7 @@ func TestUpgradeMaintenanceDefersUserEventsUntilReleaseCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	event, err := NewEvent(EventExecutionStarted, "project-maintenance", "execution", struct{}{})
+	event, err := protocol.NewEvent(protocol.EventExecutionStarted, "project-maintenance", "execution", struct{}{})
 	if err != nil {
 		t.Fatal(err)
 	}

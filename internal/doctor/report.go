@@ -49,6 +49,7 @@ type Check struct {
 	// Fix is the command that repairs a failing check.
 	Fix string `json:"fix,omitempty"`
 	ExecutionBindings []protocol.ExecutionBindingProblem `json:"execution_bindings,omitempty"`
+	DeliveryFailures *protocol.DeliveryFailuresCheckOutput `json:"delivery_failures,omitempty"`
 }
 
 // BuildReport assembles the mnemo integration diagnostic report.
@@ -127,6 +128,7 @@ func BuildReport(opts Options) Report {
 			report.addCheck(health)
 			if health.Status == "ok" {
 				report.addCheck(checkExecutionBindings(opts.DataDir, opts.Agent))
+				report.addCheck(checkDeliveryFailures(opts.DataDir))
 			}
 		}
 	}
