@@ -1,10 +1,11 @@
-// Package observationargs translates agent tool arguments to the public domain contract.
-package observationargs
+// Package toolargs decodes the common agent tool arguments into the public domain contract.
+package toolargs
 
 import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -45,21 +46,9 @@ func requestID(args map[string]any, required bool) (string, error) {
 	return uuid.NewString(), nil
 }
 
-func stringField(args map[string]any, name string) (string, error) {
-	raw, ok := args[name]
-	if !ok {
-		return "", nil
-	}
-	value, ok := raw.(string)
-	if !ok {
-		return "", fmt.Errorf("%s must be a string", name)
-	}
-	return value, nil
-}
-
-// Tags parses the comma-separated agent tool representation. Explicit empty
+// tags parses the comma-separated agent tool representation. Explicit empty
 // replacement lists are represented separately in Update.
-func Tags(value string) []string {
+func tags(value string) []string {
 	var tags []string
 	for _, part := range strings.Split(value, ",") {
 		if tag := strings.TrimSpace(part); tag != "" {
@@ -73,7 +62,7 @@ func extensions(args map[string]any) (protocol.Extensions, error) {
 	if _, ok := args["extensions"]; !ok {
 		return nil, nil
 	}
-	raw, err := stringField(args, "extensions")
+	raw, err := String(args, "extensions")
 	if err != nil {
 		return nil, err
 	}
@@ -85,33 +74,31 @@ func extensions(args map[string]any) (protocol.Extensions, error) {
 }
 
 // Search uses the same typed extension filter contract on MCP and native agents.
-func Search(args map[string]any, project string) (protocol.ObservationSearchInput, error) {
-	out := protocol.ObservationSearchInput{ProjectID: project, Limit: 10}
+func Search(args map[string]any) (protocol.ObservationSearchInput, error) {
+	out := protocol.ObservationSearchInput{}
 	for name, dest := range map[string]*string{
-		"query": &out.Query, "type": &out.Type, "scope": &out.Scope, "topic_key": &out.TopicKey,
+		"query": &out.Query, "project": &out.ProjectID, "type": &out.Type, "scope": &out.Scope, "topic_key": &out.TopicKey,
 	} {
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, err
 		}
 		*dest = value
 	}
 	for name, dest := range map[string]*[]string{"tags": &out.Tags, "prefer_tags": &out.PreferTags} {
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, err
 		}
-		*dest = Tags(value)
+		*dest = tags(value)
 	}
-	if raw, ok := args["limit"]; ok {
-		n, ok := raw.(float64)
-		if !ok || math.IsNaN(n) || math.Trunc(n) != n || n < 0 || n > float64(math.MaxInt32) {
-			return out, fmt.Errorf("limit must be a nonnegative integer")
-		}
-		out.Limit = int(n)
+	var err error
+	out.Limit, err = integer(args, "limit", 10, 0, math.MaxInt32)
+	if err != nil {
+		return out, err
 	}
 	if _, ok := args["extension_filters"]; ok {
-		raw, err := stringField(args, "extension_filters")
+		raw, err := String(args, "extension_filters")
 		if err != nil {
 			return out, err
 		}
@@ -128,32 +115,30 @@ func Context(args map[string]any) (protocol.ContextBuildInput, error) {
 	for name, dest := range map[string]*string{
 		"project": &out.ProjectID, "scope": &out.Scope, "topic_key": &out.TopicKey,
 	} {
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, err
 		}
 		*dest = value
 	}
 	for name, dest := range map[string]*[]string{"tags": &out.Tags, "prefer_tags": &out.PreferTags} {
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, err
 		}
-		*dest = Tags(value)
+		*dest = tags(value)
 	}
-	if raw, ok := args["limit"]; ok {
-		n, ok := raw.(float64)
-		if !ok || math.IsNaN(n) || math.Trunc(n) != n || n < float64(math.MinInt32) || n > float64(math.MaxInt32) {
-			return out, fmt.Errorf("limit must be an integer in the signed 32-bit range")
-		}
-		out.Limit = int(n)
+	var err error
+	out.Limit, err = integer(args, "limit", 0, math.MinInt32, math.MaxInt32)
+	if err != nil {
+		return out, err
 	}
 	return out, nil
 }
 
 // List decodes the single structured enumeration input shared by agent tools.
 func List(args map[string]any) (protocol.ObservationListInput, error) {
-	raw, err := stringField(args, "input")
+	raw, err := String(args, "input")
 	if err != nil {
 		return protocol.ObservationListInput{}, err
 	}
@@ -166,7 +151,7 @@ func Create(args map[string]any, project string) (protocol.ObservationCreateInpu
 	for name, dest := range map[string]*string{
 		"title": &out.Title, "content": &out.Content, "type": &out.Type, "scope": &out.Scope, "topic_key": &out.TopicKey,
 	} {
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, "", err
 		}
@@ -175,13 +160,13 @@ func Create(args map[string]any, project string) (protocol.ObservationCreateInpu
 	if out.Type == "" {
 		out.Type = "manual"
 	}
-	rawTags, err := stringField(args, "tags")
+	rawTags, err := String(args, "tags")
 	if err != nil {
 		return out, "", err
 	}
-	out.Tags = Tags(rawTags)
+	out.Tags = tags(rawTags)
 	if _, ok := args["mode"]; ok {
-		mode, err := stringField(args, "mode")
+		mode, err := String(args, "mode")
 		if err != nil {
 			return out, "", err
 		}
@@ -216,11 +201,8 @@ func RequireProject(ref protocol.ResourceRef, project string) error {
 // Update preserves omitted fields and validates all supplied write options.
 func Update(args map[string]any) (protocol.ObservationUpdateInput, string, error) {
 	var out protocol.ObservationUpdateInput
-	raw, err := stringField(args, "ref")
-	if err != nil {
-		return out, "", err
-	}
-	out.Ref, err = protocol.ParseResourceRef(raw)
+	var err error
+	out.Ref, err = Reference(args)
 	if err != nil {
 		return out, "", err
 	}
@@ -231,18 +213,18 @@ func Update(args map[string]any) (protocol.ObservationUpdateInput, string, error
 		if _, ok := args[name]; !ok {
 			continue
 		}
-		value, err := stringField(args, name)
+		value, err := String(args, name)
 		if err != nil {
 			return out, "", err
 		}
 		*dest = &value
 	}
 	if _, ok := args["tags"]; ok {
-		raw, err := stringField(args, "tags")
+		raw, err := String(args, "tags")
 		if err != nil {
 			return out, "", err
 		}
-		tags := append([]string{}, Tags(raw)...)
+		tags := append([]string{}, tags(raw)...)
 		c.Tags = &tags
 	}
 	ext, err := extensions(args)
@@ -252,14 +234,14 @@ func Update(args map[string]any) (protocol.ObservationUpdateInput, string, error
 	if ext != nil {
 		c.Extensions = &ext
 	}
-	if raw, ok := args["expected_revision"]; ok {
-		n, ok := raw.(float64)
-		if !ok || math.IsNaN(n) || n < 1 || math.Trunc(n) != n || n > float64(1<<53-1) {
-			return out, "", fmt.Errorf("expected_revision must be a positive integer")
+	if _, ok := args["expected_revision"]; ok {
+		maxRevision := int64(1<<53 - 1)
+		if strconv.IntSize == 32 {
+			maxRevision = math.MaxInt32
 		}
-		revision := int(n)
-		if float64(revision) != n {
-			return out, "", fmt.Errorf("expected_revision exceeds the supported integer range")
+		revision, err := integer(args, "expected_revision", 0, 1, maxRevision)
+		if err != nil {
+			return out, "", err
 		}
 		out.ExpectedRevision = &revision
 	}
@@ -273,4 +255,64 @@ func Update(args map[string]any) (protocol.ObservationUpdateInput, string, error
 	}
 	id, err := requestID(args, out.WriteMode == protocol.WriteExact)
 	return out, id, err
+}
+
+func Reference(args map[string]any) (protocol.ResourceRef, error) {
+	raw, err := RequiredString(args, "ref")
+	if err != nil {
+		return protocol.ResourceRef{}, err
+	}
+	return protocol.ParseResourceRef(raw)
+}
+
+type TopicSuggestion struct {
+	Type, Title, Content string
+}
+
+func Suggestion(args map[string]any) (TopicSuggestion, error) {
+	var out TopicSuggestion
+	for name, dest := range map[string]*string{"type": &out.Type, "title": &out.Title, "content": &out.Content} {
+		value, err := String(args, name)
+		if err != nil {
+			return out, err
+		}
+		*dest = value
+	}
+	if strings.TrimSpace(out.Title) == "" && strings.TrimSpace(out.Content) == "" {
+		return out, fmt.Errorf("provide title or content to suggest a topic_key")
+	}
+	return out, nil
+}
+
+func Timeline(args map[string]any) (protocol.ObservationTimelineInput, error) {
+	var out protocol.ObservationTimelineInput
+	var err error
+	out.Ref, err = Reference(args)
+	if err != nil {
+		return out, err
+	}
+	out.Before, err = integer(args, "before", 5, 0, math.MaxInt32)
+	if err != nil {
+		return out, err
+	}
+	out.After, err = integer(args, "after", 5, 0, math.MaxInt32)
+	return out, err
+}
+
+// Passive preserves the transport's source default while rejecting invalid types.
+func Passive(args map[string]any, project, defaultSource string) (protocol.CapturePassiveInput, error) {
+	out := protocol.CapturePassiveInput{ProjectID: project}
+	var err error
+	out.Content, err = RequiredString(args, "content")
+	if err != nil {
+		return out, err
+	}
+	out.Source, err = String(args, "source")
+	if err != nil {
+		return out, err
+	}
+	if out.Source == "" {
+		out.Source = defaultSource
+	}
+	return out, nil
 }

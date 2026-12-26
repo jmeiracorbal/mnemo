@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 func TestCheckCompetingMemoryDetectsProjectMEMORYmd(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	if err := EnsureMarkerWithID(root, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(root, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "MEMORY.md"), []byte("# memory\n"), 0644); err != nil {

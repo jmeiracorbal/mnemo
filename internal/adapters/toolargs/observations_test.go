@@ -1,4 +1,4 @@
-package observationargs
+package toolargs
 
 import (
 	"encoding/json"
@@ -47,7 +47,7 @@ func TestCreateAndUpdateContracts(t *testing.T) {
 
 func TestSearchAndListPreserveTypedFilters(t *testing.T) {
 	raw := `[{"namespace":"inventory","field":"quantity","operator":"gte","value":9007199254740993}]`
-	search, err := Search(map[string]any{"extension_filters": raw, "limit": float64(5)}, "stock")
+	search, err := Search(map[string]any{"project": "stock", "extension_filters": raw, "limit": float64(5)})
 	if err != nil || search.ProjectID != "stock" || search.Limit != 5 ||
 		len(search.ExtensionFilters) != 1 || string(search.ExtensionFilters[0].Value) != "9007199254740993" {
 		t.Fatalf("search: %+v %v", search, err)
@@ -58,7 +58,7 @@ func TestSearchAndListPreserveTypedFilters(t *testing.T) {
 		t.Fatalf("list: %+v %v", list, err)
 	}
 	for _, invalid := range []any{"null", "{}", 1} {
-		if _, err := Search(map[string]any{"extension_filters": invalid}, "stock"); err == nil {
+		if _, err := Search(map[string]any{"project": "stock", "extension_filters": invalid}); err == nil {
 			t.Fatalf("accepted invalid search filter: %v", invalid)
 		}
 	}

@@ -10,12 +10,15 @@ SESSION_ID=$(echo "$INPUT" | mnemo json session_id 2>/dev/null)
 CWD=$(echo "$INPUT" | mnemo json cwd 2>/dev/null)
 
 [ -z "$SESSION_ID" ] && exit 0
-[ -z "$CWD" ] && CWD="$(pwd)"
+[ -z "$CWD" ] && exit 0
 
-PROJECT_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || echo "$CWD")
-MNEMO_FILE="${PROJECT_ROOT}/.mnemo"
-[ -f "$MNEMO_FILE" ] && PROJECT=$(mnemo json id < "$MNEMO_FILE" 2>/dev/null)
-[ -z "$PROJECT" ] && exit 0
+PROJECT=$(mnemo projects id "$CWD")
+STATUS=$?
+case "$STATUS" in
+  0) ;;
+  3) exit 0 ;; # no marker: Mnemo is inactive for this workspace
+  *) exit "$STATUS" ;;
+esac
 
 printf "\n[mnemo] Context restored after compaction (project: %s)\n" "$PROJECT"
 

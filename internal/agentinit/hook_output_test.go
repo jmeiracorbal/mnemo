@@ -52,7 +52,7 @@ func TestCursorContextHookRequiresExplicitWorkspace(t *testing.T) {
 case "$*" in
   "json workspace_roots 0") printf '%s' "$MNEMO_TEST_WORKSPACE" ;;
   "json prompt") printf 'short' ;;
-  "json id") printf 'test-project' ;;
+  "projects id "*) [[ "$3" = /* && -d "$3" ]] || exit 1; printf 'test-project' ;;
   "context test-project") printf 'probe context' ;;
   *) exit 1 ;;
 esac
@@ -76,10 +76,10 @@ esac
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "MNEMO_TEST_WORKSPACE="+tc.workspace)
 			cmd.Stdin = strings.NewReader("{}")
 			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("run hook: %v: %s", err, out)
-			}
 			if tc.want {
+				if err != nil {
+					t.Fatalf("run hook: %v: %s", err, out)
+				}
 				if !strings.Contains(string(out), "probe context") {
 					t.Fatalf("explicit workspace did not recover context: %q", out)
 				}

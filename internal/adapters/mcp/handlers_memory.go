@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/observationargs"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -16,8 +16,7 @@ import (
 func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
-		project, _ := args["project"].(string)
-		input, err := observationargs.Search(args, project)
+		input, err := toolargs.Search(args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -59,18 +58,16 @@ func handleSearch(s MemoryBackend) server.ToolHandlerFunc {
 func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
-		project, _ := args["project"].(string)
-		directory, _ := args["directory"].(string)
-		input, requestID, err := observationargs.Create(args, project)
+		project, directory, err := toolargs.Workspace(args)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		input, requestID, err := toolargs.Create(args, project)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		title, content, typ := input.Title, input.Content, input.Type
 		topicKey, tags, writeMode := input.TopicKey, input.Tags, input.WriteMode
-
-		if err := validateMarker(project, directory); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
 
 		suggestedTopicKey := suggestTopicKey(typ, title, content)
 
@@ -117,14 +114,11 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 
 func handleSuggestTopicKey() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		typ, _ := req.GetArguments()["type"].(string)
-		title, _ := req.GetArguments()["title"].(string)
-		content, _ := req.GetArguments()["content"].(string)
-
-		if strings.TrimSpace(title) == "" && strings.TrimSpace(content) == "" {
-			return mcp.NewToolResultError("provide title or content to suggest a topic_key"), nil
+		input, err := toolargs.Suggestion(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
-
+		typ, title, content := input.Type, input.Title, input.Content
 		topicKey := suggestTopicKey(typ, title, content)
 		if topicKey == "" {
 			return mcp.NewToolResultError("could not suggest topic_key from input"), nil
@@ -140,16 +134,15 @@ func handleSuggestTopicKey() server.ToolHandlerFunc {
 
 func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-		if err := validateMarker(project, directory); err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-		input, requestID, err := observationargs.Update(req.GetArguments())
+		project, _, err := toolargs.Workspace(req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		if err := observationargs.RequireProject(input.Ref, project); err != nil {
+		input, requestID, err := toolargs.Update(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if err := toolargs.RequireProject(input.Ref, project); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		writeMode, changes := input.WriteMode, input.Changes
@@ -170,15 +163,15 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleDelete(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-		if err := validateMarker(project, directory); err != nil {
+		project, _, err := toolargs.Workspace(req.GetArguments())
+		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		raw, _ := req.GetArguments()["ref"].(string)
-		ref, err := protocol.ParseResourceRef(raw)
-		if err != nil { return mcp.NewToolResultError("Invalid Mnemo ref: " + err.Error()), nil }
-		if err := observationargs.RequireProject(ref, project); err != nil {
+		ref, err := toolargs.Reference(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		if err := toolargs.RequireProject(ref, project); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if err := s.Delete(ctx, uuid.NewString(), ref); err != nil {
@@ -190,11 +183,13 @@ func handleDelete(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		content, _ := req.GetArguments()["content"].(string)
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-
-		if err := validateMarker(project, directory); err != nil {
+		args := req.GetArguments()
+		project, directory, err := toolargs.Workspace(args)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		content, err := toolargs.RequiredString(args, "content")
+		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
@@ -218,7 +213,7 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 
 func handleContext(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		input, err := observationargs.Context(req.GetArguments())
+		input, err := toolargs.Context(req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -236,8 +231,7 @@ func handleContext(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleGetObservation(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		raw, _ := req.GetArguments()["ref"].(string)
-		ref, err := protocol.ParseResourceRef(raw)
+		ref, err := toolargs.Reference(req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError("Invalid Mnemo resource reference: " + err.Error()), nil
 		}

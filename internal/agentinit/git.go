@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 // EnsureMarkerIgnored excludes the project marker from Git without touching
@@ -18,7 +20,7 @@ func EnsureMarkerIgnored(root string) error {
 		return fmt.Errorf("inspect Git worktree: %w", err)
 	}
 
-	check := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", markerName)
+	check := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", projectmarker.Name)
 	if out, err := check.CombinedOutput(); err == nil {
 		return fmt.Errorf(".mnemo is already tracked; run git rm --cached -- .mnemo before initializing: %s", root)
 	} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {

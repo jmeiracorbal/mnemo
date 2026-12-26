@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -37,12 +38,11 @@ func handleStats(s MemoryBackend) server.ToolHandlerFunc {
 
 func handleTimeline(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		raw, _ := req.GetArguments()["ref"].(string)
-		ref, err := protocol.ParseResourceRef(raw)
-		if err != nil { return mcp.NewToolResultError("Invalid Mnemo reference: " + err.Error()), nil }
-		timeline, err := s.Timeline(ctx, protocol.ObservationTimelineInput{
-			Ref: ref, Before: intArg(req, "before", 5), After: intArg(req, "after", 5),
-		})
+		input, err := toolargs.Timeline(req.GetArguments())
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		timeline, err := s.Timeline(ctx, input)
 		if err != nil { return mcp.NewToolResultError("Timeline error: " + err.Error()), nil }
 		var b strings.Builder
 		fmt.Fprintf(&b, "Session: %s (%s)\n", timeline.SessionID, timeline.SessionStart)

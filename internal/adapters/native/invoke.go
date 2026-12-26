@@ -1,0 +1,174 @@
+// Package native adapts native agent tool invocations to Mnemo's public client.
+package native
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jmeiracorbal/mnemo/v2/client"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
+	"github.com/jmeiracorbal/mnemo/v2/internal/store"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
+
+// Invoke is the native agent presentation adapter. It invokes
+// only Mnemo's public domain operations, never controller action-string RPCs.
+func Invoke(ctx context.Context, api *client.Client,
+	project, directory, agent, nativeID, tool string, args map[string]any,
+) (string, error) {
+	if err := projectmarker.Validate(project, directory); err != nil {
+		return "", err
+	}
+	if _, err := agents.NewIdentity(agents.Agent(agent), project, nativeID); err != nil {
+		return "", err
+	}
+	// Project and directory are explicit transport metadata validated above.
+	// Native callers may omit them from the tool payload; any explicitly
+	// supplied conflicting metadata is invalid.
+	if raw, ok := args["project"]; ok {
+		if value, valid := raw.(string); !valid || value != project {
+			return "", &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "project does not match the validated workspace"}
+		}
+	}
+	if raw, ok := args["directory"]; ok {
+		if value, valid := raw.(string); !valid || value != directory {
+			return "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "directory does not match the validated workspace"}
+		}
+	}
+	jsonText := func(value any) (string, error) {
+		data, err := json.MarshalIndent(value, "", "  ")
+		return string(data), err
+	}
+	// Only session-associated tools invoke resolve, after decoding their input.
+	resolve := func() (string, error) {
+		return api.ResolveSession(ctx, uuid.NewString(), protocol.SessionResolveInput{
+			ProjectID: project, Directory: directory, AgentID: agent, NativeID: nativeID,
+		})
+	}
+	provenance := protocol.Provenance{AgentID: agent, SourceKindID: "agent_adapter", ToolID: tool}
+	switch tool {
+	case "mem_search":
+		// Native callers have already validated the workspace project.
+		input, err := toolargs.Search(args)
+		if err != nil { return "", err }
+		input.ProjectID = project
+		value, err := api.Search(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_list_observations":
+		input, err := toolargs.List(args)
+		if err != nil { return "", err }
+		if input.ProjectID != "" && input.ProjectID != project {
+			return "", &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation list project does not match the validated workspace"}
+		}
+		input.ProjectID = project
+		value, err := api.ListObservations(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_suggest_topic_key":
+		input, err := toolargs.Suggestion(args)
+		if err != nil { return "", err }
+		topicKey := store.SuggestTopicKey(input.Type, input.Title, input.Content)
+		if topicKey == "" { return "", fmt.Errorf("could not suggest topic_key from input") }
+		return jsonText(map[string]any{
+			"topic_key": topicKey,
+			"suggested_tags": store.SuggestTags(input.Type, input.Title, input.Content),
+		})
+	case "mem_context":
+		input, err := toolargs.Context(args)
+		if err != nil {
+			return "", err
+		}
+		input.ProjectID = project
+		value, err := api.Context(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_get_observation":
+		ref, err := toolargs.Reference(args)
+		if err != nil { return "", err }
+		if err := toolargs.RequireProject(ref, project); err != nil { return "", err }
+		value, err := api.Get(ctx, ref)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_list_tags":
+		value, err := api.ListTags(ctx, project)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_tag_stats":
+		input, err := toolargs.TagStats(args)
+		if err != nil { return "", err }
+		input.ProjectID = project
+		value, err := api.TagStats(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_related_tags":
+		input, err := toolargs.RelatedTags(args)
+		if err != nil { return "", err }
+		input.ProjectID = project
+		value, err := api.RelatedTags(ctx, input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	case "mem_update":
+		input, requestID, err := toolargs.Update(args)
+		if err != nil { return "", err }
+		if err := toolargs.RequireProject(input.Ref, project); err != nil {
+			return "", err
+		}
+		updated, err := api.Update(ctx, requestID, input)
+		if err != nil { return "", err }
+		return jsonText(updated)
+	case "mem_merge_tags":
+		input, err := toolargs.MergeTags(args, project)
+		if err != nil { return "", err }
+		merged, err := api.MergeTags(ctx, uuid.NewString(), input)
+		if err != nil { return "", err }
+		return jsonText(merged)
+	case "mem_save":
+		input, requestID, err := toolargs.Create(args, project)
+		if err != nil { return "", err }
+		sessionID, err := resolve()
+		if err != nil { return "", err }
+		input.SessionID = sessionID
+		input.Provenance = provenance
+		ref, err := api.Create(ctx, requestID, input)
+		if err != nil { return "", err }
+		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", input.Title, input.Type, ref.String()), nil
+	case "mem_save_prompt":
+		content, err := toolargs.RequiredString(args, "content")
+		if err != nil { return "", err }
+		sessionID, err := resolve()
+		if err != nil { return "", err }
+		if err := api.CreatePrompt(ctx, uuid.NewString(), protocol.PromptCreateInput{
+			ProjectID: project, SessionID: sessionID, Content: content, Provenance: provenance,
+		}); err != nil { return "", err }
+		return fmt.Sprintf("Prompt saved: %q", content), nil
+	case "mem_session_summary":
+		content, err := toolargs.RequiredString(args, "content")
+		if err != nil { return "", err }
+		sessionID, err := resolve()
+		if err != nil { return "", err }
+		_, err = api.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
+			ProjectID: project, SessionID: sessionID, Type: "session_summary",
+			Title: fmt.Sprintf("Session summary: %s", project),
+			Content: content, Provenance: provenance,
+		})
+		if err != nil { return "", err }
+		return fmt.Sprintf("Session summary saved for project %q", project), nil
+	case "mem_capture_passive":
+		input, err := toolargs.Passive(args, project, "pi-extension")
+		if err != nil { return "", err }
+		sessionID, err := resolve()
+		if err != nil { return "", err }
+		input.SessionID = sessionID
+		input.Provenance = provenance
+		value, err := api.CapturePassive(ctx, uuid.NewString(), input)
+		if err != nil { return "", err }
+		return jsonText(value)
+	default:
+		return "", fmt.Errorf("unknown native Mnemo tool %q", tool)
+	}
+}

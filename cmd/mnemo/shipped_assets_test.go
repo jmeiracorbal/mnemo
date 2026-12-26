@@ -15,6 +15,7 @@ func TestShippedHooksResolveProjectFromMarker(t *testing.T) {
 		filepath.Join("..", "..", "scripts", "cursor", "hooks"),
 		filepath.Join("..", "..", "scripts", "codex", "hooks"),
 		filepath.Join("..", "..", "scripts", "opencode", "plugins"),
+		filepath.Join("..", "..", "scripts", "pi", "extensions"),
 	}
 
 	checked := 0
@@ -41,19 +42,22 @@ func TestShippedHooksResolveProjectFromMarker(t *testing.T) {
 			usesProject := strings.Contains(content, "$PROJECT") ||
 				strings.Contains(content, "PROJECT=") ||
 				strings.Contains(content, "--project") ||
-				strings.Contains(content, "mnemoProject(")
+				strings.Contains(content, "projects id")
 			if !usesProject {
 				return nil
 			}
 			checked++
 
-			if !strings.Contains(content, ".mnemo") {
-				t.Errorf("%s uses project identity but does not read .mnemo", path)
+			usesResolver := strings.Contains(content, "mnemo projects id") ||
+				strings.Contains(content, `"mnemo", ["projects", "id"`) ||
+				strings.Contains(content, `["mnemo", "projects", "id"`)
+			if !usesResolver {
+				t.Errorf("%s does not use the canonical project resolver", path)
 			}
-			fromMarker := strings.Contains(content, "mnemo json id") ||
-				strings.Contains(content, ".id")
-			if !fromMarker {
-				t.Errorf("%s uses project identity but does not resolve it from .mnemo id", path)
+			if strings.Contains(content, "mnemo json id") ||
+				strings.Contains(content, "rev-parse") ||
+				strings.Contains(content, "readFileSync") {
+				t.Errorf("%s still resolves project markers independently", path)
 			}
 			if strings.Contains(content, "tr '/' '-'") || strings.Contains(content, `tr "/" "-"`) {
 				t.Errorf("%s still derives project identity from filesystem path", path)

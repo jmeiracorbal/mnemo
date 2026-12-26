@@ -73,6 +73,9 @@ func ShouldCheck(currentVersion string, args []string, stderr *os.File, getenv f
 
 func commandSkipsUpdateCheck(args []string) bool {
 	command := args[0]
+	if command == "projects" && len(args) > 1 && args[1] == "id" {
+		return true
+	}
 	switch command {
 	case "mcp", "json", "json-merge", "extract-transcript", "update", "--version", "version", "help", "--help", "-h":
 		return true

@@ -10,6 +10,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 // runCredential is the agent-neutral half of request authentication for hooks.
@@ -55,7 +56,7 @@ func signToolCall(adapter agents.CredentialAdapter, payload []byte) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	project, err := markerProject(eventGitRoot(call.Workspace))
+	marker, err := projectmarker.Resolve(call.Workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func signToolCall(adapter agents.CredentialAdapter, payload []byte) ([]byte, err
 		return nil, err
 	}
 	credential, err := signer.Sign(call.NativeID, requestauth.Request{
-		Agent: string(adapter.Agent()), Project: project, Action: call.Action, Arguments: call.Arguments,
+		Agent: string(adapter.Agent()), Project: marker.ID, Action: call.Action, Arguments: call.Arguments,
 		Omit: []string{adapter.CredentialArgument()},
 	})
 	if err != nil {

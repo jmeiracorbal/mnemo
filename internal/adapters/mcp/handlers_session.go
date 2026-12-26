@@ -5,18 +5,21 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
-		"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
 func handleSessionSummary(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		content, _ := req.GetArguments()["content"].(string)
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-
-		if err := validateMarker(project, directory); err != nil {
+		args := req.GetArguments()
+		project, directory, err := toolargs.Workspace(args)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		content, err := toolargs.RequiredString(args, "content")
+		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
@@ -42,16 +45,13 @@ func handleSessionSummary(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 
 func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		content, _ := req.GetArguments()["content"].(string)
-		project, _ := req.GetArguments()["project"].(string)
-		directory, _ := req.GetArguments()["directory"].(string)
-		source, _ := req.GetArguments()["source"].(string)
-
-		if content == "" {
-			return mcp.NewToolResultError("content is required — include text with a '## Key Learnings:' section"), nil
+		args := req.GetArguments()
+		project, directory, err := toolargs.Workspace(args)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
-
-		if err := validateMarker(project, directory); err != nil {
+		input, err := toolargs.Passive(args, project, "mcp-passive")
+		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
@@ -60,14 +60,9 @@ func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
 
-		if source == "" {
-			source = "mcp-passive"
-		}
-
-		result, err := s.CapturePassive(ctx, session.requestID("mem_capture_passive"), protocol.CapturePassiveInput{
-			SessionID: session.ID, ProjectID: project, Content: content,
-			Source: source, Provenance: mcpProvenance("mem_capture_passive"),
-		})
+		input.SessionID = session.ID
+		input.Provenance = mcpProvenance("mem_capture_passive")
+		result, err := s.CapturePassive(ctx, session.requestID("mem_capture_passive"), input)
 		if err != nil {
 			return mcp.NewToolResultError("Passive capture failed: " + err.Error()), nil
 		}

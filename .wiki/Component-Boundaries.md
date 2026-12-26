@@ -3,7 +3,11 @@
 | Component | Owns | Does not own |
 |---|---|---|
 | `cmd/mnemo` | CLI, installation and service orchestration | Independent memory persistence |
-| `internal/mcp`, `internal/adapters`, shipped hooks | Agent translation, native identity and workspace validation | SQLite, internal session IDs, broker details in external consumers |
+| `internal/adapters/mcp` | MCP server, tool schemas, transport ownership and presentation | Agent-specific carriers, SQLite |
+| `internal/adapters/native` | Native tool dispatch and workspace-scoped presentation | MCP transport, SQLite |
+| `internal/adapters/agents`, shipped hooks | Agent-specific identity and carrier extraction | Common tool validation, session persistence |
+| `internal/adapters/toolargs` | Shared typed tool arguments | Transport, agent-specific carrier extraction |
+| `internal/projectmarker` | Authoritative workspace marker and project identity | Controller operations, persistence |
 | `protocol` | Versioned domain DTOs, resource references, operation kinds and errors | Storage or transport implementation |
 | `client` | Public invocation, active endpoint discovery, response validation | Local database access |
 | `internal/events` | Message delivery, controller dispatch, recovery and configuration lifecycle | Agent-specific memory semantics |

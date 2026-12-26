@@ -7,6 +7,7 @@ import (
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
 	"github.com/jmeiracorbal/mnemo/v2/internal/doctor"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 func TestParseDoctorArgs(t *testing.T) {
@@ -30,7 +31,7 @@ func TestBuildDoctorReportChecksCodexGlobalInstall(t *testing.T) {
 	project := t.TempDir()
 	dataDir := t.TempDir()
 
-	if err := agentinit.EnsureMarkerWithID(project, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(project, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	if _, err := agentinit.Refresh(home, "/bin/mnemo", "codex"); err != nil {
@@ -56,7 +57,7 @@ func TestBuildDoctorReportWarnsWhenProjectMarkerMissing(t *testing.T) {
 func TestBuildDoctorReportWarnsOnCompetingMemory(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
-	if err := agentinit.EnsureMarkerWithID(project, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(project, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	writeFile(t, filepath.Join(project, "MEMORY.md"), "# native memory\n")

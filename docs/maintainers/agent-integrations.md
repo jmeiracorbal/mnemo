@@ -61,6 +61,16 @@ static MCP configuration: it cannot inject a Pi session ID into its child
 process. Register tools synchronously while loading the extension, not from an
 asynchronous session event.
 
+## Adapter boundaries
+
+`internal/adapters/mcp` owns the existing MCP server, tool registration, runtime
+and transport-specific presentation. `internal/adapters/native` owns native
+agent tool dispatch and validates its explicit workspace metadata;
+`cmd/mnemo` parses CLI flags and configures the public client. Both use `internal/adapters/toolargs` for shared argument decoding and
+`internal/adapters/agents` for agent-specific identity contracts. No agent
+implements an identical argument parser merely to satisfy an interface. The
+controller and persistence do not depend on these presentation adapters.
+
 ## Integration ownership
 
 The `mnemo` binary is the only owner of every agent integration. `mnemo setup
@@ -99,8 +109,25 @@ not calculate it. Do not substitute a path, PID, another agent's native ID or
 a latest-session lookup when it is unavailable; report the adapter capability
 instead. See [`docs/DURABLE_EVENTS.md`](../DURABLE_EVENTS.md).
 
-Shipped hooks and extensions resolve `PROJECT` exclusively from `.mnemo.id`.
-They must never use a filesystem-derived identity.
+The `internal/projectmarker` package is the single authority for reading and
+validating `.mnemo.id`. Go consumers use it directly; shell and TypeScript
+integrations use `mnemo projects id <absolute-directory>`. The command returns
+the ID on stdout, exits 3 only when the marker is absent, and reports malformed
+markers and invalid workspaces as errors. No controller or SQLite access is
+needed for this local metadata read. Git worktrees resolve their root; non-Git
+workspaces use only the explicit directory. A Git discovery failure must not
+select another marker, and a missing hook workspace must not select the
+process working directory. Legacy identity derivation is exclusive to explicit
+migration, never runtime resolution.
+
+The `internal/adapters/toolargs` package decodes tool inputs for MCP and
+native agents before controller dispatch. Integer fields reject fractional,
+non-numeric, and out-of-range values; booleans and strings reject other JSON
+types. Omitted fields use the documented tool defaults. Native adapters
+retain validated workspace scope; an invalid project filter must never widen
+a query. Session-associated tools decode required content and other inputs
+before resolving a session. The public domain contract and controller remain
+unchanged.
 
 ## Skills
 

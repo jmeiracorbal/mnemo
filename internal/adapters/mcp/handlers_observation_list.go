@@ -4,14 +4,14 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/observationargs"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
 
 func handleListObservations(s MemoryBackend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		input, err := observationargs.List(req.GetArguments())
+		input, err := toolargs.List(req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}

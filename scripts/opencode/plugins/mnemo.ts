@@ -1,20 +1,13 @@
 import { Plugin } from "@opencode/plugin"
-import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-function gitRoot(cwd: string): string {
-  const r = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" })
-  return r.exitCode === 0 ? (r.stdout?.toString().trim() ?? cwd) : cwd
-}
-
-function mnemoProject(root: string): string | null {
-  const marker = `${root}/.mnemo`
-  if (!existsSync(marker)) return null
-  try {
-    return (JSON.parse(readFileSync(marker, "utf8")) as { id?: string }).id ?? null
-  } catch {
-    return null
-  }
+function mnemoProject(directory: string): string | null {
+  const result = Bun.spawnSync(["mnemo", "projects", "id", directory], { stderr: "pipe" })
+  if (result.exitCode === 3) return null
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString().trim() || `mnemo projects id exited ${result.exitCode}`)
+  const id = result.stdout.toString().trim()
+  if (!id) throw new Error("mnemo returned an empty project identity")
+  return id
 }
 
 function run(cmd: string[]): { ok: boolean; out: string } {
@@ -46,8 +39,7 @@ export default Plugin.define({
   async setup(ctx) {
     const PROTOCOL = await Bun.file(join(import.meta.dir, "mnemo-protocol.md")).text()
     const directory = ctx.location.directory as string
-    const root = gitRoot(directory)
-    const project = mnemoProject(root)
+    const project = mnemoProject(directory)
 
     if (!project) return
 
