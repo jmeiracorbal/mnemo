@@ -9,7 +9,7 @@ import (
 
 	_ "github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents/mnemo-cursor"
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
-	"github.com/jmeiracorbal/mnemo/v2/internal/mcp"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/mcp"
 	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 )
 

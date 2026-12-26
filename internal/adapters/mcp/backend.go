@@ -2,10 +2,8 @@ package mcp
 
 import (
 	"context"
-	"path/filepath"
 
 	"github.com/jmeiracorbal/mnemo/v2/client"
-	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -32,14 +30,4 @@ type MemoryBackend interface {
 	Limits(context.Context) (protocol.LimitsOutput, error)
 }
 
-// ControllerBackend is the Mnemo public client used by the MCP presentation
-// adapter; it introduces no new transport, proxy or store implementation.
-type ControllerBackend struct{ *client.Client }
-
-func NewControllerBackend(cfg events.Config) (*ControllerBackend, error) {
-	api, err := client.New(filepath.Dir(cfg.DataDir))
-	if err != nil { return nil, err }
-	return &ControllerBackend{Client: api}, nil
-}
-
-var _ MemoryBackend = (*ControllerBackend)(nil)
+var _ MemoryBackend = (*client.Client)(nil)

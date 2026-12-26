@@ -2,7 +2,6 @@ package doctor
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,6 +13,7 @@ import (
 	dbmigrate "github.com/jmeiracorbal/mnemo/v2/internal/db/migrate"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 type Options struct {
@@ -58,9 +58,13 @@ func BuildReport(opts Options) Report {
 	if err != nil {
 		report.addCheck(errorCheck("project_path", "resolve project path: "+err.Error(), opts.Path))
 	} else {
-		report.ProjectRoot = agentinit.ProjectRoot(absPath)
-		report.addCheck(okCheck("project_path", "project path resolved", report.ProjectRoot))
-		report.addCheck(checkProjectMarker(report.ProjectRoot))
+		report.ProjectRoot, err = projectmarker.Root(absPath)
+		if err != nil {
+			report.addCheck(errorCheck("project_path", err.Error(), absPath))
+		} else {
+			report.addCheck(okCheck("project_path", "project path resolved", report.ProjectRoot))
+			report.addCheck(checkProjectMarker(report.ProjectRoot))
+		}
 	}
 
 	home := opts.Home
@@ -181,20 +185,13 @@ func errorCheck(id, message, path string) Check {
 }
 
 func checkProjectMarker(root string) Check {
-	path := filepath.Join(root, ".mnemo")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	path := filepath.Join(root, projectmarker.Name)
+	marker, err := projectmarker.Read(root)
+	if errors.Is(err, projectmarker.ErrNotInitialized) {
 		return warningCheck("project_marker", ".mnemo not found; run mnemo init to activate this project", path)
 	}
 	if err != nil {
-		return errorCheck("project_marker", "read .mnemo: "+err.Error(), path)
-	}
-	var marker agentinit.Marker
-	if err := json.Unmarshal(data, &marker); err != nil {
-		return errorCheck("project_marker", "malformed .mnemo: "+err.Error(), path)
-	}
-	if strings.TrimSpace(marker.ID) == "" {
-		return errorCheck("project_marker", ".mnemo has no project id", path)
+		return errorCheck("project_marker", err.Error(), path)
 	}
 	return Check{
 		ID: "project_marker", Status: "ok", Severity: "info", Message: ".mnemo marker is valid", Path: path,

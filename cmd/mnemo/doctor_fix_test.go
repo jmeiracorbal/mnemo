@@ -142,4 +142,14 @@ func TestClaudePreToolUseHookDeniesWritesWithoutMarker(t *testing.T) {
 	if reason := deny(run(call("mcp__mnemo__mem_save", "p2"))); !strings.Contains(reason, "mismatch") {
 		t.Fatalf("reason = %q", reason)
 	}
+	if reason := deny(run(call("mcp__mnemo__mem_save", ""))); !strings.Contains(reason, "explicit workspace and project") {
+		t.Fatalf("missing project accepted: %q", reason)
+	}
+	if reason := deny(run(`{"tool_name":"mcp__mnemo__mem_save","tool_input":{"project":"p1"}}`)); !strings.Contains(reason, "explicit workspace and project") {
+		t.Fatalf("missing workspace accepted: %q", reason)
+	}
+	writeFile(t, filepath.Join(project, ".mnemo"), `{"id":42}`)
+	if reason := deny(run(call("mcp__mnemo__mem_save", "p1"))); !strings.Contains(reason, "invalid") {
+		t.Fatalf("malformed marker accepted: %q", reason)
+	}
 }

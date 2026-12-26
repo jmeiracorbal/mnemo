@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 	"github.com/spf13/cobra"
 )
 
@@ -95,6 +96,19 @@ func addCommandTree(root *cobra.Command) {
 		addChildren(root, "setup", command(agent, "Alias for setup refresh", runSetup))
 	}
 	addChildren(root, "projects",
+		&cobra.Command{
+			Use: "id <absolute-directory>",
+			Short: "Read the canonical project identity from the workspace marker",
+			Args: cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				marker, err := projectmarker.Resolve(args[0])
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), marker.ID)
+				return err
+			},
+		},
 		command("list [--sort=FIELD] [--asc|--desc] [--unused-since=AGE] [--empty] [--json]", "List known projects", runProjectsList),
 		command("merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]", "Merge duplicate project identities", runProjectsMerge),
 		command("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),

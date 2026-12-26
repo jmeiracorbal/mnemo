@@ -3,13 +3,15 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
 	"github.com/jmeiracorbal/mnemo/v2/internal/doctor"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -64,7 +66,10 @@ type currentProjectResult struct {
 
 func handleCurrentProject() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		path, _ := req.GetArguments()["path"].(string)
+		path, err := toolargs.String(req.GetArguments(), "path")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if strings.TrimSpace(path) == "" {
 			path = "."
 		}
@@ -74,15 +79,18 @@ func handleCurrentProject() server.ToolHandlerFunc {
 			return mcp.NewToolResultError("resolve path: " + err.Error()), nil
 		}
 
-		root := agentinit.ProjectRoot(abs)
-		markerPath := filepath.Join(root, ".mnemo")
+		root, err := projectmarker.Root(abs)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		markerPath := filepath.Join(root, projectmarker.Name)
 		result := currentProjectResult{
 			ProjectRoot: root,
 			MarkerPath:  markerPath,
 		}
 
-		projectID, err := agentinit.ReadProjectID(root)
-		if err != nil {
+		marker, err := projectmarker.Read(root)
+		if errors.Is(err, projectmarker.ErrNotInitialized) {
 			result.Status = "inactive"
 			result.Message = err.Error()
 			out, marshalErr := json.MarshalIndent(result, "", "  ")
@@ -92,13 +100,12 @@ func handleCurrentProject() server.ToolHandlerFunc {
 			return mcp.NewToolResultText(string(out)), nil
 		}
 
-		marker, err := agentinit.ReadProjectMarker(root)
 		if err != nil {
 			return mcp.NewToolResultError("read project marker: " + err.Error()), nil
 		}
 
 		result.Status = "active"
-		result.ProjectID = projectID
+		result.ProjectID = marker.ID
 		result.Agents = append([]string(nil), marker.Agents...)
 		result.Message = "mnemo is active for this project; use this project ID in memory tool calls"
 
@@ -112,11 +119,17 @@ func handleCurrentProject() server.ToolHandlerFunc {
 
 func handleDoctor() server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		path, _ := req.GetArguments()["path"].(string)
+		path, err := toolargs.String(req.GetArguments(), "path")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if strings.TrimSpace(path) == "" {
 			path = "."
 		}
-		agent, _ := req.GetArguments()["agent"].(string)
+		agent, err := toolargs.String(req.GetArguments(), "agent")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 		if strings.TrimSpace(agent) == "" {
 			agent = "all"
 		}

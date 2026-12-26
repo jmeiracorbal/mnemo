@@ -1,22 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 type ToolArguments = Record<string, unknown>;
 
-function gitRoot(cwd: string): string {
-  const r = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : cwd;
-}
-
 function projectID(cwd: string): string | undefined {
-  const root = gitRoot(cwd);
-  try {
-    const marker = JSON.parse(readFileSync(join(root, ".mnemo"), "utf8"));
-    return typeof marker.id === "string" && marker.id.trim() ? marker.id.trim() : undefined;
-  } catch { return undefined; }
+  const result = spawnSync("mnemo", ["projects", "id", cwd], { encoding: "utf8" });
+  if (result.error) throw result.error;
+  if (result.status === 3) return undefined;
+  if (result.status !== 0) throw new Error(result.stderr.trim() || `mnemo projects id exited ${result.status}`);
+  const id = result.stdout.trim();
+  if (!id) throw new Error("mnemo returned an empty project identity");
+  return id;
 }
 
 // Pi owns the native session ID. This extension is therefore the only mnemo
@@ -35,10 +30,10 @@ const parameters = Type.Object({
   content_format: Type.Optional(Type.Literal("json")),
   request_id: Type.Optional(Type.String({ description: "Stable logical request ID; required for strict or exact writes" })),
   expected_revision: Type.Optional(Type.Integer({ minimum: 1 })),
-  ref: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()), min_count: Type.Optional(Type.Number()),
-  max_count: Type.Optional(Type.Number()), unused_since: Type.Optional(Type.String()), sort_by: Type.Optional(Type.String()),
+  ref: Type.Optional(Type.String()), limit: Type.Optional(Type.Integer()), min_count: Type.Optional(Type.Integer({ minimum: 0 })),
+  max_count: Type.Optional(Type.Integer({ minimum: 0 })), unused_since: Type.Optional(Type.String()), sort_by: Type.Optional(Type.String()),
   from: Type.Optional(Type.String()), to: Type.Optional(Type.String()), tag: Type.Optional(Type.String()),
-  since: Type.Optional(Type.String()), min_cooccurrence: Type.Optional(Type.Number()),
+  since: Type.Optional(Type.String()), min_cooccurrence: Type.Optional(Type.Integer({ minimum: 0 })),
   include_observations: Type.Optional(Type.Boolean()), include_sessions: Type.Optional(Type.Boolean()),
 });
 
@@ -79,11 +74,10 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function invoke(tool: string, args: ToolArguments, signal: AbortSignal | undefined, ctx: ExtensionContext) {
-    const project = projectID(ctx.cwd);
+    const project = args.project;
     const nativeID = ctx.sessionManager.getSessionId();
-    if (!project) throw new Error("mnemo project marker .mnemo with id is required");
+    if (typeof project !== "string" || !project) throw new Error("explicit project ID is required");
     if (!nativeID) throw new Error("Pi did not provide a native session id");
-    if (args.project !== project) throw new Error("project must equal the canonical id in .mnemo");
     if (args.directory !== ctx.cwd) throw new Error("directory must equal Pi's current workspace");
     const { project: _project, directory: _directory, ...arguments_ } = args;
     const result = await pi.exec("mnemo", ["events", "invoke", "--project", project, "--directory", ctx.cwd, "--agent", "pi", "--native-id", nativeID, "--tool", tool, "--payload", JSON.stringify(arguments_)], { cwd: ctx.cwd, signal, timeout: 15_000 });

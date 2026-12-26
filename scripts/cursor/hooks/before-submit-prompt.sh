@@ -14,17 +14,15 @@ INPUT=$(cat)
 WORKSPACE=$(echo "$INPUT" | mnemo json workspace_roots 0 2>/dev/null)
 PROMPT=$(echo "$INPUT" | mnemo json prompt 2>/dev/null)
 
-# Only an explicitly supplied, existing absolute workspace is authoritative.
-case "$WORKSPACE" in
-  /*) ;;
-  *) exit 0 ;;
+# Only an explicitly supplied workspace may select a project.
+[ -z "$WORKSPACE" ] && exit 0
+PROJECT=$(mnemo projects id "$WORKSPACE")
+STATUS=$?
+case "$STATUS" in
+  0) ;;
+  3) exit 0 ;;
+  *) exit "$STATUS" ;;
 esac
-[ -d "$WORKSPACE" ] || exit 0
-
-PROJECT_ROOT=$(git -C "$WORKSPACE" rev-parse --show-toplevel 2>/dev/null || echo "$WORKSPACE")
-MNEMO_FILE="${PROJECT_ROOT}/.mnemo"
-[ -f "$MNEMO_FILE" ] && PROJECT=$(mnemo json id < "$MNEMO_FILE" 2>/dev/null)
-[ -z "$PROJECT" ] && exit 0
 
 # Inject project context without publishing a guessed session identity.
 printf "\n[mnemo] Project context (%s). Session-associated MCP writes require the native identity from the per-call hook.\n" "$PROJECT"

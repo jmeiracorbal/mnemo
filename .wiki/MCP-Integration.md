@@ -9,7 +9,7 @@ mnemo setup print-config codex
 ```
 
 
-The `agent` profile contains tools for coding-session memory workflows; `admin` contains curation and inspection tools. Individual names or profiles may be selected in a comma-separated list. Use `all` for the complete registry. The [profile definitions](https://github.com/jmeiracorbal/mnemo/blob/main/internal/mcp/profiles.go) are authoritative.
+The `agent` profile contains tools for coding-session memory workflows; `admin` contains curation and inspection tools. Individual names or profiles may be selected in a comma-separated list. Use `all` for the complete registry. The [profile definitions](https://github.com/jmeiracorbal/mnemo/blob/main/internal/adapters/mcp/profiles.go) are authoritative.
 
 | Task | Tools |
 |---|---|

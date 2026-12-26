@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/client"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/native"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -60,7 +61,7 @@ indexed = true
 	api, err := client.New(root)
 	if err != nil { t.Fatal(err) }
 	invoke := func(tool string, args map[string]any) (string, error) {
-		return invokeNativeMnemoTool(ctx, api, project, workspace, "pi", "native-session", tool, args)
+		return native.Invoke(ctx, api, project, workspace, "pi", "native-session", tool, args)
 	}
 	assertCode := func(err error, code protocol.ErrorCode, reason protocol.ConflictReason) {
 		t.Helper()

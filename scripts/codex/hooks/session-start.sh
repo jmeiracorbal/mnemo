@@ -21,15 +21,18 @@ if [ -z "$SESSION_ID" ]; then
   exit 0
 fi
 
-[ -z "$CWD" ] && CWD="$(pwd)"
-
-PROJECT_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || echo "$CWD")
-MNEMO_FILE="${PROJECT_ROOT}/.mnemo"
-[ -f "$MNEMO_FILE" ] && PROJECT=$(mnemo json id < "$MNEMO_FILE" 2>/dev/null)
-if [ -z "$PROJECT" ]; then
+if [ -z "$CWD" ]; then
   printf '{"continue":true}\n'
   exit 0
 fi
+
+PROJECT=$(mnemo projects id "$CWD")
+STATUS=$?
+case "$STATUS" in
+  0) ;;
+  3) printf '{"continue":true}\n'; exit 0 ;;
+  *) exit "$STATUS" ;;
+esac
 
 STATUS="[mnemo] MCP memory connection active (project: ${PROJECT})"
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 func realTempDir(t *testing.T) string {
@@ -184,7 +186,7 @@ func TestCheckCompetingMemoryDetectsClaudeAutoMemory(t *testing.T) {
 	mkdirAll(t, filepath.Join(repo, ".git"))
 	root := filepath.Join(repo, "Sub.Dir")
 	mkdirAll(t, root)
-	if err := EnsureMarkerWithID(root, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(root, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	name := claudeProjectDirUnsafe.ReplaceAllString(repo, "-")
@@ -200,7 +202,7 @@ func TestCheckCompetingMemoryDetectsClaudeAutoMemory(t *testing.T) {
 func TestCheckCompetingMemoryDetectsCustomAutoMemoryDirectory(t *testing.T) {
 	home := realTempDir(t)
 	root := realTempDir(t)
-	if err := EnsureMarkerWithID(root, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(root, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	custom := filepath.Join(realTempDir(t), "memory")

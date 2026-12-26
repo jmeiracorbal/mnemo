@@ -10,6 +10,7 @@ import (
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 )
 
 type recordingProtocolBackend struct {
@@ -255,6 +256,36 @@ func TestMCPContextForwardsObservationLimit(t *testing.T) {
 			if !backend.contextCalled || got.Limit != tc.want || got.ProjectID != "project-1" ||
 				strings.Join(got.Tags, ",") != "auth,backend" {
 				t.Fatalf("unexpected context input: %+v", got)
+			}
+		})
+	}
+}
+
+// The shared decoder owns detailed validation. These checks ensure that an
+// invalid request is rejected at the MCP boundary, before any backend call.
+func TestMCPRejectsMalformedArgumentsBeforeDispatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		tool string
+		handler server.ToolHandlerFunc
+		args map[string]any
+	}{
+		{"mem_search", handleSearch(nil), map[string]any{"project": true}},
+		{"mem_list_tags", handleListTags(nil), map[string]any{"project": nil}},
+		{"mem_tag_stats", handleTagStats(nil), map[string]any{"limit": 1.5}},
+		{"mem_related_tags", handleRelatedTags(nil), map[string]any{"tag": "auth", "include_sessions": "false"}},
+		{"mem_timeline", handleTimeline(nil), map[string]any{"ref": "mnemo://project-1/observations/obs-1", "before": "5"}},
+		{"mem_save_prompt", handleSavePrompt(nil, nil), map[string]any{"project": "project-1", "directory": dir, "content": false}},
+		{"mem_session_summary", handleSessionSummary(nil, nil), map[string]any{"project": "project-1", "directory": dir}},
+		{"mem_capture_passive", handleCapturePassive(nil, nil), map[string]any{"project": "project-1", "directory": dir, "content": "valid", "source": nil}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			result, err := tc.handler(context.Background(), makeProtocolToolRequest(t, tc.tool, tc.args))
+			if err != nil || result == nil || !result.IsError {
+				t.Fatalf("malformed call was not rejected: %+v %v", result, err)
 			}
 		})
 	}

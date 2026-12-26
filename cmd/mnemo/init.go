@@ -11,6 +11,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 // runInit activates mnemo for one or more agents in the current project.
@@ -35,13 +36,17 @@ func runInit() {
 		fmt.Fprintf(os.Stderr, "mnemo init: %v\n", err)
 		os.Exit(1)
 	}
-	root := agentinit.ProjectRoot(abs)
+	root, err := projectmarker.Root(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mnemo init: %v\n", err)
+		os.Exit(1)
+	}
 
 	if err := agentinit.EnsureMarkerIgnored(root); err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo init: Git exclusion: %v\n", err)
 		os.Exit(1)
 	}
-	projectID, err := agentinit.EnsureProjectID(root)
+	projectID, err := projectmarker.EnsureProjectID(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo init: project ID: %v\n", err)
 		os.Exit(1)
@@ -53,7 +58,7 @@ func runInit() {
 	}
 
 	for _, a := range agents {
-		if err := agentinit.AddAgent(root, a); err != nil {
+		if err := projectmarker.AddAgent(root, a); err != nil {
 			fmt.Fprintf(os.Stderr, "mnemo init: %s: %v\n", a, err)
 			os.Exit(1)
 		}
@@ -106,14 +111,18 @@ func runMigrateProjects() {
 		fmt.Fprintf(os.Stderr, "mnemo migrate: %v\n", err)
 		os.Exit(1)
 	}
-	root := agentinit.ProjectRoot(abs)
+	root, err := projectmarker.Root(abs)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "mnemo migrate: %v\n", err)
+		os.Exit(1)
+	}
 
 	legacyRoot := root
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		legacyRoot = resolved
 	}
 
-	projectID, err := agentinit.ProjectIDForMigration(root)
+	projectID, err := projectmarker.ProjectIDForMigration(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo migrate: project ID: %v\n", err)
 		os.Exit(1)
@@ -134,7 +143,7 @@ func runMigrateProjects() {
 		os.Exit(1)
 	}
 
-	if err := agentinit.EnsureMarkerWithID(root, projectID); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(root, projectID); err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo migrate: write marker: %v\n", err)
 		os.Exit(1)
 	}
