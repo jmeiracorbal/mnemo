@@ -69,9 +69,34 @@ esac
 	}
 
 	after := doctor.BuildReport(toDoctorOptions(opts))
-	for _, id := range []string{"legacy_plugin.claudecode", "runtime_files.claudecode", "mcp_config.claudecode", "global_instructions.claudecode"} {
+	for _, id := range []string{"legacy_plugin.claudecode", "runtime_files.claudecode", "mcp_config.claudecode", "global_instructions.claudecode", "skills.claudecode"} {
 		if check := checkByID(after, id); check.Status != "ok" {
 			t.Errorf("%s after fix = %+v, want ok", id, check)
+		}
+	}
+
+	// Simulate older installed assets while leaving config and permissions valid.
+	hook := filepath.Join(home, ".claude", "hooks", "mnemo", "session-start.sh")
+	skill := filepath.Join(home, ".agents", "skills", "mnemo-doctor", "SKILL.md")
+	for _, path := range []string{hook, skill} {
+		if err := os.WriteFile(path, []byte("obsolete managed asset\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drift := doctor.BuildReport(toDoctorOptions(opts))
+	for _, id := range []string{"runtime_files.claudecode", "skills.claudecode"} {
+		if check := checkByID(drift, id); check.Status != "warning" || check.Fix != "mnemo doctor --fix --agent=claudecode" {
+			t.Fatalf("%s drift was not diagnosed: %+v", id, check)
+		}
+	}
+	out.Reset()
+	if err := fixDoctorReport(drift, opts, nil, &out); err != nil {
+		t.Fatalf("repair stale assets: %v\n%s", err, out.String())
+	}
+	after = doctor.BuildReport(toDoctorOptions(opts))
+	for _, id := range []string{"runtime_files.claudecode", "skills.claudecode"} {
+		if check := checkByID(after, id); check.Status != "ok" {
+			t.Fatalf("%s after repair = %+v", id, check)
 		}
 	}
 

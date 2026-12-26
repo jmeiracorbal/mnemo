@@ -14,7 +14,7 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
 
 - A `mem_*` tool is unavailable, appears twice, or fails with a configuration
   or controller error.
-- A mnemo hook prints an error, or session context from mnemo is missing.
+- A mnemo hook or native extension reports a failure, a required event map cannot load, delivery is unconfirmed, or session context from mnemo is missing.
 - After installing or upgrading mnemo, or when the user asks whether mnemo is
   working.
 
@@ -23,12 +23,17 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
 1. Run `mnemo doctor` from the project directory. Add `--agent=<agent>` to
    limit the report to the current agent (`claudecode`, `codex`, `cursor`,
    `opencode`, `pi`).
-2. Read every `warning` and `error`. A `fix:` line is present only when a
-   supported repair is available. An unresolved execution binding is an error,
-   not a healthy installation.
-3. Run `mnemo doctor --fix` (with the same `--agent` if you used it). It
-   removes legacy mnemo plugins through the agent's own CLI and rewrites the
-   mnemo configuration for the affected agents. It also repairs invalid execution
+2. Read every `warning` and `error`. Distinguish an inactive project from a
+   malformed marker, an unavailable controller, stale managed runtime files or
+   skills, and incorrect skill links. A `fix:` line identifies a supported
+   repair. An unresolved execution binding is an error, not a healthy
+   installation. Failed or unconfirmed event delivery is not proof of rollback;
+   do not replay mutations or force acknowledgments.
+3. With the user's approval, run `mnemo doctor --fix` (with the same
+   `--agent` if you used it). It
+   removes legacy mnemo plugins through the agent's own CLI and restores the
+   mnemo configuration, hooks, extensions and skills from the installed binary
+   for the affected agents through setup refresh. It also repairs invalid execution
    bindings only when an existing, unambiguous canonical session belongs to the
    same active project, is not bound elsewhere, and has no orphaned children to move. It is safe to run repeatedly.
    For unresolved bindings, present the exact impact and eligible destinations
@@ -42,8 +47,10 @@ the MCP server, hooks and skills. `mnemo doctor` checks that configuration and
    the controller; never select a generic protocol session or a live unrelated MCP
    session. Historical sessions remain closed when delayed start events arrive.
 4. Run `mnemo doctor` again and report the final status to the user.
-5. If the MCP server or hooks changed, tell the user to restart the agent
-   session so it loads them.
+5. If the MCP server, hooks, extensions or skills changed, tell the user to
+   restart the agent session so it loads them. Never report recovery solely
+   because repair returned successfully; check doctor again and distinguish
+   installation health from the outcome of an earlier unconfirmed write.
 
 ## Rules
 

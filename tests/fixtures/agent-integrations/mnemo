@@ -1,0 +1,27 @@
+#!/bin/bash
+set -eu
+
+state="${MNEMO_TEST_STATE_DIR:?missing test state directory}"
+project=$(cat "$state/project")
+failure=$(cat "$state/failure")
+
+case "$1 $2" in
+  "projects id")
+    case "$project" in
+      inactive) exit 3 ;;
+      invalid) echo PRIVATE-ERROR >&2; exit 1 ;;
+      active) printf project-1 ;;
+      *) exit 99 ;;
+    esac ;;
+  "events map")
+    [ "$failure" != map ] || exit 1
+    cat "$state/map" ;;
+  "events invoke")
+    printf 'invoke\n' >> "$state/calls"
+    [ "$failure" != context ] || { printf PARTIAL; echo PRIVATE-ERROR >&2; exit 1; }
+    printf 'probe context' ;;
+  "events publish")
+    printf 'publish\n' >> "$state/calls"
+    [ "$failure" != publish ] || { echo PRIVATE-ERROR >&2; exit 1; } ;;
+  *) exit 99 ;;
+esac
