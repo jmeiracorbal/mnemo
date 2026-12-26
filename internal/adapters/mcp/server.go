@@ -111,11 +111,11 @@ func NewServerWithRuntime(s MemoryBackend, version string, allowlist map[string]
 
 // Close releases all open sessions owned by this runtime. It is safe to call
 // after a read-only MCP connection that never created a session.
-func (r *Runtime) Close(s MemoryBackend) error {
-	return s.CloseSession(context.Background(), uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
+func (r *Runtime) Close(ctx context.Context, s MemoryBackend) error {
+	return s.CloseSession(ctx, uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
 }
 
-func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req mcp.CallToolRequest) (resolvedSession, error) {
+func (r *Runtime) resolveSession(ctx context.Context, s MemoryBackend, project, directory string, req mcp.CallToolRequest) (resolvedSession, error) {
 	identity, native, nonce, err := r.executionIdentity(project, req)
 	if err != nil {
 		return resolvedSession{}, err
@@ -128,7 +128,7 @@ func (r *Runtime) resolveSession(s MemoryBackend, project, directory string, req
 		input.NativeID = identity.NativeID
 	}
 	// The controller resolves the session and its binding in one command.
-	id, err := s.ResolveSession(context.Background(), uuid.NewString(), input)
+	id, err := s.ResolveSession(ctx, uuid.NewString(), input)
 	if err != nil {
 		return resolvedSession{}, err
 	}

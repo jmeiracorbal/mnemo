@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -8,14 +9,14 @@ import (
 func TestListProjectSummariesIncludesRegisteredAndActivityProjects(t *testing.T) {
 	s := newTestStore(t)
 
-	if err := s.EnsureProject("registered", "Registered"); err != nil {
+	if err := s.EnsureProject(context.Background(), "registered", "Registered"); err != nil {
 		t.Fatalf("ensure project: %v", err)
 	}
-	sAlpha, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-alpha", 0)
+	sAlpha, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-alpha", 0)
 	if err != nil {
 		t.Fatalf("create alpha session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sAlpha,
 		Type:      "decision",
 		Title:     "Alpha",
@@ -25,7 +26,7 @@ func TestListProjectSummariesIncludesRegisteredAndActivityProjects(t *testing.T)
 	}); err != nil {
 		t.Fatalf("add alpha observation: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{SessionID: sAlpha, Content: "Alpha prompt", Project: "alpha"}); err != nil {
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: sAlpha, Content: "Alpha prompt", Project: "alpha"}); err != nil {
 		t.Fatalf("add alpha prompt: %v", err)
 	}
 	if _, err := s.db.Exec(`UPDATE sessions SET started_at = '2026-01-01 10:00:00' WHERE id = ?`, sAlpha); err != nil {
@@ -38,7 +39,7 @@ func TestListProjectSummariesIncludesRegisteredAndActivityProjects(t *testing.T)
 		t.Fatalf("update alpha prompt: %v", err)
 	}
 
-	projects, err := s.ListProjectSummaries()
+	projects, err := s.ListProjectSummaries(context.Background())
 	if err != nil {
 		t.Fatalf("list project summaries: %v", err)
 	}
@@ -69,17 +70,17 @@ func TestListProjectSummariesIncludesRegisteredAndActivityProjects(t *testing.T)
 func TestBuildProjectMergePlan(t *testing.T) {
 	s := newTestStore(t)
 
-	if err := s.EnsureProject("alpha-legacy", "Alpha Legacy"); err != nil {
+	if err := s.EnsureProject(context.Background(), "alpha-legacy", "Alpha Legacy"); err != nil {
 		t.Fatalf("ensure source project: %v", err)
 	}
-	if err := s.EnsureProject("11111111-2222-3333-4444-555555555555", "Alpha"); err != nil {
+	if err := s.EnsureProject(context.Background(), "11111111-2222-3333-4444-555555555555", "Alpha"); err != nil {
 		t.Fatalf("ensure destination project: %v", err)
 	}
-	sAlphaLegacy, err := s.ResolveMCPInstanceSession("alpha-legacy", "/tmp/alpha", "s-alpha-legacy", 0)
+	sAlphaLegacy, err := s.ResolveMCPInstanceSession(context.Background(), "alpha-legacy", "/tmp/alpha", "s-alpha-legacy", 0)
 	if err != nil {
 		t.Fatalf("create source session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sAlphaLegacy,
 		Type:      "decision",
 		Title:     "Alpha decision",
@@ -89,11 +90,11 @@ func TestBuildProjectMergePlan(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add source observation: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{SessionID: sAlphaLegacy, Content: "Alpha prompt", Project: "alpha-legacy"}); err != nil {
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: sAlphaLegacy, Content: "Alpha prompt", Project: "alpha-legacy"}); err != nil {
 		t.Fatalf("add source prompt: %v", err)
 	}
 
-	plan, err := s.BuildProjectMergePlan("alpha-legacy", "11111111-2222-3333-4444-555555555555")
+	plan, err := s.BuildProjectMergePlan(context.Background(), "alpha-legacy", "11111111-2222-3333-4444-555555555555")
 	if err != nil {
 		t.Fatalf("build project merge plan: %v", err)
 	}
@@ -110,17 +111,17 @@ func TestMergeProjectsConsolidatesProjectData(t *testing.T) {
 	source := "alpha-legacy"
 	destination := "11111111-2222-3333-4444-555555555555"
 
-	if err := s.EnsureProject(source, "Alpha Legacy"); err != nil {
+	if err := s.EnsureProject(context.Background(), source, "Alpha Legacy"); err != nil {
 		t.Fatalf("ensure source project: %v", err)
 	}
-	if err := s.EnsureProject(destination, "Alpha"); err != nil {
+	if err := s.EnsureProject(context.Background(), destination, "Alpha"); err != nil {
 		t.Fatalf("ensure destination project: %v", err)
 	}
-	sAlphaLegacy, err := s.ResolveMCPInstanceSession(source, "/tmp/alpha", "s-alpha-legacy", 0)
+	sAlphaLegacy, err := s.ResolveMCPInstanceSession(context.Background(), source, "/tmp/alpha", "s-alpha-legacy", 0)
 	if err != nil {
 		t.Fatalf("create source session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sAlphaLegacy,
 		Type:      "decision",
 		Title:     "Alpha merge",
@@ -130,11 +131,11 @@ func TestMergeProjectsConsolidatesProjectData(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add source observation: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{SessionID: sAlphaLegacy, Content: "Alpha prompt", Project: source}); err != nil {
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: sAlphaLegacy, Content: "Alpha prompt", Project: source}); err != nil {
 		t.Fatalf("add source prompt: %v", err)
 	}
 
-	result, err := s.MergeProjects(source, destination)
+	result, err := s.MergeProjects(context.Background(), source, destination)
 	if err != nil {
 		t.Fatalf("merge projects: %v", err)
 	}
@@ -142,13 +143,13 @@ func TestMergeProjectsConsolidatesProjectData(t *testing.T) {
 		t.Fatalf("unexpected merge result: %+v", result)
 	}
 
-	if project, err := s.GetProjectByID(source); err != nil {
+	if project, err := s.GetProjectByID(context.Background(), source); err != nil {
 		t.Fatalf("get source project: %v", err)
 	} else if project != nil {
 		t.Fatalf("source project metadata still exists: %+v", project)
 	}
 
-	projects, err := s.ListProjectSummaries()
+	projects, err := s.ListProjectSummaries(context.Background())
 	if err != nil {
 		t.Fatalf("list project summaries: %v", err)
 	}
@@ -163,14 +164,14 @@ func TestMergeProjectsConsolidatesProjectData(t *testing.T) {
 		t.Fatalf("unexpected destination summary: %+v", summary)
 	}
 
-	results, err := s.Search("Alpha merge", SearchOptions{Project: destination, Limit: 10})
+	results, err := s.Search(context.Background(), "Alpha merge", SearchOptions{Project: destination, Limit: 10})
 	if err != nil {
 		t.Fatalf("search destination project: %v", err)
 	}
 	if len(results) != 1 {
 		t.Fatalf("expected destination search result, got %d", len(results))
 	}
-	results, err = s.Search("Alpha merge", SearchOptions{Project: source, Limit: 10})
+	results, err = s.Search(context.Background(), "Alpha merge", SearchOptions{Project: source, Limit: 10})
 	if err != nil {
 		t.Fatalf("search source project: %v", err)
 	}
@@ -183,11 +184,11 @@ func TestMergeProjectsConsolidatesProjectData(t *testing.T) {
 func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing.T) {
 	s := newTestStore(t)
 
-	sAlpha, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-alpha", 0)
+	sAlpha, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-alpha", 0)
 	if err != nil {
 		t.Fatalf("create alpha session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sAlpha,
 		Type:      "decision",
 		Title:     "Alpha rename",
@@ -198,7 +199,7 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 		t.Fatalf("add alpha observation: %v", err)
 	}
 
-	result, err := s.RenameProject(ProjectRenameSelector{ID: "alpha"}, "Alpha Project")
+	result, err := s.RenameProject(context.Background(), ProjectRenameSelector{ID: "alpha"}, "Alpha Project")
 	if err != nil {
 		t.Fatalf("rename project: %v", err)
 	}
@@ -206,7 +207,7 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 		t.Fatalf("unexpected rename result: %+v", result)
 	}
 
-	project, err := s.GetProjectByID("alpha")
+	project, err := s.GetProjectByID(context.Background(), "alpha")
 	if err != nil {
 		t.Fatalf("get project metadata: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 		t.Fatalf("project metadata = %+v, want renamed metadata", project)
 	}
 
-	projects, err := s.ListProjectSummaries()
+	projects, err := s.ListProjectSummaries(context.Background())
 	if err != nil {
 		t.Fatalf("list project summaries: %v", err)
 	}
@@ -223,14 +224,14 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 		t.Fatalf("unexpected renamed summary: %+v in %+v", summary, projects)
 	}
 
-	results, err := s.Search("Alpha rename", SearchOptions{Project: "alpha", Limit: 10})
+	results, err := s.Search(context.Background(), "Alpha rename", SearchOptions{Project: "alpha", Limit: 10})
 	if err != nil {
 		t.Fatalf("search renamed project id: %v", err)
 	}
 	if len(results) != 1 {
 		t.Fatalf("expected activity to remain under project id alpha, got %d", len(results))
 	}
-	results, err = s.Search("Alpha rename", SearchOptions{Project: "Alpha Project", Limit: 10})
+	results, err = s.Search(context.Background(), "Alpha rename", SearchOptions{Project: "Alpha Project", Limit: 10})
 	if err != nil {
 		t.Fatalf("search display name: %v", err)
 	}
@@ -242,18 +243,18 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 func TestRenameProjectSelectsByPath(t *testing.T) {
 	s := newTestStore(t)
 
-	if _, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-alpha", 0); err != nil {
+	if _, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-alpha", 0); err != nil {
 		t.Fatalf("create alpha session: %v", err)
 	}
 
-	result, err := s.RenameProject(ProjectRenameSelector{Path: "/tmp/alpha/."}, "Alpha Project")
+	result, err := s.RenameProject(context.Background(), ProjectRenameSelector{Path: "/tmp/alpha/."}, "Alpha Project")
 	if err != nil {
 		t.Fatalf("rename project by path: %v", err)
 	}
 	if !result.Renamed || result.Plan.Selector != "path" || result.Plan.SelectorValue != "/tmp/alpha" {
 		t.Fatalf("unexpected path rename result: %+v", result)
 	}
-	project, err := s.GetProjectByID("alpha")
+	project, err := s.GetProjectByID(context.Background(), "alpha")
 	if err != nil {
 		t.Fatalf("get project metadata: %v", err)
 	}
@@ -265,14 +266,14 @@ func TestRenameProjectSelectsByPath(t *testing.T) {
 func TestBuildProjectRenamePlanByPathRejectsAmbiguousPath(t *testing.T) {
 	s := newTestStore(t)
 
-	if _, err := s.ResolveMCPInstanceSession("alpha", "/tmp/shared", "s-alpha", 0); err != nil {
+	if _, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/shared", "s-alpha", 0); err != nil {
 		t.Fatalf("create alpha session: %v", err)
 	}
-	if _, err := s.ResolveMCPInstanceSession("beta", "/tmp/shared", "s-beta", 0); err != nil {
+	if _, err := s.ResolveMCPInstanceSession(context.Background(), "beta", "/tmp/shared", "s-beta", 0); err != nil {
 		t.Fatalf("create beta session: %v", err)
 	}
 
-	_, err := s.BuildProjectRenamePlan(ProjectRenameSelector{Path: "/tmp/shared/."}, "Shared")
+	_, err := s.BuildProjectRenamePlan(context.Background(), ProjectRenameSelector{Path: "/tmp/shared/."}, "Shared")
 	if err == nil {
 		t.Fatal("expected ambiguous path error")
 	}
@@ -283,13 +284,13 @@ func TestBuildProjectRenamePlanByPathRejectsAmbiguousPath(t *testing.T) {
 
 func TestBuildProjectMergePlanRejectsMissingProjects(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.EnsureProject("alpha", "Alpha"); err != nil {
+	if err := s.EnsureProject(context.Background(), "alpha", "Alpha"); err != nil {
 		t.Fatalf("ensure project: %v", err)
 	}
-	if _, err := s.BuildProjectMergePlan("missing", "alpha"); err == nil {
+	if _, err := s.BuildProjectMergePlan(context.Background(), "missing", "alpha"); err == nil {
 		t.Fatal("expected missing source error")
 	}
-	if _, err := s.BuildProjectMergePlan("alpha", "missing"); err == nil {
+	if _, err := s.BuildProjectMergePlan(context.Background(), "alpha", "missing"); err == nil {
 		t.Fatal("expected missing destination error")
 	}
 }

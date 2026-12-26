@@ -26,7 +26,7 @@ func TestPublicTagMergeIsProjectScoped(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := memory.SetSessionTags(session, []string{"source-tag"}); err != nil {
+		if err := memory.SetSessionTags(ctx, session, []string{"source-tag"}); err != nil {
 			t.Fatal(err)
 		}
 		ref, err := api.Create(ctx, project+"-create", protocol.ObservationCreateInput{
@@ -61,7 +61,7 @@ func TestPublicTagMergeIsProjectScoped(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(observation.Tags, want) {
 			t.Fatalf("observation %s: %+v (%v)", record.project, observation, err)
 		}
-		session, err := memory.GetSession(record.session)
+		session, err := memory.GetSession(ctx, record.session)
 		if err != nil || !reflect.DeepEqual(session.Tags, want) {
 			t.Fatalf("session %s: %+v (%v)", record.project, session, err)
 		}

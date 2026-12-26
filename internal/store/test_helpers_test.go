@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -32,7 +33,7 @@ func newTestStore(t *testing.T) *Store {
 
 func newTestSession(t *testing.T, s *Store, instanceID, project string) string {
 	t.Helper()
-	id, err := s.ResolveMCPInstanceSession(project, "/tmp/"+instanceID, instanceID, 0)
+	id, err := s.ResolveMCPInstanceSession(context.Background(), project, "/tmp/"+instanceID, instanceID, 0)
 	if err != nil {
 		t.Fatalf("ResolveMCPInstanceSession(%q): %v", instanceID, err)
 	}

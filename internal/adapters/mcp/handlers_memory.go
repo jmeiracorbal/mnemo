@@ -71,7 +71,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 
 		suggestedTopicKey := suggestTopicKey(typ, title, content)
 
-		session, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(ctx, s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}
@@ -193,7 +193,7 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		session, err := runtime.resolveSession(s, project, directory, req)
+		session, err := runtime.resolveSession(ctx, s, project, directory, req)
 		if err != nil {
 			return mcp.NewToolResultError("No active session: " + err.Error()), nil
 		}

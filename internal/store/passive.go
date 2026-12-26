@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -71,7 +73,10 @@ func cleanMarkdown(text string) string {
 }
 
 // PassiveCapture extracts learnings from text and saves them as observations.
-func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, error) {
+func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*PassiveCaptureResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	result := &PassiveCaptureResult{}
 
 	learnings := ExtractLearnings(p.Content)
@@ -91,36 +96,49 @@ func (s *Store) PassiveCapture(p PassiveCaptureParams) (*PassiveCaptureResult, e
 		}
 	}
 
-	for _, learning := range learnings {
-		normHash := hashNormalized(learning)
-		_, err := s.q.FindObservationByHashAndProject(context.Background(), dbgen.FindObservationByHashAndProjectParams{
-			NormalizedHash: sqlNullString(normHash), Project: p.Project,
-		})
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		for _, learning := range learnings {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			normHash := hashNormalized(learning)
+			_, err := q.FindObservationByHashAndProject(ctx, dbgen.FindObservationByHashAndProjectParams{
+				NormalizedHash: sqlNullString(normHash), Project: p.Project,
+			})
 
-		if err == nil {
-			result.Duplicates++
-			continue
-		}
+			if err == nil {
+				result.Duplicates++
+				continue
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("passive capture duplicate lookup: %w", err)
+			}
 
-		title := learning
-		if len(title) > 60 {
-			title = title[:60] + "..."
-		}
+			title := learning
+			if len(title) > 60 {
+				title = title[:60] + "..."
+			}
 
-		_, err = s.AddObservation(AddObservationParams{
-			SessionID:  p.SessionID,
-			Type:       "passive",
-			Title:      title,
-			Content:    learning,
-			Project:    p.Project,
-			Scope:      "project",
-			ToolName:   p.Source,
-			Provenance: p.Provenance,
-		})
-		if err != nil {
-			return result, fmt.Errorf("passive capture save: %w", err)
+			_, err = s.addObservationTx(ctx, tx, AddObservationParams{
+				SessionID:  p.SessionID,
+				Type:       "passive",
+				Title:      title,
+				Content:    learning,
+				Project:    p.Project,
+				Scope:      "project",
+				ToolName:   p.Source,
+				Provenance: p.Provenance,
+			})
+			if err != nil {
+				return fmt.Errorf("passive capture save: %w", err)
+			}
+			result.Saved++
 		}
-		result.Saved++
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return result, nil

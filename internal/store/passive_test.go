@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -138,7 +139,7 @@ func TestExtractLearningsCleansMarkdown(t *testing.T) {
 func TestPassiveCaptureStoresLearnings(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -148,7 +149,7 @@ func TestPassiveCaptureStoresLearnings(t *testing.T) {
 1. bcrypt cost=12 is the right balance for our server performance
 2. JWT refresh tokens need atomic rotation to prevent race conditions
 `
-	result, err := s.PassiveCapture(PassiveCaptureParams{
+	result, err := s.PassiveCapture(context.Background(), PassiveCaptureParams{
 		SessionID: s1,
 		Content:   text,
 		Source:    "test",
@@ -163,7 +164,7 @@ func TestPassiveCaptureStoresLearnings(t *testing.T) {
 		t.Fatalf("expected 2 saved, got %d", result.Saved)
 	}
 
-	obs, err := s.RecentObservations("mnemo", "", 10)
+	obs, err := s.RecentObservations(context.Background(), "mnemo", "", 10)
 	if err != nil {
 		t.Fatalf("all observations: %v", err)
 	}
@@ -183,12 +184,12 @@ func TestPassiveCaptureStoresLearnings(t *testing.T) {
 func TestPassiveCaptureEmptyContent(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	result, err := s.PassiveCapture(PassiveCaptureParams{
+	result, err := s.PassiveCapture(context.Background(), PassiveCaptureParams{
 		SessionID: s1,
 		Content:   "",
 		Source:    "test",
@@ -204,13 +205,13 @@ func TestPassiveCaptureEmptyContent(t *testing.T) {
 func TestPassiveCaptureDedupesAgainstExistingObservations(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
 	// First: agent saves actively via mem_save
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "decision",
 		Title:     "bcrypt cost",
@@ -227,7 +228,7 @@ func TestPassiveCaptureDedupesAgainstExistingObservations(t *testing.T) {
 1. bcrypt cost=12 is the right balance for our server performance
 2. JWT refresh tokens need atomic rotation to prevent race conditions
 `
-	result, err := s.PassiveCapture(PassiveCaptureParams{
+	result, err := s.PassiveCapture(context.Background(), PassiveCaptureParams{
 		SessionID: s1,
 		Content:   text,
 		Source:    "test",
@@ -253,7 +254,7 @@ func TestPassiveCaptureReturnsErrorWhenSessionDoesNotExist(t *testing.T) {
 
 1. This learning is long enough to attempt insert and fail without session
 `
-	_, err := s.PassiveCapture(PassiveCaptureParams{
+	_, err := s.PassiveCapture(context.Background(), PassiveCaptureParams{
 		SessionID: "missing-session",
 		Content:   text,
 		Source:    "test",

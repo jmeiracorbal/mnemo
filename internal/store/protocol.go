@@ -24,6 +24,12 @@ func protocolFailure(code protocol.ErrorCode, message string) json.RawMessage {
 // ExecuteProtocolRequest dispatches the public domain contract. It does not
 // introduce another store, controller, or listener.
 func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error) {
+	if ctx == nil {
+		return nil, errors.New("mnemo: request context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var request protocol.Request
 	if err := json.Unmarshal(payload, &request); err != nil {
 		return protocolFailure(protocol.CodeInvalidRequest, "invalid protocol envelope"), nil
@@ -49,7 +55,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 	case protocol.OperationLimitsGet:
 		result = protocol.LimitsOutput{MaxObservationLength: s.MaxObservationLength()}
 	case protocol.OperationStatsGet:
-		stats, err := s.Stats()
+		stats, err := s.Stats(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +75,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid observation.search input"}
 			break
 		}
-		rows, err := s.Search(input.Query, SearchOptions{
+		rows, err := s.Search(ctx, input.Query, SearchOptions{
 			Project: input.ProjectID, Type: input.Type, Scope: input.Scope,
 			TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
 			Limit: input.Limit, ExtensionFilters:input.ExtensionFilters,
@@ -125,7 +131,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "observation.update requires at least one change"}
 			break
 		}
-		updated, err := s.UpdateObservation(id, UpdateObservationParams{
+		updated, err := s.UpdateObservation(ctx, id, UpdateObservationParams{
 			Type: change.Type, Title: change.Title, Content: change.Content,
 			Scope: change.Scope, TopicKey: change.TopicKey, Tags: change.Tags,
 			Extensions:change.Extensions,ExpectedRevision:input.ExpectedRevision,
@@ -144,7 +150,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: code, Message: err.Error()}
 			break
 		}
-		if err := s.DeleteObservation(id); err != nil { return nil, err }
+		if err := s.DeleteObservation(ctx, id); err != nil { return nil, err }
 		result = struct{}{}
 	case protocol.OperationObservationTimeline:
 		var input protocol.ObservationTimelineInput
@@ -157,7 +163,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: code, Message: err.Error()}
 			break
 		}
-		timeline, err := s.Timeline(id, input.Before, input.After)
+		timeline, err := s.Timeline(ctx, id, input.Before, input.After)
 		if err != nil { return nil, err }
 		out := protocol.ObservationTimelineOutput{
 			Focus: projectObservation(input.Ref, &timeline.Focus),
@@ -169,12 +175,12 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			if timeline.SessionInfo.Summary != nil { out.SessionSummary = *timeline.SessionInfo.Summary }
 		}
 		for _, item := range timeline.Before {
-			ref, err := s.protocolTimelineRef(input.Ref.ProjectID, item.ID)
+			ref, err := s.protocolTimelineRef(ctx, input.Ref.ProjectID, item.ID)
 			if err != nil { return nil, err }
 			out.Before = append(out.Before, projectTimelineObservation(ref, &item))
 		}
 		for _, item := range timeline.After {
-			ref, err := s.protocolTimelineRef(input.Ref.ProjectID, item.ID)
+			ref, err := s.protocolTimelineRef(ctx, input.Ref.ProjectID, item.ID)
 			if err != nil { return nil, err }
 			out.After = append(out.After, projectTimelineObservation(ref, &item))
 		}
@@ -185,7 +191,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid context.build input"}
 			break
 		}
-		value, err := s.FormatContextOpts(input.ProjectID, input.Scope, ContextOptions{
+		value, err := s.FormatContextOpts(ctx, input.ProjectID, input.Scope, ContextOptions{
 			Limit: input.Limit, TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
 		})
 		if err != nil { return nil, err }
@@ -214,13 +220,13 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			identity, err = agents.NewIdentity(agents.Agent(input.AgentID), input.ProjectID, input.NativeID)
 			if err == nil {
 				if mcpIdentity {
-					sessionID, err = s.resolveMCPExecutionSession(identity, input.Directory, input.InstanceID, input.PID)
+					sessionID, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
 				} else {
-					sessionID, err = s.ensureExecutionSession(identity, input.Directory)
+					sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory)
 				}
 			}
 		} else {
-			sessionID, err = s.ResolveMCPInstanceSession(input.ProjectID, input.Directory, input.InstanceID, input.PID)
+			sessionID, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
 		}
 		if err != nil { return nil, err }
 		result = protocol.SessionResolveOutput{SessionID: sessionID}
@@ -234,7 +240,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "instance_id is required"}
 			break
 		}
-		if err := s.CloseMCPInstanceSessions(input.InstanceID); err != nil { return nil, err }
+		if err := s.CloseMCPInstanceSessions(ctx, input.InstanceID); err != nil { return nil, err }
 		result = struct{}{}
 	case protocol.OperationDeliveryFailuresCheck:
 		checked, err := s.checkDeliveryFailures(ctx)
@@ -264,7 +270,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, agent_id, native_id and session_id are required"}
 			break
 		}
-		if err := s.BindExecutionSession(input.ProjectID, agents.Agent(input.AgentID), input.NativeID, input.SessionID); err != nil {
+		if err := s.BindExecutionSession(ctx, input.ProjectID, agents.Agent(input.AgentID), input.NativeID, input.SessionID); err != nil {
 			return nil, err
 		}
 		result = struct{}{}
@@ -276,14 +282,15 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		switch request.Operation {
 		case protocol.OperationSessionExists:
-			_, err := s.GetSession(input.SessionID)
+			_, err := s.GetSession(ctx, input.SessionID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) { return nil, err }
 			result = protocol.SessionExistsOutput{Exists: err == nil}
 		case protocol.OperationSessionObservationCount:
-			count, err := s.ObsCount(input.SessionID)
+			count, err := s.ObsCount(ctx, input.SessionID)
 			if err != nil { return nil, err }
 			result = protocol.SessionCountOutput{Count: count}
 		case protocol.OperationSessionProjectObservationCount:
-			count, err := s.ObsCountForSession(input.SessionID)
+			count, err := s.ObsCountForSession(ctx, input.SessionID)
 			if err != nil { return nil, err }
 			result = protocol.SessionCountOutput{Count: count}
 		}
@@ -293,7 +300,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid tag.list input"}
 			break
 		}
-		tags, err := s.ListTags(input.ProjectID)
+		tags, err := s.ListTags(ctx, input.ProjectID)
 		if err != nil { return nil, err }
 		result = protocol.TagListOutput{Tags: publicTags(tags)}
 	case protocol.OperationTagStats:
@@ -303,7 +310,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		opt := input.Options
-		tags, err := s.TagStats(input.ProjectID, TagStatsOptions{
+		tags, err := s.TagStats(ctx, input.ProjectID, TagStatsOptions{
 			MinCount: opt.MinCount, MaxCount: opt.MaxCount,
 			UnusedSince: opt.UnusedSince, Limit: opt.Limit, SortBy: opt.SortBy,
 		})
@@ -316,7 +323,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		opt := input.Options
-		tags, err := s.RelatedTags(input.ProjectID, input.Tag, RelatedTagsOptions{
+		tags, err := s.RelatedTags(ctx, input.ProjectID, input.Tag, RelatedTagsOptions{
 			Limit: opt.Limit, Since: opt.Since, MinCooccurrence: opt.MinCooccurrence,
 			IncludeObservations: opt.IncludeObservations, IncludeSessions: opt.IncludeSessions,
 		})
@@ -343,7 +350,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "two distinct tag names are required"}
 			break
 		}
-		observations, sessions, err := s.MergeTags(input.ProjectID, input.From, input.To)
+		observations, sessions, err := s.MergeTags(ctx, input.ProjectID, input.From, input.To)
 		if err != nil { return nil, err }
 		result = protocol.TagMergeOutput{Observations: observations, Sessions: sessions, CanonicalTo: NormalizeTag(input.To)}
 	case protocol.OperationPromptCreate:
@@ -352,12 +359,19 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, session_id and content are required"}
 			break
 		}
-		session, err := s.GetSession(input.SessionID)
-		if err != nil || session.Project != input.ProjectID {
+		session, err := s.GetSession(ctx, input.SessionID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
+				break
+			}
+			return nil, err
+		}
+		if session.Project != input.ProjectID {
 			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
 			break
 		}
-		if _, err := s.AddPrompt(AddPromptParams{
+		if _, err := s.AddPrompt(ctx, AddPromptParams{
 			SessionID: input.SessionID, Project: input.ProjectID, Content: input.Content,
 			Provenance: provenanceFromPublic(input.Provenance),
 		}); err != nil { return nil, err }
@@ -368,12 +382,19 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, session_id and content are required"}
 			break
 		}
-		session, err := s.GetSession(input.SessionID)
-		if err != nil || session.Project != input.ProjectID {
+		session, err := s.GetSession(ctx, input.SessionID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
+				break
+			}
+			return nil, err
+		}
+		if session.Project != input.ProjectID {
 			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
 			break
 		}
-		captured, err := s.PassiveCapture(PassiveCaptureParams{
+		captured, err := s.PassiveCapture(ctx, PassiveCaptureParams{
 			SessionID: input.SessionID, Project: input.ProjectID,
 			Content: input.Content, Source: input.Source,
 			Provenance: provenanceFromPublic(input.Provenance),
@@ -384,7 +405,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			Duplicates: captured.Duplicates, SuggestedTags: captured.SuggestedTags,
 		}
 	case protocol.OperationProjectList:
-		projects, err := s.ListProjectSummaries()
+		projects, err := s.ListProjectSummaries(ctx)
 		if err != nil { return nil, err }
 		out := make([]protocol.ProjectSummary, 0, len(projects))
 		for _, item := range projects { out = append(out, publicProjectSummary(item)) }
@@ -396,11 +417,11 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		if request.Operation == protocol.OperationProjectMergePlan {
-			plan, err := s.BuildProjectMergePlan(input.From, input.To)
+			plan, err := s.BuildProjectMergePlan(ctx, input.From, input.To)
 			if err != nil { return nil, err }
 			result = publicMergePlan(plan)
 		} else {
-			merged, err := s.MergeProjects(input.From, input.To)
+			merged, err := s.MergeProjects(ctx, input.From, input.To)
 			if err != nil { return nil, err }
 			result = protocol.ProjectMergeOutput{
 				Plan: publicMergePlan(&merged.Plan), Merged: merged.Merged,
@@ -417,11 +438,11 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		selector := ProjectRenameSelector{ID: input.Selector.ID, Path: input.Selector.Path}
 		if request.Operation == protocol.OperationProjectRenamePlan {
-			plan, err := s.BuildProjectRenamePlan(selector, input.Name)
+			plan, err := s.BuildProjectRenamePlan(ctx, selector, input.Name)
 			if err != nil { return nil, err }
 			result = publicRenamePlan(plan)
 		} else {
-			renamed, err := s.RenameProject(selector, input.Name)
+			renamed, err := s.RenameProject(ctx, selector, input.Name)
 			if err != nil { return nil, err }
 			result = protocol.ProjectRenameOutput{Plan: publicRenamePlan(&renamed.Plan), Renamed: renamed.Renamed}
 		}
@@ -431,9 +452,9 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "legacy_key and project_id are required"}
 			break
 		}
-		migrated, err := s.MigrateProject(input.LegacyKey, input.ProjectID)
+		migrated, err := s.MigrateProject(ctx, input.LegacyKey, input.ProjectID)
 		if err != nil { return nil, err }
-		if err := s.EnsureProject(input.ProjectID, input.Name); err != nil { return nil, err }
+		if err := s.EnsureProject(ctx, input.ProjectID, input.Name); err != nil { return nil, err }
 		result = protocol.ProjectIdentityMigrateOutput{
 			Migrated: migrated.Migrated, ObservationsUpdated: migrated.ObservationsUpdated,
 			SessionsUpdated: migrated.SessionsUpdated, PromptsUpdated: migrated.PromptsUpdated,
@@ -444,7 +465,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid memory.review input"}
 			break
 		}
-		report, err := s.ReviewMemoryConflicts(MemoryReviewOptions{
+		report, err := s.ReviewMemoryConflicts(ctx, MemoryReviewOptions{
 			Project: input.ProjectID, Scope: input.Scope,
 			TopicKey: input.TopicKey, Limit: input.Limit,
 		})
@@ -457,7 +478,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 				Scope: group.Scope, TopicKey: group.TopicKey, SuggestedAction: group.SuggestedAction,
 			}
 			for _, item := range group.Observations {
-				ref, err := s.protocolRefForID(item.ID)
+				ref, err := s.protocolRefForID(ctx, item.ID)
 				if err != nil { return nil, err }
 				entry := protocol.MemoryReviewObservation{
 					Ref: ref, Type: item.Type, Title: item.Title,
@@ -470,7 +491,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 						ReviewedAt: item.ReviewState.ReviewedAt, UpdatedAt: item.ReviewState.UpdatedAt,
 					}
 					if item.ReviewState.SupersededBy != nil {
-						superseded, err := s.protocolRefForID(*item.ReviewState.SupersededBy)
+						superseded, err := s.protocolRefForID(ctx, *item.ReviewState.SupersededBy)
 						if err != nil { return nil, err }
 						state.SupersededBy = &superseded
 					}
@@ -490,9 +511,9 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		id, code, err := s.protocolObservationID(ctx, input.Ref)
 		if err != nil { response.Error = &protocol.Error{Code: code, Message: err.Error()}; break }
 		if request.Operation == protocol.OperationMemoryMarkReviewed {
-			err = s.MarkMemoryReviewed(id, input.Reason)
+			err = s.MarkMemoryReviewed(ctx, id, input.Reason)
 		} else {
-			err = s.MarkMemoryStale(id, input.Reason)
+			err = s.MarkMemoryStale(ctx, id, input.Reason)
 		}
 		if err != nil { return nil, err }
 		result = struct{}{}
@@ -510,7 +531,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		if err != nil { response.Error = &protocol.Error{Code: code, Message: err.Error()}; break }
 		newID, code, err := s.protocolObservationID(ctx, input.NewRef)
 		if err != nil { response.Error = &protocol.Error{Code: code, Message: err.Error()}; break }
-		if err := s.SupersedeMemory(oldID, newID, input.Reason); err != nil { return nil, err }
+		if err := s.SupersedeMemory(ctx, oldID, newID, input.Reason); err != nil { return nil, err }
 		result = struct{}{}
 	case protocol.OperationMemoryConsolidationPlan, protocol.OperationMemoryConsolidate:
 		var input protocol.MemoryConsolidationInput
@@ -521,9 +542,9 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		var plan *MemoryTopicConsolidationPlan
 		var err error
 		if request.Operation == protocol.OperationMemoryConsolidationPlan {
-			plan, err = s.PlanMemoryTopicConsolidation(input.FromTopic, input.ToTopic, input.ProjectID, input.Scope)
+			plan, err = s.PlanMemoryTopicConsolidation(ctx, input.FromTopic, input.ToTopic, input.ProjectID, input.Scope)
 		} else {
-			plan, err = s.ConsolidateMemoryTopic(input.FromTopic, input.ToTopic, input.ProjectID, input.Scope)
+			plan, err = s.ConsolidateMemoryTopic(ctx, input.FromTopic, input.ToTopic, input.ProjectID, input.Scope)
 		}
 		if err != nil { return nil, err }
 		out := protocol.MemoryConsolidationOutput{
@@ -531,13 +552,13 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			ProjectID: plan.Project, Scope: plan.Scope, Total: plan.Total,
 		}
 		for _, id := range plan.IDs {
-			ref, err := s.protocolRefForID(id)
+			ref, err := s.protocolRefForID(ctx, id)
 			if err != nil { return nil, err }
 			out.Refs = append(out.Refs, ref)
 		}
 		result = out
 	case protocol.OperationArchiveExport:
-		data, err := s.Export()
+		data, err := s.Export(ctx)
 		if err != nil { return nil, err }
 		out := protocol.ArchiveExportOutput{Version: protocol.Version, ExportedAt: data.ExportedAt,ExtensionSchemas:data.ExtensionSchemas}
 		for _, sess := range data.Sessions {
@@ -616,7 +637,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 				Provenance: archiveStoredProvenance(prompt.Provenance),
 			})
 		}
-		imported, err := s.Import(data)
+		imported, err := s.Import(ctx, data)
 		if err != nil { return nil, err }
 		result = protocol.ArchiveImportOutput{
 			SessionsImported: imported.SessionsImported,
@@ -648,7 +669,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		if err := input.Validate(); err != nil {
 			return nil, err
 		}
-		ref, err := s.protocolCreateObservation(input)
+		ref, err := s.protocolCreateObservation(ctx, input)
 		if err != nil {
 			return nil, fmt.Errorf("create public observation: %w", err)
 		}
@@ -680,7 +701,7 @@ func (s *Store) protocolGetObservation(ctx context.Context, ref protocol.Resourc
 	obs := observationFromDB(row.ID, row.SyncID, row.SessionID, row.Type, row.Title, row.Content,
 		row.ToolName, sqlNullString(row.Project), row.Scope, row.TopicKey,
 		row.RevisionCount, row.DuplicateCount, row.LastSeenAt, row.CreatedAt, row.UpdatedAt, row.IsDeleted)
-	if err := s.loadTagsForObservation(&obs); err != nil {
+	if err := s.loadTagsForObservation(ctx, &obs); err != nil {
 		return protocol.Observation{}, protocol.CodeInternal, err
 	}
 	obs.Extensions,err=readExtensions(ctx,s.q,obs.ID,ref.ProjectID)
@@ -688,12 +709,12 @@ func (s *Store) protocolGetObservation(ctx context.Context, ref protocol.Resourc
 	return projectObservation(ref, &obs), "", nil
 }
 
-func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput) (protocol.ResourceRef, error) {
+func (s *Store) protocolCreateObservation(ctx context.Context, input protocol.ObservationCreateInput) (protocol.ResourceRef, error) {
 	sessionID := input.SessionID
 	if sessionID != "" {
 		// An MCP adapter has already resolved the agent's Mnemo session.
 		// Never redirect it into a synthetic session or another project.
-		session, err := s.GetSession(sessionID)
+		session, err := s.GetSession(ctx, sessionID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return protocol.ResourceRef{}, &protocol.Error{Code: protocol.CodeNotFound, Message: "observation session not found"}
 		}
@@ -707,10 +728,10 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 		// Standalone callers without an agent session use one Mnemo-owned
 		// persistent session per project. No consumer or harness owns it.
 		sessionID = "mnemo-protocol-" + input.ProjectID
-		existing, err := s.q.GetSessionPayload(context.Background(), sessionID)
+		existing, err := s.q.GetSessionPayload(ctx, sessionID)
 		if err == sql.ErrNoRows {
-			if err := s.withTx(func(tx *sql.Tx) error {
-				return s.createSessionTx(tx, sessionID, input.ProjectID, "mnemo/1", ProvenanceInput{})
+			if err := s.withTx(ctx, func(tx *sql.Tx) error {
+				return s.createSessionTx(ctx, tx, sessionID, input.ProjectID, "mnemo/1", ProvenanceInput{})
 			}); err != nil {
 				return protocol.ResourceRef{}, err
 			}
@@ -720,7 +741,7 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 			return protocol.ResourceRef{}, fmt.Errorf("protocol session identity conflicts with existing session")
 		}
 	}
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(ctx, AddObservationParams{
 		Strict: input.Mode == protocol.CreateStrict,
 		WriteMode: input.WriteMode, ContentFormat: input.ContentFormat,
 		SessionID: sessionID, Project: input.ProjectID, Type: input.Type,
@@ -739,7 +760,7 @@ func (s *Store) protocolCreateObservation(input protocol.ObservationCreateInput)
 	if err != nil {
 		return protocol.ResourceRef{}, err
 	}
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(ctx, id)
 	if err != nil {
 		return protocol.ResourceRef{}, err
 	}
@@ -789,8 +810,8 @@ func projectTimelineObservation(ref protocol.ResourceRef, entry *TimelineEntry) 
 	}
 }
 
-func (s *Store) protocolTimelineRef(projectID string, id int64) (protocol.ResourceRef, error) {
-	obs, err := s.GetObservation(id)
+func (s *Store) protocolTimelineRef(ctx context.Context, projectID string, id int64) (protocol.ResourceRef, error) {
+	obs, err := s.GetObservation(ctx, id)
 	if err != nil { return protocol.ResourceRef{}, err }
 	if obs.Project == nil || *obs.Project != projectID {
 		return protocol.ResourceRef{}, fmt.Errorf("timeline observation belongs to a different project")
@@ -842,8 +863,8 @@ func publicRenamePlan(plan *ProjectRenamePlan) protocol.ProjectRenamePlan {
 	}
 }
 
-func (s *Store) protocolRefForID(id int64) (protocol.ResourceRef, error) {
-	obs, err := s.GetObservation(id)
+func (s *Store) protocolRefForID(ctx context.Context, id int64) (protocol.ResourceRef, error) {
+	obs, err := s.GetObservation(ctx, id)
 	if err != nil { return protocol.ResourceRef{}, err }
 	if obs.Project == nil { return protocol.ResourceRef{}, fmt.Errorf("observation has no project identity") }
 	return protocol.NewObservationRef(*obs.Project, obs.SyncID)

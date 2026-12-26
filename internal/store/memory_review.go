@@ -71,11 +71,11 @@ type MemoryTopicConsolidationPlan struct {
 	IDs       []int64 `json:"ids"`
 }
 
-func (s *Store) ReviewMemoryConflicts(opts MemoryReviewOptions) (*MemoryReviewReport, error) {
+func (s *Store) ReviewMemoryConflicts(ctx context.Context, opts MemoryReviewOptions) (*MemoryReviewReport, error) {
 	if opts.Limit <= 0 {
 		opts.Limit = 20
 	}
-	candidates, err := s.listMemoryReviewCandidates(opts)
+	candidates, err := s.listMemoryReviewCandidates(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -83,25 +83,25 @@ func (s *Store) ReviewMemoryConflicts(opts MemoryReviewOptions) (*MemoryReviewRe
 	return &MemoryReviewReport{Total: len(groups), Groups: groups}, nil
 }
 
-func (s *Store) MarkMemoryReviewed(id int64, reason string) error {
-	return s.setMemoryReviewState(id, MemoryReviewStateReviewed, reason, nil)
+func (s *Store) MarkMemoryReviewed(ctx context.Context, id int64, reason string) error {
+	return s.setMemoryReviewState(ctx, id, MemoryReviewStateReviewed, reason, nil)
 }
 
-func (s *Store) MarkMemoryStale(id int64, reason string) error {
-	return s.setMemoryReviewState(id, MemoryReviewStateStale, reason, nil)
+func (s *Store) MarkMemoryStale(ctx context.Context, id int64, reason string) error {
+	return s.setMemoryReviewState(ctx, id, MemoryReviewStateStale, reason, nil)
 }
 
-func (s *Store) SupersedeMemory(oldID, newID int64, reason string) error {
+func (s *Store) SupersedeMemory(ctx context.Context, oldID, newID int64, reason string) error {
 	if oldID == newID {
 		return fmt.Errorf("cannot supersede an observation by itself")
 	}
-	if _, err := s.GetObservation(newID); err != nil {
+	if _, err := s.GetObservation(ctx, newID); err != nil {
 		return fmt.Errorf("superseding observation %d: %w", newID, err)
 	}
-	return s.setMemoryReviewState(oldID, MemoryReviewStateSuperseded, reason, &newID)
+	return s.setMemoryReviewState(ctx, oldID, MemoryReviewStateSuperseded, reason, &newID)
 }
 
-func (s *Store) PlanMemoryTopicConsolidation(fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
+func (s *Store) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
 	fromTopic = normalizeTopicKey(fromTopic)
 	toTopic = normalizeTopicKey(toTopic)
 	if fromTopic == "" {
@@ -113,7 +113,7 @@ func (s *Store) PlanMemoryTopicConsolidation(fromTopic, toTopic, project, scope 
 	if fromTopic == toTopic {
 		return nil, fmt.Errorf("from and to topics must differ")
 	}
-	ids, err := s.listObservationIDsByTopic(fromTopic, project, scope)
+	ids, err := s.listObservationIDsByTopic(ctx, fromTopic, project, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -127,14 +127,14 @@ func (s *Store) PlanMemoryTopicConsolidation(fromTopic, toTopic, project, scope 
 	}, nil
 }
 
-func (s *Store) ConsolidateMemoryTopic(fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
-	plan, err := s.PlanMemoryTopicConsolidation(fromTopic, toTopic, project, scope)
+func (s *Store) ConsolidateMemoryTopic(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
+	plan, err := s.PlanMemoryTopicConsolidation(ctx, fromTopic, toTopic, project, scope)
 	if err != nil {
 		return nil, err
 	}
 	for _, id := range plan.IDs {
 		newTopic := plan.ToTopic
-		if _, err := s.UpdateObservation(id, UpdateObservationParams{TopicKey: &newTopic}); err != nil {
+		if _, err := s.UpdateObservation(ctx, id, UpdateObservationParams{TopicKey: &newTopic}); err != nil {
 			return plan, fmt.Errorf("update observation %d topic: %w", id, err)
 		}
 	}
@@ -147,11 +147,11 @@ type memoryReviewCandidate struct {
 	normalizedTitle string
 }
 
-func (s *Store) listMemoryReviewCandidates(opts MemoryReviewOptions) ([]memoryReviewCandidate, error) {
+func (s *Store) listMemoryReviewCandidates(ctx context.Context, opts MemoryReviewOptions) ([]memoryReviewCandidate, error) {
 	project := strings.TrimSpace(opts.Project)
 	scope := normalizeOptionalScope(opts.Scope)
 	topic := normalizeTopicKey(opts.TopicKey)
-	rows, err := s.q.ListMemoryReviewCandidates(context.Background(), dbgen.ListMemoryReviewCandidatesParams{
+	rows, err := s.q.ListMemoryReviewCandidates(ctx, dbgen.ListMemoryReviewCandidatesParams{
 		Project: project, Scope: scope, TopicKey: topic,
 	})
 	if err != nil {
@@ -175,7 +175,7 @@ func (s *Store) listMemoryReviewCandidates(opts MemoryReviewOptions) ([]memoryRe
 			normalizedHash: dbString(row.NormalizedHash),
 		}
 		if row.ProvenanceID.Valid {
-			provenance, err := s.getProvenance(row.ProvenanceID.Int64)
+			provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64)
 			if err != nil {
 				return nil, fmt.Errorf("review memory conflicts: provenance: %w", err)
 			}
@@ -203,11 +203,11 @@ func (s *Store) listMemoryReviewCandidates(opts MemoryReviewOptions) ([]memoryRe
 	return out, nil
 }
 
-func (s *Store) setMemoryReviewState(id int64, state, reason string, supersededBy *int64) error {
+func (s *Store) setMemoryReviewState(ctx context.Context, id int64, state, reason string, supersededBy *int64) error {
 	if !validMemoryReviewState(state) {
 		return fmt.Errorf("unsupported review state %q", state)
 	}
-	if _, err := s.GetObservation(id); err != nil {
+	if _, err := s.GetObservation(ctx, id); err != nil {
 		return fmt.Errorf("observation %d: %w", id, err)
 	}
 	reviewedAt := sql.NullString{}
@@ -221,19 +221,19 @@ func (s *Store) setMemoryReviewState(id int64, state, reason string, supersededB
 		SupersededBy:  sqlNullInt64Ptr(supersededBy),
 		ReviewedAt:    reviewedAt,
 	}
-	return s.withTx(func(tx *sql.Tx) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := q.UpsertMemoryReviewState(context.Background(), params); err != nil {
+		if err := q.UpsertMemoryReviewState(ctx, params); err != nil {
 			return fmt.Errorf("set memory review state: %w", err)
 		}
 		return nil
 	})
 }
 
-func (s *Store) listObservationIDsByTopic(topic, project, scope string) ([]int64, error) {
+func (s *Store) listObservationIDsByTopic(ctx context.Context, topic, project, scope string) ([]int64, error) {
 	project = strings.TrimSpace(project)
 	scope = normalizeOptionalScope(scope)
-	ids, err := s.q.ListObservationIDsByTopic(context.Background(), dbgen.ListObservationIDsByTopicParams{
+	ids, err := s.q.ListObservationIDsByTopic(ctx, dbgen.ListObservationIDsByTopicParams{
 		TopicKey: sqlNullString(topic), Project: project, Scope: scope,
 	})
 	if err != nil {

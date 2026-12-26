@@ -21,18 +21,18 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		MCPTransport:     "stdio",
 	}
 
-	sProvenance, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-provenance", 0)
+	sProvenance, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-provenance", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	session, err := s.GetSession(sProvenance)
+	session, err := s.GetSession(context.Background(), sProvenance)
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
 	if session.Provenance != nil {
 		t.Fatalf("CreateSession stored provenance: %+v", session.Provenance)
 	}
-	obsID, err := s.AddObservation(AddObservationParams{
+	obsID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sProvenance,
 		Type:       "decision",
 		Title:      "Provenance",
@@ -44,7 +44,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add observation: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{
 		SessionID:  sProvenance,
 		Content:    "Remember which agent wrote this",
 		Project:    "mnemo",
@@ -53,7 +53,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("add prompt: %v", err)
 	}
 
-	obs, err := s.GetObservation(obsID)
+	obs, err := s.GetObservation(context.Background(), obsID)
 	if err != nil {
 		t.Fatalf("get observation: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("unexpected observation provenance: %+v", obs.Provenance)
 	}
 
-	afterID, err := s.AddObservation(AddObservationParams{
+	afterID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sProvenance,
 		Type:       "decision",
 		Title:      "Provenance read paths",
@@ -85,7 +85,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 			t.Fatalf("unexpected provenance: %+v", got)
 		}
 	}
-	all, err := s.RecentObservations("mnemo", "project", 10)
+	all, err := s.RecentObservations(context.Background(), "mnemo", "project", 10)
 	if err != nil {
 		t.Fatalf("all observations: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("expected 2 all observations, got %d", len(all))
 	}
 	assertCodexProvenance(t, all[0].Provenance)
-	recent, err := s.RecentObservations("mnemo", "project", 10)
+	recent, err := s.RecentObservations(context.Background(), "mnemo", "project", 10)
 	if err != nil {
 		t.Fatalf("recent observations: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("expected 2 recent observations, got %d", len(recent))
 	}
 	assertCodexProvenance(t, recent[0].Provenance)
-	sessionObs, err := s.SessionObservations(sProvenance, 10)
+	sessionObs, err := s.SessionObservations(context.Background(), sProvenance, 10)
 	if err != nil {
 		t.Fatalf("session observations: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("expected 2 session observations, got %d", len(sessionObs))
 	}
 	assertCodexProvenance(t, sessionObs[0].Provenance)
-	search, err := s.Search("provenance", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
+	search, err := s.Search(context.Background(), "provenance", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
 	if err != nil {
 		t.Fatalf("search observations: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatal("expected search results")
 	}
 	assertCodexProvenance(t, search[0].Provenance)
-	timeline, err := s.Timeline(obsID, 1, 1)
+	timeline, err := s.Timeline(context.Background(), obsID, 1, 1)
 	if err != nil {
 		t.Fatalf("timeline: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	}
 	assertCodexProvenance(t, timeline.Focus.Provenance)
 	assertCodexProvenance(t, timeline.After[0].Provenance)
-	recentPrompts, err := s.RecentPrompts("mnemo", 10)
+	recentPrompts, err := s.RecentPrompts(context.Background(), "mnemo", 10)
 	if err != nil {
 		t.Fatalf("recent prompts: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("expected 1 recent prompt, got %d", len(recentPrompts))
 	}
 	assertCodexProvenance(t, recentPrompts[0].Provenance)
-	promptSearch, err := s.SearchPrompts("agent", "mnemo", 10)
+	promptSearch, err := s.SearchPrompts(context.Background(), "agent", "mnemo", 10)
 	if err != nil {
 		t.Fatalf("search prompts: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		t.Fatalf("expected 1 prompt search result, got %d", len(promptSearch))
 	}
 	assertCodexProvenance(t, promptSearch[0].Provenance)
-	recentSessions, err := s.RecentSessions("mnemo", 10)
+	recentSessions, err := s.RecentSessions(context.Background(), "mnemo", 10)
 	if err != nil {
 		t.Fatalf("recent sessions: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestProvenanceMigrationKeepsLegacyRowsWritable(t *testing.T) {
 		}
 	}
 
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: "s1",
 		Type:      "decision",
 		Title:     "Modern",

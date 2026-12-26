@@ -127,7 +127,7 @@ func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {
 	if !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
 		t.Fatalf("request ID collision error = %v, want conflict", err)
 	}
-	observations, err := memory.SessionObservations("mnemo-protocol-project-alpha", 20)
+	observations, err := memory.SessionObservations(context.Background(), "mnemo-protocol-project-alpha", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	}
 	sessionID := "mnemo-protocol-" + input.ProjectID
 	for {
-		observations, err := memory.SessionObservations(sessionID, 10)
+		observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 		if err == nil && len(observations) == 1 {
 			break
 		}
@@ -224,7 +224,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry after missing response: %v", err)
 	}
-	observations, err := memory.SessionObservations(sessionID, 10)
+	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 	memory, api, _ := newProtocolFixture(t)
 	project := "project-agent-session"
-	sessionID, err := memory.ResolveMCPInstanceSession(project, t.TempDir(), "mcp-test", 1)
+	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), project, t.TempDir(), "mcp-test", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 	if ref.ProjectID != project {
 		t.Fatalf("observation stored under incorrect project: %s", ref.String())
 	}
-	rows, err := memory.SessionObservations(sessionID, 10)
+	rows, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 		t.Fatalf("public get changed memory session: %+v, %v", retrieved, err)
 	}
 
-	wrongSession, err := memory.ResolveMCPInstanceSession("other-project", t.TempDir(), "other-mcp", 1)
+	wrongSession, err := memory.ResolveMCPInstanceSession(context.Background(), "other-project", t.TempDir(), "other-mcp", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	for {
 		complete := true
 		for nativeID, id := range sessions {
-			observations, err := memory.SessionObservations(id, 10)
+			observations, err := memory.SessionObservations(context.Background(), id, 10)
 			if err != nil { t.Fatal(err) }
 			if len(observations) == 0 {
 				complete = false
@@ -392,7 +392,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{first, sessions["native-b"], generic} {
-		session, err := memory.GetSession(id)
+		session, err := memory.GetSession(context.Background(), id)
 		if err != nil || session.EndedAt == nil {
 			t.Fatalf("transport did not close its session %s: %+v (%v)", id, session, err)
 		}
@@ -409,7 +409,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	if err := api.CloseSession(ctx, "late-close", protocol.SessionCloseInput{InstanceID: "shared-instance"}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := memory.GetSession(successor)
+	session, err := memory.GetSession(context.Background(), successor)
 	if err != nil || session.EndedAt != nil {
 		t.Fatalf("old connection closed successor: %+v (%v)", session, err)
 	}
@@ -564,7 +564,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 				t.Fatalf("fenced candidate could not be verified: %v", err)
 			}
 			inspect(false, false)
-			if project, err := memory.GetProjectByID(pending.ProjectID); err != nil || project != nil {
+			if project, err := memory.GetProjectByID(context.Background(), pending.ProjectID); err != nil || project != nil {
 				t.Fatalf("candidate wrote before release commit: %+v (%v)", project, err)
 			}
 			if rollback {
@@ -600,7 +600,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			for project, ref := range map[string]protocol.ResourceRef{
 				committed.ProjectID: original, pending.ProjectID: pendingRef,
 			} {
-				rows, err := memory.SessionObservations("mnemo-protocol-"+project, 10)
+				rows, err := memory.SessionObservations(context.Background(), "mnemo-protocol-"+project, 10)
 				if err != nil || len(rows) != 1 || rows[0].SyncID != ref.SyncID {
 					t.Fatalf("project %s did not retain exactly one observation: %+v (%v)", project, rows, err)
 				}
@@ -609,7 +609,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			if _, err := api.MergeProjects(ctx, "upgrade-invalid", invalid); !errors.As(err, &coded) || coded.Code != protocol.CodeNotFound {
 				t.Fatalf("invalid command did not retain a terminal outcome: %v", err)
 			}
-			if project, err := memory.GetProjectByID(event.ProjectID); err != nil || project == nil {
+			if project, err := memory.GetProjectByID(context.Background(), event.ProjectID); err != nil || project == nil {
 				t.Fatalf("retained execution event was not applied: %+v (%v)", project, err)
 			}
 		})

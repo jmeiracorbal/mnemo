@@ -18,7 +18,7 @@ func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.
 	if len(schemas) == 0 {
 		return nil
 	}
-	return s.withTx(func(tx *sql.Tx) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		pending, err := pendingExtensionSchemas(ctx, q, schemas)
 		if err != nil {

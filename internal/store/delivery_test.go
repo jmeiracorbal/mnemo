@@ -17,7 +17,7 @@ import (
 // Test-only delivery fixtures preserve the real input bytes and avoid
 // maintaining a second implementation of application or classification.
 func applyTestCommand(s *Store, id string, payload json.RawMessage) (json.RawMessage, error) {
-	return s.ApplyCommand(protocol.NewDeliveryIdentity(id, payload), payload)
+	return s.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity(id, payload), payload)
 }
 
 func testEventIdentity(t *testing.T, event protocol.Event) protocol.DeliveryIdentity {
@@ -31,7 +31,7 @@ func testEventIdentity(t *testing.T, event protocol.Event) protocol.DeliveryIden
 
 func applyTestEvent(t *testing.T, s *Store, event protocol.Event) error {
 	t.Helper()
-	return s.ApplyDurableEvent(testEventIdentity(t, event), event)
+	return s.ApplyDurableEvent(context.Background(), testEventIdentity(t, event), event)
 }
 
 func failureRecord(t *testing.T, s *Store, kind protocol.DeliveryKind, identity protocol.DeliveryIdentity) dbgen.DurableDeliveryFailure {
@@ -54,7 +54,7 @@ func TestPermanentDeliveryRejectionIsCommittedAndCannotBeReplayed(t *testing.T) 
 	}
 	identity := testEventIdentity(t, event)
 	for range 2 {
-		if err := s.ApplyDurableEvent(identity, event); err != nil {
+		if err := s.ApplyDurableEvent(context.Background(), identity, event); err != nil {
 			t.Fatalf("permanent rejection was not durably completed: %v", err)
 		}
 	}
@@ -76,7 +76,7 @@ func TestPermanentDeliveryRejectionIsCommittedAndCannotBeReplayed(t *testing.T) 
 	}
 	defer func() { _ = s.Close() }()
 	event.Payload = json.RawMessage(`{"path":"file.go","action":"modified"}`)
-	if err := s.ApplyDurableEvent(identity, event); err != nil {
+	if err := s.ApplyDurableEvent(context.Background(), identity, event); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -93,7 +93,7 @@ func TestMissingExecutionIsPendingUntilTheOriginalFactArrives(t *testing.T) {
 	}
 	identity := testEventIdentity(t, event)
 	for range 2 {
-		err := s.ApplyDurableEvent(identity, event)
+		err := s.ApplyDurableEvent(context.Background(), identity, event)
 		var fault *protocol.DeliveryFault
 		if !errors.As(err, &fault) || fault.Class != protocol.DeliveryDependency || fault.Reason != protocol.ReasonMissingExecution {
 			t.Fatalf("missing dependency was not retained: %v", err)
@@ -111,7 +111,7 @@ func TestMissingExecutionIsPendingUntilTheOriginalFactArrives(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := s.ApplyDurableEvent(identity, event); err != nil {
+		if err := s.ApplyDurableEvent(context.Background(), identity, event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,11 +131,11 @@ func TestMalformedCommandRejectionAndFailedOutcomeCommit(t *testing.T) {
 	s := newTestStore(t)
 	payload := json.RawMessage(`{"private":"PRIVATE-PAYLOAD"}`)
 	id := protocol.NewDeliveryIdentity("invalid-command", payload)
-	first, err := s.ApplyCommand(id, payload)
+	first, err := s.ApplyCommand(context.Background(), id, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.ApplyCommand(id, payload)
+	second, err := s.ApplyCommand(context.Background(), id, payload)
 	if err != nil || string(first) != string(second) {
 		t.Fatalf("rejection replay differs: %s (%v)", second, err)
 	}
@@ -146,7 +146,7 @@ func TestMalformedCommandRejectionAndFailedOutcomeCommit(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ApplyCommand(protocol.NewDeliveryIdentity("uncommitted", payload), payload); err == nil {
+	if _, err := s.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("uncommitted", payload), payload); err == nil {
 		t.Fatal("uncommitted rejection authorized acknowledgment")
 	}
 }
@@ -169,7 +169,7 @@ BEGIN SELECT RAISE(ABORT, 'PRIVATE-FAILURE'); END`); err != nil {
 		t.Fatal(err)
 	}
 	identity := testEventIdentity(t, event)
-	err = s.ApplyDurableEvent(identity, event)
+	err = s.ApplyDurableEvent(context.Background(), identity, event)
 	var fault *protocol.DeliveryFault
 	if !errors.As(err, &fault) || fault.Class != protocol.DeliveryTransient {
 		t.Fatalf("transaction failure was not retained: %v", err)
@@ -186,7 +186,7 @@ BEGIN SELECT RAISE(ABORT, 'PRIVATE-FAILURE'); END`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := s.ApplyDurableEvent(identity, event); err != nil {
+		if err := s.ApplyDurableEvent(context.Background(), identity, event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -206,7 +206,7 @@ func TestDeliveryDiagnosticsBoundHistoryAndPrioritizePending(t *testing.T) {
 	// Seed a long rejection history through the same persistence boundary.
 	for i := 0; i <= protocol.DeliveryFailureDetailLimit; i++ {
 		identity := protocol.NewDeliveryIdentity(fmt.Sprintf("rejected-%d", i), []byte("{"))
-		if _, err := s.RecordRejectedDelivery(protocol.DeliveryEvent, identity, protocol.ReasonMalformedEnvelope); err != nil {
+		if _, err := s.RecordRejectedDelivery(context.Background(), protocol.DeliveryEvent, identity, protocol.ReasonMalformedEnvelope); err != nil {
 			t.Fatal(err)
 		}
 	}

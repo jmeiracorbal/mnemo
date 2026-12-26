@@ -17,14 +17,14 @@ import (
 // mutable domain state. The first statement is a SQLite write: competing
 // commands cannot both make decisions against stale identity snapshots.
 // The reservation and final response are never committed separately.
-func (s *Store) ApplyCommand(identity protocol.DeliveryIdentity, payload json.RawMessage) (json.RawMessage, error) {
+func (s *Store) ApplyCommand(ctx context.Context, identity protocol.DeliveryIdentity, payload json.RawMessage) (json.RawMessage, error) {
 	meta := newDeliveryMetadata(protocol.DeliveryCommand, identity)
 	var request protocol.Request
 	decodeErr := json.Unmarshal(payload, &request)
 	if _, ok := request.Operation.Spec(); ok {
 		meta.operation = string(request.Operation)
 	}
-	return s.applyDelivery(meta, func(transactional *Store) (json.RawMessage, error) {
+	return s.applyDelivery(ctx, meta, func(transactional *Store) (json.RawMessage, error) {
 		if decodeErr != nil {
 			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid protocol request"})
 		}
@@ -35,7 +35,7 @@ func (s *Store) ApplyCommand(identity protocol.DeliveryIdentity, payload json.Ra
 		if !ok || spec.Kind != protocol.KindCommand {
 			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "non-mutating operation on durable command channel"})
 		}
-		return transactional.applyCommand(request, payload)
+		return transactional.applyCommand(ctx, request, payload)
 	})
 }
 
@@ -43,13 +43,12 @@ func invalidCommand(err error) error {
 	return &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonInvalidCommand, Cause: err}
 }
 
-func (s *Store) applyCommand(request protocol.Request, payload json.RawMessage) (json.RawMessage, error) {
+func (s *Store) applyCommand(ctx context.Context, request protocol.Request, payload json.RawMessage) (json.RawMessage, error) {
 	key := protocol.Version + ":" + request.RequestID
 	hash := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(hash[:])
-	ctx := context.Background()
 	var result json.RawMessage
-	err := s.withTx(func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		claimed, err := q.ClaimProcessedMCPCommand(ctx, dbgen.ClaimProcessedMCPCommandParams{
 			ID: key, Action: protocol.Version, RequestHash: fingerprint,

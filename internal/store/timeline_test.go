@@ -1,5 +1,6 @@
 package store
 
+import "context"
 import "testing"
 
 func TestTimelineHandlesMissingSessionRecord(t *testing.T) {
@@ -25,32 +26,32 @@ func TestTimelineHandlesMissingSessionRecord(t *testing.T) {
 		t.Fatalf("last insert id: %v", err)
 	}
 
-	if _, err := s.Timeline(obsID, 1, 1); err == nil {
+	if _, err := s.Timeline(context.Background(), obsID, 1, 1); err == nil {
 		t.Fatalf("expected orphan observation to be invisible without a session")
 	}
 }
 
 func TestTimelineChronologicalOrder(t *testing.T) {
 	s := newTestStore(t)
-	sTl, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-tl", 0)
+	sTl, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-tl", 0)
 if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	firstID, err := s.AddObservation(AddObservationParams{SessionID: sTl, Type: "note", Title: "1", Content: "one", Project: "mnemo"})
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sTl, Type: "note", Title: "1", Content: "one", Project: "mnemo"})
 	if err != nil {
 		t.Fatalf("add first observation: %v", err)
 	}
-	middleID, err := s.AddObservation(AddObservationParams{SessionID: sTl, Type: "note", Title: "2", Content: "two", Project: "mnemo"})
+	middleID, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sTl, Type: "note", Title: "2", Content: "two", Project: "mnemo"})
 	if err != nil {
 		t.Fatalf("add middle observation: %v", err)
 	}
-	lastID, err := s.AddObservation(AddObservationParams{SessionID: sTl, Type: "note", Title: "3", Content: "three", Project: "mnemo"})
+	lastID, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sTl, Type: "note", Title: "3", Content: "three", Project: "mnemo"})
 	if err != nil {
 		t.Fatalf("add last observation: %v", err)
 	}
 
-	tl, err := s.Timeline(middleID, 5, 5)
+	tl, err := s.Timeline(context.Background(), middleID, 5, 5)
 	if err != nil {
 		t.Fatalf("timeline middle: %v", err)
 	}

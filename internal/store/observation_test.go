@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -8,12 +9,12 @@ import (
 func TestAddObservationDeduplicatesWithinWindow(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "Fixed tokenizer",
@@ -24,7 +25,7 @@ func TestAddObservationDeduplicatesWithinWindow(t *testing.T) {
 		t.Fatalf("add first observation: %v", err)
 	}
 
-	secondID, err := s.AddObservation(AddObservationParams{
+	secondID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "Fixed tokenizer",
@@ -39,7 +40,7 @@ func TestAddObservationDeduplicatesWithinWindow(t *testing.T) {
 		t.Fatalf("expected duplicate to reuse same id, got %d and %d", firstID, secondID)
 	}
 
-	obs, err := s.GetObservation(firstID)
+	obs, err := s.GetObservation(context.Background(), firstID)
 	if err != nil {
 		t.Fatalf("get deduped observation: %v", err)
 	}
@@ -51,12 +52,12 @@ func TestAddObservationDeduplicatesWithinWindow(t *testing.T) {
 func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "first",
@@ -67,7 +68,7 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 		t.Fatalf("add first: %v", err)
 	}
 
-	middleID, err := s.AddObservation(AddObservationParams{
+	middleID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "middle",
@@ -78,7 +79,7 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 		t.Fatalf("add middle: %v", err)
 	}
 
-	lastID, err := s.AddObservation(AddObservationParams{
+	lastID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "last",
@@ -92,7 +93,7 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 	newTitle := "last-updated"
 	newContent := "updated content"
 	newScope := "personal"
-	updated, err := s.UpdateObservation(lastID, UpdateObservationParams{
+	updated, err := s.UpdateObservation(context.Background(), lastID, UpdateObservationParams{
 		Title:   &newTitle,
 		Content: &newContent,
 		Scope:   &newScope,
@@ -104,15 +105,15 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 		t.Fatalf("update did not apply; got title=%q scope=%q", updated.Title, updated.Scope)
 	}
 
-	if err := s.DeleteObservation(middleID); err != nil {
+	if err := s.DeleteObservation(context.Background(), middleID); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 
-	if _, err := s.GetObservation(middleID); err == nil {
+	if _, err := s.GetObservation(context.Background(), middleID); err == nil {
 		t.Fatalf("expected deleted observation to be hidden from GetObservation")
 	}
 
-	searchResults, err := s.Search("deleted", SearchOptions{Project: "mnemo", Limit: 10})
+	searchResults, err := s.Search(context.Background(), "deleted", SearchOptions{Project: "mnemo", Limit: 10})
 	if err != nil {
 		t.Fatalf("search after delete: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 		t.Fatalf("expected deleted observation excluded from search")
 	}
 
-	timeline, err := s.Timeline(firstID, 5, 5)
+	timeline, err := s.Timeline(context.Background(), firstID, 5, 5)
 	if err != nil {
 		t.Fatalf("timeline: %v", err)
 	}
@@ -128,10 +129,10 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 		t.Fatalf("expected timeline to skip deleted observation")
 	}
 
-	if err := s.DeleteObservation(lastID); err != nil {
+	if err := s.DeleteObservation(context.Background(), lastID); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
-	if _, err := s.GetObservation(lastID); err == nil {
+	if _, err := s.GetObservation(context.Background(), lastID); err == nil {
 		t.Fatalf("expected soft-deleted observation to be hidden")
 	}
 }
@@ -139,12 +140,12 @@ func TestUpdateAndSoftDeleteExcludedFromSearchAndTimeline(t *testing.T) {
 func TestTopicKeyUpsertUpdatesSameTopicWithoutCreatingNewRow(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "architecture",
 		Title:     "Auth architecture",
@@ -156,7 +157,7 @@ func TestTopicKeyUpsertUpdatesSameTopicWithoutCreatingNewRow(t *testing.T) {
 		t.Fatalf("add first architecture: %v", err)
 	}
 
-	secondID, err := s.AddObservation(AddObservationParams{
+	secondID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "architecture",
 		Title:     "Auth architecture",
@@ -172,7 +173,7 @@ func TestTopicKeyUpsertUpdatesSameTopicWithoutCreatingNewRow(t *testing.T) {
 		t.Fatalf("expected topic upsert to reuse id, got %d and %d", firstID, secondID)
 	}
 
-	obs, err := s.GetObservation(firstID)
+	obs, err := s.GetObservation(context.Background(), firstID)
 	if err != nil {
 		t.Fatalf("get upserted observation: %v", err)
 	}
@@ -190,12 +191,12 @@ func TestTopicKeyUpsertUpdatesSameTopicWithoutCreatingNewRow(t *testing.T) {
 func TestDifferentTopicsDoNotReplaceEachOther(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	archID, err := s.AddObservation(AddObservationParams{
+	archID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "architecture",
 		Title:     "Auth architecture",
@@ -207,7 +208,7 @@ func TestDifferentTopicsDoNotReplaceEachOther(t *testing.T) {
 		t.Fatalf("add architecture observation: %v", err)
 	}
 
-	bugID, err := s.AddObservation(AddObservationParams{
+	bugID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "bugfix",
 		Title:     "Fix auth nil panic",
@@ -223,7 +224,7 @@ func TestDifferentTopicsDoNotReplaceEachOther(t *testing.T) {
 		t.Fatalf("expected different topic keys to create different observations")
 	}
 
-	observations, err := s.RecentObservations("mnemo", "project", 10)
+	observations, err := s.RecentObservations(context.Background(), "mnemo", "project", 10)
 	if err != nil {
 		t.Fatalf("all observations: %v", err)
 	}
@@ -235,12 +236,12 @@ func TestDifferentTopicsDoNotReplaceEachOther(t *testing.T) {
 func TestTopicKeyUpsertIsScopedByProjectAndScope(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	baseID, err := s.AddObservation(AddObservationParams{
+	baseID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "architecture",
 		Title:     "Auth model",
@@ -252,7 +253,7 @@ func TestTopicKeyUpsertIsScopedByProjectAndScope(t *testing.T) {
 		t.Fatalf("add base observation: %v", err)
 	}
 
-	personalID, err := s.AddObservation(AddObservationParams{
+	personalID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "architecture",
 		Title:     "Auth model",
@@ -264,11 +265,11 @@ func TestTopicKeyUpsertIsScopedByProjectAndScope(t *testing.T) {
 		t.Fatalf("add personal scoped observation: %v", err)
 	}
 
-	sOther, err := s.ResolveMCPInstanceSession("another-project", "/tmp/other", "s-other", 0)
+	sOther, err := s.ResolveMCPInstanceSession(context.Background(), "another-project", "/tmp/other", "s-other", 0)
 	if err != nil {
 		t.Fatalf("create other session: %v", err)
 	}
-	otherProjectID, err := s.AddObservation(AddObservationParams{
+	otherProjectID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sOther,
 		Type:      "architecture",
 		Title:     "Auth model",
@@ -288,22 +289,22 @@ func TestTopicKeyUpsertIsScopedByProjectAndScope(t *testing.T) {
 
 func TestUpdateObservationMissingAndTruncatedContent(t *testing.T) {
 	s := newTestStore(t)
-	sU, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-u", 0)
+	sU, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-u", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	id, err := s.AddObservation(AddObservationParams{SessionID: sU, Type: "old", Title: "t", Content: "c", Project: "mnemo", TopicKey: "topic/key"})
+	id, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sU, Type: "old", Title: "t", Content: "c", Project: "mnemo", TopicKey: "topic/key"})
 	if err != nil {
 		t.Fatalf("seed observation: %v", err)
 	}
 
-	if _, err := s.UpdateObservation(999999, UpdateObservationParams{}); err == nil {
+	if _, err := s.UpdateObservation(context.Background(), 999999, UpdateObservationParams{}); err == nil {
 		t.Fatalf("expected update missing observation error")
 	}
 
 	newType := "new-type"
 	longContent := strings.Repeat("z", s.cfg.MaxObservationLength+50)
-	updated, err := s.UpdateObservation(id, UpdateObservationParams{Type: &newType, Content: &longContent})
+	updated, err := s.UpdateObservation(context.Background(), id, UpdateObservationParams{Type: &newType, Content: &longContent})
 	if err != nil {
 		t.Fatalf("update with type+truncation: %v", err)
 	}
@@ -315,13 +316,13 @@ func TestUpdateObservationMissingAndTruncatedContent(t *testing.T) {
 func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 	s := newTestStore(t)
 
-	sQ, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-q", 0)
+	sQ, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-q", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
 	longContent := strings.Repeat("x", s.cfg.MaxObservationLength+100)
-	obsID, err := s.AddObservation(AddObservationParams{
+	obsID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sQ,
 		Type:      "note",
 		Title:     "Private <private>secret</private> title",
@@ -331,7 +332,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add observation: %v", err)
 	}
-	obs, err := s.GetObservation(obsID)
+	obs, err := s.GetObservation(context.Background(), obsID)
 	if err != nil {
 		t.Fatalf("get observation: %v", err)
 	}
@@ -344,7 +345,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 
 	newProject := ""
 	newTopic := ""
-	updated, err := s.UpdateObservation(obsID, UpdateObservationParams{Project: &newProject, TopicKey: &newTopic})
+	updated, err := s.UpdateObservation(context.Background(), obsID, UpdateObservationParams{Project: &newProject, TopicKey: &newTopic})
 	if err != nil {
 		t.Fatalf("update observation: %v", err)
 	}
@@ -355,22 +356,22 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 		t.Fatalf("expected nil topic key after empty update")
 	}
 
-	sAlpha, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-alpha", 0)
+	sAlpha, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-alpha", 0)
 	if err != nil {
 		t.Fatalf("create alpha session: %v", err)
 	}
-	sBeta, err := s.ResolveMCPInstanceSession("beta", "/tmp/beta", "s-beta", 0)
+	sBeta, err := s.ResolveMCPInstanceSession(context.Background(), "beta", "/tmp/beta", "s-beta", 0)
 	if err != nil {
 		t.Fatalf("create beta session: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{SessionID: sAlpha, Content: "alpha prompt", Project: "alpha"}); err != nil {
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: sAlpha, Content: "alpha prompt", Project: "alpha"}); err != nil {
 		t.Fatalf("add alpha prompt: %v", err)
 	}
-	if _, err := s.AddPrompt(AddPromptParams{SessionID: sBeta, Content: "beta prompt", Project: "beta"}); err != nil {
+	if _, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: sBeta, Content: "beta prompt", Project: "beta"}); err != nil {
 		t.Fatalf("add beta prompt: %v", err)
 	}
 
-	recentPrompts, err := s.RecentPrompts("beta", 1)
+	recentPrompts, err := s.RecentPrompts(context.Background(), "beta", 1)
 	if err != nil {
 		t.Fatalf("recent prompts with project filter: %v", err)
 	}
@@ -378,7 +379,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 		t.Fatalf("expected one beta prompt, got %+v", recentPrompts)
 	}
 
-	searchPrompts, err := s.SearchPrompts("prompt", "alpha", 0)
+	searchPrompts, err := s.SearchPrompts(context.Background(), "prompt", "alpha", 0)
 	if err != nil {
 		t.Fatalf("search prompts with project filter/default limit: %v", err)
 	}
@@ -386,7 +387,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 		t.Fatalf("expected one alpha prompt search result, got %+v", searchPrompts)
 	}
 
-	searchResults, err := s.Search("title", SearchOptions{Scope: "project", Limit: 9999})
+	searchResults, err := s.Search(context.Background(), "title", SearchOptions{Scope: "project", Limit: 9999})
 	if err != nil {
 		t.Fatalf("search with clamped limit: %v", err)
 	}
@@ -394,7 +395,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 		t.Fatalf("expected search results")
 	}
 
-	ctx, err := s.FormatContext("", "project")
+	ctx, err := s.FormatContext(context.Background(), "", "project")
 	if err != nil {
 		t.Fatalf("format context: %v", err)
 	}

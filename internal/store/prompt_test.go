@@ -1,11 +1,12 @@
 package store
 
+import "context"
 import "testing"
 
 func TestPromptProjectNullScan(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
@@ -20,7 +21,7 @@ func TestPromptProjectNullScan(t *testing.T) {
 	}
 
 	// 1. Test RecentPrompts
-	prompts, err := s.RecentPrompts("", 10)
+	prompts, err := s.RecentPrompts(context.Background(), "", 10)
 	if err != nil {
 		t.Fatalf("RecentPrompts failed with null project: %v", err)
 	}
@@ -29,7 +30,7 @@ func TestPromptProjectNullScan(t *testing.T) {
 	}
 
 	// 2. Test SearchPrompts
-	searchResult, err := s.SearchPrompts("null", "", 10)
+	searchResult, err := s.SearchPrompts(context.Background(), "null", "", 10)
 	if err != nil {
 		t.Fatalf("SearchPrompts failed with null project: %v", err)
 	}
@@ -38,7 +39,7 @@ func TestPromptProjectNullScan(t *testing.T) {
 	}
 
 	// 3. Test Export
-	data, err := s.Export()
+	data, err := s.Export(context.Background())
 	if err != nil {
 		t.Fatalf("Export failed with null project: %v", err)
 	}

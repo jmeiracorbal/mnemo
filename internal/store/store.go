@@ -6,7 +6,9 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,14 +80,14 @@ type Store struct {
 }
 
 type storeHooks struct {
-	beginTx func(db *sql.DB) (*sql.Tx, error)
+	beginTx func(ctx context.Context, db *sql.DB) (*sql.Tx, error)
 	commit  func(tx *sql.Tx) error
 }
 
 func defaultStoreHooks() storeHooks {
 	return storeHooks{
-		beginTx: func(db *sql.DB) (*sql.Tx, error) {
-			return db.Begin()
+		beginTx: func(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+			return db.BeginTx(ctx, nil)
 		},
 		commit: func(tx *sql.Tx) error {
 			return tx.Commit()
@@ -93,11 +95,11 @@ func defaultStoreHooks() storeHooks {
 	}
 }
 
-func (s *Store) beginTxHook() (*sql.Tx, error) {
+func (s *Store) beginTxHook(ctx context.Context) (*sql.Tx, error) {
 	if s.hooks.beginTx != nil {
-		return s.hooks.beginTx(s.db)
+		return s.hooks.beginTx(ctx, s.db)
 	}
-	return s.db.Begin()
+	return s.db.BeginTx(ctx, nil)
 }
 
 func (s *Store) commitHook(tx *sql.Tx) error {
@@ -185,17 +187,36 @@ func (s *Store) checkUpgradeWrites() error {
 	return nil
 }
 
-func (s *Store) withTx(fn func(tx *sql.Tx) error) error {
-	if err:=s.checkUpgradeWrites();err!=nil{return err}
+func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	if ctx == nil {
+		return errors.New("mnemo: transaction context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkUpgradeWrites(); err != nil {
+		return err
+	}
 	if s.activeTx != nil {
 		return fn(s.activeTx)
 	}
-	tx, err := s.beginTxHook()
-	if err != nil {return err}
+	tx, err := s.beginTxHook(ctx)
+	if err != nil {
+		return err
+	}
 	defer tx.Rollback()
-	if err := fn(tx); err != nil {return err}
-	if err:=s.checkUpgradeWrites();err!=nil{return err}
-	if err:=s.commitHook(tx);err!=nil{return err}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.checkUpgradeWrites(); err != nil {
+		return err
+	}
+	if err := s.commitHook(tx); err != nil {
+		return err
+	}
 	// The fence can appear while SQLite commits. Never acknowledge a write
 	// that raced with a recovery snapshot, even after a successful COMMIT.
 	return s.checkUpgradeWrites()

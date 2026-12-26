@@ -140,7 +140,7 @@ func resolveOrphanChildren(ctx context.Context, q *dbgen.Queries, problem protoc
 // transaction. No stale diagnostic can authorize deleting or reassigning data.
 func (s *Store) repairExecutionBindings(ctx context.Context, input protocol.ExecutionBindingsRepairInput) (protocol.ExecutionBindingsRepairOutput, error) {
 	var result protocol.ExecutionBindingsRepairOutput
-	err := s.withTx(func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		problems, err := executionBindingProblems(ctx, q)
 		if err != nil {

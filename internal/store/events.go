@@ -18,7 +18,7 @@ import (
 // opaque execution key itself so MCP clients never submit a hash. Rebinding is
 // intentional: a new MCP runtime for the same execution supersedes the prior
 // runtime's session.
-func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeID, sessionID string) error {
+func (s *Store) BindExecutionSession(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
 	identity, err := agents.NewIdentity(agent, project, nativeID)
 	// These inputs can never become valid by retrying. They are typed so the
 	// durable command receives an outcome instead of being redelivered forever.
@@ -28,19 +28,19 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 	if strings.TrimSpace(sessionID) == "" {
 		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session id must not be empty"}
 	}
-	return s.withTx(func(tx *sql.Tx) error {
+	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if err := requireActiveExecution(context.Background(), q, project, identity.Execution); err != nil {
+		if err := requireActiveExecution(ctx, q, project, identity.Execution); err != nil {
 			return err
 		}
-		session, err := executionSessionPayload(q, project, sessionID)
+		session, err := executionSessionPayload(ctx, q, project, sessionID)
 		if err != nil {
 			return err
 		}
 		if session.EndedAt.Valid {
 			return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 		}
-		return q.BindExecutionSessionKey(context.Background(), dbgen.BindExecutionSessionKeyParams{
+		return q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
 			Project: project, ExecutionKey: identity.Execution, SessionID: sessionID,
 		})
 	})
@@ -49,8 +49,8 @@ func (s *Store) BindExecutionSession(project string, agent agents.Agent, nativeI
 // executionSessionPayload checks persisted ownership and deletion state at the
 // transaction boundary. Closed sessions may still receive delayed facts, but
 // live session resolution and binding require an open session.
-func executionSessionPayload(q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
-	session, err := q.GetSessionPayload(context.Background(), sessionID)
+func executionSessionPayload(ctx context.Context, q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
+	session, err := q.GetSessionPayload(ctx, sessionID)
 	if err == sql.ErrNoRows {
 		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session not found"}
 	}
@@ -68,7 +68,7 @@ func executionSessionPayload(q *dbgen.Queries, project, sessionID string) (dbgen
 
 // ApplyDurableEvent commits a Mnemo event or its explicit rejection. The
 // transport observes a retryable error only when the fact is still pending.
-func (s *Store) ApplyDurableEvent(identity protocol.DeliveryIdentity, event protocol.Event) error {
+func (s *Store) ApplyDurableEvent(ctx context.Context, identity protocol.DeliveryIdentity, event protocol.Event) error {
 	meta := newDeliveryMetadata(protocol.DeliveryEvent, identity)
 	payload, payloadErr := event.DecodePayload()
 	meta.operation = event.Type
@@ -78,7 +78,7 @@ func (s *Store) ApplyDurableEvent(identity protocol.DeliveryIdentity, event prot
 	}
 	meta.project = diagnosticToken(event.ProjectID)
 	meta.execution = diagnosticToken(event.ExecutionKey)
-	_, err := s.applyDelivery(meta, func(transactional *Store) (json.RawMessage, error) {
+	_, err := s.applyDelivery(ctx, meta, func(transactional *Store) (json.RawMessage, error) {
 		if err := event.Validate(); err != nil || event.ID != identity.ID || strings.TrimSpace(event.ExecutionKey) == "" {
 			return nil, &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonInvalidEvent,
 				Cause: &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid canonical event"}}
@@ -86,13 +86,12 @@ func (s *Store) ApplyDurableEvent(identity protocol.DeliveryIdentity, event prot
 		if payloadErr != nil {
 			return nil, payloadErr
 		}
-		return nil, transactional.applyEvent(event, payload)
+		return nil, transactional.applyEvent(ctx, event, payload)
 	})
 	return err
 }
 
-func (s *Store) applyEvent(event protocol.Event, payload any) error {
-	ctx := context.Background()
+func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload any) error {
 	q := s.q
 	retired, err := q.ExecutionRetired(ctx, dbgen.ExecutionRetiredParams{
 		Project: event.ProjectID, ExecutionKey: event.ExecutionKey,
@@ -128,7 +127,7 @@ func (s *Store) applyEvent(event protocol.Event, payload any) error {
 		return err
 	}
 	if started, ok := payload.(protocol.ExecutionStartedPayload); ok {
-		_, err := s.ensureExecutionSessionTx(s.activeTx, agents.Identity{Project: event.ProjectID, Execution: event.ExecutionKey}, started.Directory, true)
+		_, err := s.ensureExecutionSessionTx(ctx, s.activeTx, agents.Identity{Project: event.ProjectID, Execution: event.ExecutionKey}, started.Directory, true)
 		return executionDeliveryError(err)
 	}
 	sessionID, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
@@ -141,7 +140,7 @@ func (s *Store) applyEvent(event protocol.Event, payload any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := executionSessionPayload(q, event.ProjectID, sessionID); err != nil {
+	if _, err := executionSessionPayload(ctx, q, event.ProjectID, sessionID); err != nil {
 		return executionDeliveryError(err)
 	}
 	switch event.Type {
