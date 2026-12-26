@@ -10,7 +10,7 @@ import (
 )
 
 // A durable command that can never succeed must receive a typed outcome. An
-// untyped error is redelivered forever and blocks every upgrade preflight.
+// terminal domain error is recorded, not retried as an infrastructure failure.
 func TestBindExecutionCommandsThatCannotSucceedReceiveAnOutcome(t *testing.T) {
 	memory, _, _ := newProtocolFixture(t)
 	cases := []struct {
@@ -38,7 +38,7 @@ func TestBindExecutionCommandsThatCannotSucceedReceiveAnOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := memory.ApplyCommand(context.Background(), "command-"+string(rune('a'+i)), request)
+			raw, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("command-"+string(rune('a'+i)), request), request)
 			if err != nil {
 				t.Fatalf("command would be redelivered forever: %v", err)
 			}
@@ -81,7 +81,7 @@ func TestInvalidProjectMergeCommandsReceiveAnOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := memory.ApplyCommand(context.Background(), "command-merge-"+string(rune('a'+i)), payload)
+			raw, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("command-merge-"+string(rune('a'+i)), payload), payload)
 			if err != nil {
 				t.Fatalf("command would be redelivered forever: %v", err)
 			}
@@ -92,7 +92,7 @@ func TestInvalidProjectMergeCommandsReceiveAnOutcome(t *testing.T) {
 			if response.Error == nil || response.Error.Code != tc.code {
 				t.Fatalf("outcome = %+v, want %s", response.Error, tc.code)
 			}
-			replay, err := memory.ApplyCommand(context.Background(), "replay-merge-"+string(rune('a'+i)), payload)
+			replay, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("replay-merge-"+string(rune('a'+i)), payload), payload)
 			if err != nil || string(replay) != string(raw) {
 				t.Fatalf("domain outcome was not durable: %s (%v)", replay, err)
 			}

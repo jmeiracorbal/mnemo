@@ -113,3 +113,10 @@ func (c *Client) RepairExecutionBindings(ctx context.Context, requestID string, 
 	err := c.invoke(ctx, protocol.OperationExecutionBindingsRepair, requestID, input, &output)
 	return output, err
 }
+
+// CheckDeliveryFailures reports Mnemo dispositions without touching delivery state.
+func (c *Client) CheckDeliveryFailures(ctx context.Context) (protocol.DeliveryFailuresCheckOutput, error) {
+	var output protocol.DeliveryFailuresCheckOutput
+	err := c.invoke(ctx, protocol.OperationDeliveryFailuresCheck, "", nil, &output)
+	return output, err
+}

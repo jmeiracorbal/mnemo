@@ -122,6 +122,20 @@ func printDoctorReport(report doctor.Report) {
 		if check.Fix != "" {
 			fmt.Printf("           fix: %s\n", check.Fix)
 		}
+		if failures := check.DeliveryFailures; failures != nil {
+			for _, failure := range failures.Details {
+				fmt.Printf("           %s %s [%s]; operation %s; %s: %s (%s); attempts %d; first %s; last %s\n",
+					failure.Kind, failure.DeliveryID, failure.Fingerprint, failure.Operation,
+					failure.Classification, failure.Reason, failure.ErrorCode, failure.Attempts,
+					failure.FirstSeenAt, failure.LastSeenAt)
+				if failure.ProjectID != "" || failure.ExecutionKey != "" {
+					fmt.Printf("           project %s; execution %s\n", failure.ProjectID, failure.ExecutionKey)
+				}
+			}
+			if failures.Truncated {
+				fmt.Printf("           showing %d of %d recorded failures; pending failures first\n", len(failures.Details), failures.Permanent+failures.Dependency+failures.Transient)
+			}
+		}
 		for _, problem := range check.ExecutionBindings {
 			fmt.Printf("           execution %s/%s; session %s; %s\n", problem.ProjectID, problem.ExecutionKey, problem.SessionID, problem.Reason)
 			fmt.Printf("           orphan observations: %d; prompts: %d; tags: %d\n", problem.OrphanObservations, problem.OrphanPrompts, len(problem.OrphanTags))
@@ -144,7 +158,12 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, in io.Reader, out
 	legacy := map[string]bool{}
 	controllerNeedsRepair := false
 	repairBindings := opts.Resolution != ""
+	deliveryAttention := false
 	for _, check := range report.Checks {
+		if check.ID == "durable_deliveries" {
+			deliveryAttention = check.Status != "ok"
+			continue
+		}
 		if check.ID == "execution_bindings" {
 			repairBindings = repairBindings || (check.Status == "error" && check.Fix != "")
 			continue
@@ -171,7 +190,11 @@ func fixDoctorReport(report doctor.Report, opts doctorOptions, in io.Reader, out
 		agents = append(agents, agent)
 	}
 	if len(agents) == 0 && !repairBindings {
-		_, _ = fmt.Fprintln(out, "mnemo doctor --fix: nothing to repair")
+		if deliveryAttention {
+			_, _ = fmt.Fprintln(out, "mnemo doctor --fix: no automatic delivery repair; inspect the reported causes; retained deliveries are processed by the controller")
+		} else {
+			_, _ = fmt.Fprintln(out, "mnemo doctor --fix: nothing to repair")
+		}
 		return nil
 	}
 	for _, agent := range agents {

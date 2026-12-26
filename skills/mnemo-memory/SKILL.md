@@ -22,11 +22,11 @@ Exit 3 means the project is intentionally inactive. Use `mnemo init` only if the
 When mnemo appears misconfigured, unavailable, or inconsistent with the project marker, prefer the read-only diagnostic command before guessing:
 
 ```bash
-mnemo doctor --path <root>
-mnemo doctor --json --path <root>
+mnemo doctor --path=<root>
+mnemo doctor --json --path=<root>
 ```
 
-Use the output to distinguish an inactive project from invalid identity, PATH, stale managed hooks/extensions or skills, missing MCP configuration, or an unavailable controller. An empty successful memory query is not an error. A failed operation is not an empty result or confirmed delivery. A publication timeout can leave delivery unconfirmed; never automatically replay a mutation with a new request ID. Follow `mnemo-doctor` for diagnosis and approved repair. Do not repair global setup automatically unless the user explicitly asks for setup or install changes.
+Use the output to distinguish an inactive project from invalid identity, PATH, stale managed hooks/extensions or skills, missing MCP configuration, or an unavailable controller. An empty successful memory query is not an error. A failed operation is not an empty result or confirmed delivery. A publication timeout can leave delivery unconfirmed; never automatically replay a mutation with a new request ID. Follow `mnemo-doctor` for diagnosis and approved repair. Inspect its `durable_deliveries` check to distinguish recorded permanent rejections from pending dependency or transient failures. An empty recorded-failure list is not proof of delivery. The controller, not the agent, resolves retained deliveries. Do not repair global setup automatically unless the user explicitly asks for setup or install changes.
 
 ### Database upgrade recovery
 

@@ -354,14 +354,14 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	// Deliver starts and execution facts after the interleaved commands,
 	// including duplicate delivery. The controller must keep both bindings.
 	for _, nativeID := range []string{"native-b", "native-a"} {
-		event := events.Event{
-			ID: "start-"+nativeID, Type: events.EventExecutionStarted, Project: project,
-			Agent: agents.AgentOpenCode, NativeID: nativeID, OccurredAt: time.Now().UTC(),
+		event := protocol.Event{
+			ID: "start-"+nativeID, Type: protocol.EventExecutionStarted, ProjectID: project,
+			AgentID: string(agents.AgentOpenCode), NativeID: nativeID, OccurredAt: time.Now().UTC(),
 		}
 		event.Payload, err = json.Marshal(map[string]string{"directory": directory})
 		if err != nil { t.Fatal(err) }
 		if err := events.Publish(ctx, cfg, event); err != nil { t.Fatal(err) }
-		event.ID, event.Type = "file-"+nativeID, events.EventWorkspaceFileChanged
+		event.ID, event.Type = "file-"+nativeID, protocol.EventWorkspaceFileChanged
 		event.Payload, err = json.Marshal(map[string]string{"path": nativeID+".go", "action":"modified"})
 		if err != nil { t.Fatal(err) }
 		for range 2 {
@@ -371,7 +371,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	for {
 		complete := true
 		for nativeID, id := range sessions {
-			observations, err := memory.SessionObservations(ctx, id, 10)
+			observations, err := memory.SessionObservations(context.Background(), id, 10)
 			if err != nil { t.Fatal(err) }
 			if len(observations) == 0 {
 				complete = false
@@ -392,7 +392,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{first, sessions["native-b"], generic} {
-		session, err := memory.GetSession(ctx, id)
+		session, err := memory.GetSession(context.Background(), id)
 		if err != nil || session.EndedAt == nil {
 			t.Fatalf("transport did not close its session %s: %+v (%v)", id, session, err)
 		}
@@ -409,7 +409,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	if err := api.CloseSession(ctx, "late-close", protocol.SessionCloseInput{InstanceID: "shared-instance"}); err != nil {
 		t.Fatal(err)
 	}
-	session, err := memory.GetSession(ctx, successor)
+	session, err := memory.GetSession(context.Background(), successor)
 	if err != nil || session.EndedAt != nil {
 		t.Fatalf("old connection closed successor: %+v (%v)", session, err)
 	}
@@ -490,7 +490,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			publish(protocol.OperationObservationCreate, "upgrade-committed", committed)
 			publish(protocol.OperationObservationCreate, "upgrade-pending", pending)
 			publish(protocol.OperationProjectMerge, "upgrade-invalid", invalid)
-			event, err := events.NewEvent(events.EventExecutionStarted, "upgrade-event", "upgrade-execution",
+			event, err := protocol.NewEvent(protocol.EventExecutionStarted, "upgrade-event", "upgrade-execution",
 				map[string]string{"directory": t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
@@ -564,7 +564,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 				t.Fatalf("fenced candidate could not be verified: %v", err)
 			}
 			inspect(false, false)
-			if project, err := memory.GetProjectByID(ctx, pending.ProjectID); err != nil || project != nil {
+			if project, err := memory.GetProjectByID(context.Background(), pending.ProjectID); err != nil || project != nil {
 				t.Fatalf("candidate wrote before release commit: %+v (%v)", project, err)
 			}
 			if rollback {
@@ -600,7 +600,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			for project, ref := range map[string]protocol.ResourceRef{
 				committed.ProjectID: original, pending.ProjectID: pendingRef,
 			} {
-				rows, err := memory.SessionObservations(ctx, "mnemo-protocol-"+project, 10)
+				rows, err := memory.SessionObservations(context.Background(), "mnemo-protocol-"+project, 10)
 				if err != nil || len(rows) != 1 || rows[0].SyncID != ref.SyncID {
 					t.Fatalf("project %s did not retain exactly one observation: %+v (%v)", project, rows, err)
 				}
@@ -609,7 +609,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			if _, err := api.MergeProjects(ctx, "upgrade-invalid", invalid); !errors.As(err, &coded) || coded.Code != protocol.CodeNotFound {
 				t.Fatalf("invalid command did not retain a terminal outcome: %v", err)
 			}
-			if project, err := memory.GetProjectByID(ctx, event.Project); err != nil || project == nil {
+			if project, err := memory.GetProjectByID(context.Background(), event.ProjectID); err != nil || project == nil {
 				t.Fatalf("retained execution event was not applied: %+v (%v)", project, err)
 			}
 		})

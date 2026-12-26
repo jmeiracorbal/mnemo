@@ -44,7 +44,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := seed.ApplyCommand(context.Background(), "seed-delivery", payload)
+	raw, err := seed.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("seed-delivery", payload), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +134,55 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event, err := events.NewEvent(events.EventWorkspaceFileChanged, input.ProjectID, retiredKey, map[string]string{"path": "pending.go", "action": "modified"})
+	event, err := protocol.NewEvent(protocol.EventWorkspaceFileChanged, input.ProjectID, retiredKey, map[string]string{"path": "pending.go", "action": "modified"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := events.Publish(ctx, eventCfg, event); err != nil {
 		t.Fatal(err)
 	}
+	rejected, err := protocol.NewEvent(protocol.EventWorkspaceFileChanged, input.ProjectID, retiredKey, map[string]string{"private": "PRIVATE-DELIVERY-PAYLOAD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := events.Publish(ctx, eventCfg, rejected); err != nil {
+		t.Fatal(err)
+	}
+	api, err := client.New(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		result, err := api.CheckDeliveryFailures(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Dependency == 1 && result.Permanent == 1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("delivery dispositions were not recorded")
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	before = doctor.BuildReport(toDoctorOptions(opts))
+	deliveries := checkByID(before, "durable_deliveries")
+	if deliveries.Status != "error" || deliveries.Fix != "" || deliveries.DeliveryFailures == nil {
+		t.Fatalf("delivery diagnosis: %+v", deliveries)
+	}
+	details := deliveries.DeliveryFailures.Details
+	if len(details) != 2 || details[0].DeliveryID != event.ID ||
+		details[0].Reason != protocol.ReasonInvalidExecution ||
+		details[0].Attempts < 1 || details[0].ProjectID != input.ProjectID ||
+		details[1].DeliveryID != rejected.ID || details[1].Reason != protocol.ReasonInvalidEventPayload {
+		t.Fatalf("incorrect delivery diagnostics: %+v", details)
+	}
+	encodedReport, err := json.Marshal(before)
+	if err != nil || strings.Contains(string(encodedReport), "PRIVATE-DELIVERY-PAYLOAD") {
+		t.Fatalf("unsafe diagnostic output (%v)", err)
+	}
+
 	var out bytes.Buffer
 	if err := fixDoctorReport(before, opts, strings.NewReader("2\nDELETE\n"), &out); err != nil {
 		t.Fatalf("doctor repair: %v (%s)", err, out.String())
@@ -167,7 +209,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.AckFloor.Stream >= 1 && info.NumAckPending == 0 && info.NumPending == 0 {
+		if info.AckFloor.Stream >= 2 && info.NumAckPending == 0 && info.NumPending == 0 {
 			break
 		}
 		select {
@@ -178,9 +220,11 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	}
 	after := doctor.BuildReport(toDoctorOptions(opts))
 	assertCheckStatus(t, after, "execution_bindings", "ok")
-	api, err := client.New(dataDir)
-	if err != nil {
-		t.Fatal(err)
+	history := checkByID(after, "durable_deliveries")
+	if history.Status != "warning" || history.Fix != "" || history.DeliveryFailures == nil ||
+		history.DeliveryFailures.Dependency != 0 || history.DeliveryFailures.Transient != 0 ||
+		history.DeliveryFailures.Permanent != 1 {
+		t.Fatalf("permanent history or pending delivery not preserved correctly: %+v", history)
 	}
 	sessionID, err := api.ResolveSession(ctx, "verify-binding", input)
 	if err != nil || sessionID != resolved.SessionID {
@@ -191,7 +235,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 		t.Fatalf("foreign memory affected: %d (%v)", foreignCount, err)
 	}
 	out.Reset()
-	if err := fixDoctorReport(after, opts, nil, &out); err != nil || !strings.Contains(out.String(), "nothing to repair") {
+	if err := fixDoctorReport(after, opts, nil, &out); err != nil || !strings.Contains(out.String(), "no automatic delivery repair") {
 		t.Fatalf("second repair: %v (%s)", err, out.String())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
+	"github.com/nats-io/nats.go"
 )
 
 type rpcContextTestStore struct {
@@ -24,11 +25,15 @@ func (*rpcContextTestStore) InstallExtensionSchemas(context.Context, []protocol.
 	return nil
 }
 
-func (*rpcContextTestStore) ApplyDurableEvent(context.Context, DurableEvent) error {
+func (*rpcContextTestStore) RecordRejectedDelivery(context.Context, protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error) {
+	return nil, nil
+}
+
+func (*rpcContextTestStore) ApplyDurableEvent(context.Context, protocol.DeliveryIdentity, protocol.Event) error {
 	return nil
 }
 
-func (s *rpcContextTestStore) ApplyCommand(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
+func (s *rpcContextTestStore) ApplyCommand(ctx context.Context, _ protocol.DeliveryIdentity, _ json.RawMessage) (json.RawMessage, error) {
 	select {
 	case s.cmdStarted <- struct{}{}:
 	default:
@@ -248,4 +253,47 @@ func TestCallTransportContextHandling(t *testing.T) {
 			t.Fatal("durable command did not finish under controller context")
 		}
 	})
+}
+
+func TestMalformedQueryDeadlineIsRejectedBeforeDispatch(t *testing.T) {
+	store := &rpcContextTestStore{queryStarted: make(chan struct{}, 1)}
+	cfg, _, _ := startContextTestController(t, store)
+	nc, err := nats.Connect(cfg.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	req, err := protocol.NewRequest(protocol.OperationStatsGet, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, values := range [][]string{{""}, {"not-a-deadline"}, {"9223372036854775808"}, {"1", "2"}} {
+		msg := nats.NewMsg(rpcSubject)
+		msg.Data = body
+		for _, value := range values {
+			msg.Header.Add(rpcDeadlineHeader, value)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		response, err := nc.RequestMsgWithContext(ctx, msg)
+		cancel()
+		if err != nil {
+			t.Fatalf("malformed deadline was not rejected: %v", err)
+		}
+		var decoded protocol.Response
+		if err := json.Unmarshal(response.Data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if decoded.Error == nil || decoded.Error.Code != protocol.CodeInvalidRequest {
+			t.Fatalf("unexpected deadline response: %s", response.Data)
+		}
+		select {
+		case <-store.queryStarted:
+			t.Fatal("malformed deadline reached the store")
+		default:
+		}
+	}
 }

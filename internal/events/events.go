@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,74 +31,29 @@ const (
 	commandStreamName   = "MNEMO_COMMANDS"
 	commandConsumerName = "mnemo-controller-commands"
 	commandSubject      = "mnemo.commands"
-
-	EventExecutionStarted     = "execution.started"
-	EventExecutionClosed      = "execution.closed"
-	EventSessionCompacted     = "session.compacted"
-	EventAgentToolResult      = "agent.tool_result"
-	EventWorkspaceFileChanged = "workspace.file_changed"
-	EventGitCommitCreated     = "git.commit_created"
-	EventHealthProbe          = "controller.health_probe"
 )
 
-// DurableEvent is the controller input persisted by the event broker. EventID
-// is globally unique and is the idempotency key; no delivery is acknowledged
-// until ApplyDurableEvent commits it with its effect.
-type DurableEvent struct {
-	ID           string
-	Type         string
-	Project      string
-	ExecutionKey string
-	Payload      json.RawMessage
-}
-
-// ControllerStore is the internal persistence boundary of the Mnemo controller.
-// Public callers interact only through the versioned protocol and never own SQLite.
+// ControllerStore is the persistence boundary. All arguments describe Mnemo
+// domain work, not broker messages, subjects or acknowledgments.
 type ControllerStore interface {
 	InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error
-	ApplyDurableEvent(ctx context.Context, event DurableEvent) error
-	ApplyCommand(ctx context.Context, id string, payload json.RawMessage) (json.RawMessage, error)
+	ApplyDurableEvent(context.Context, protocol.DeliveryIdentity, protocol.Event) error
+	ApplyCommand(context.Context, protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error)
+	RecordRejectedDelivery(context.Context, protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error)
 	ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error)
 }
 
-// Event is the wire contract shared by every agent adapter.
-type Event struct {
-	ID           string       `json:"id"`
-	Type         string       `json:"type"`
-	Project      string       `json:"project"`
-	ExecutionKey string       `json:"execution_key,omitempty"`
-	Agent        agents.Agent `json:"agent,omitempty"`
-	NativeID     string       `json:"native_id,omitempty"`
+// eventEnvelope is the existing durable wire encoding. Preserve its field
+// names for retained deliveries; protocol.Event is the sole domain contract.
+type eventEnvelope struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"type"`
+	Project      string          `json:"project"`
+	ExecutionKey string          `json:"execution_key,omitempty"`
+	Agent        string          `json:"agent,omitempty"`
+	NativeID     string          `json:"native_id,omitempty"`
 	Payload      json.RawMessage `json:"payload"`
-	OccurredAt   time.Time    `json:"occurred_at"`
-}
-
-func NewEvent(eventType, project, executionKey string, payload any) (Event, error) {
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return Event{}, fmt.Errorf("encode event payload: %w", err)
-	}
-	event := Event{ID: uuid.NewString(), Type: eventType, Project: project, ExecutionKey: executionKey, Payload: encoded, OccurredAt: time.Now().UTC()}
-	return event, event.Validate()
-}
-
-func (e Event) Validate() error {
-	if strings.TrimSpace(e.ID) == "" || strings.TrimSpace(e.Type) == "" {
-		return fmt.Errorf("event id and type are required")
-	}
-	if strings.TrimSpace(e.Project) == "" {
-		return fmt.Errorf("event project is required")
-	}
-	if strings.TrimSpace(e.ExecutionKey) == "" && (strings.TrimSpace(string(e.Agent)) == "" || strings.TrimSpace(e.NativeID) == "") {
-		return fmt.Errorf("event execution key or agent and native id are required")
-	}
-	if !json.Valid(e.Payload) {
-		return fmt.Errorf("event payload must be valid JSON")
-	}
-	if e.OccurredAt.IsZero() {
-		return fmt.Errorf("event occurred_at is required")
-	}
-	return nil
+	OccurredAt   time.Time       `json:"occurred_at"`
 }
 
 type tomlGlobalConfig struct {
@@ -192,27 +147,26 @@ func (c Config) publishSubject(project string) string { return "mnemo.events." +
 
 // Publish durably appends an event. A missing controller is an explicit error:
 // it is never converted into an in-memory or SQLite fallback.
-func Publish(ctx context.Context, cfg Config, event Event) error {
+func Publish(ctx context.Context, cfg Config, event protocol.Event) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
-	connectTimeout, err := rpcConnectTimeout(ctx)
-	if err != nil {
-		return fmt.Errorf("connect event controller: %w", err)
-	}
-	body, err := json.Marshal(event)
+	body, err := json.Marshal(eventEnvelope{
+		ID: event.ID, Type: event.Type, Project: event.ProjectID, ExecutionKey: event.ExecutionKey,
+		Agent: event.AgentID, NativeID: event.NativeID, Payload: event.Payload, OccurredAt: event.OccurredAt,
+	})
 	if err != nil {
 		return fmt.Errorf("encode event: %w", err)
 	}
 	adapter, err := goeventsnats.New(ctx, goeventsnats.Config{
 		URL: cfg.URL(), Stream: streamName,
-	}, nats.Timeout(connectTimeout))
+	}, nats.Timeout(2*time.Second))
 	if err != nil {
 		return fmt.Errorf("connect event controller: %w", err)
 	}
 	defer func() { _ = adapter.Close() }()
 	if err := adapter.Publish(ctx, goevents.Event{
-		ID: event.ID, Topic: cfg.publishSubject(event.Project), Data: body,
+		ID: event.ID, Topic: cfg.publishSubject(event.ProjectID), Data: body,
 	}); err != nil {
 		return fmt.Errorf("publish event: %w", err)
 	}
@@ -233,9 +187,6 @@ type Controller struct {
 	requests chan LifecycleRequest
 	runtimeState ControllerState
 	recoveryTargets map[string]uint64
-	// failingCommands holds IDs already reported as retrying, so a stuck
-	// command is logged once per controller process.
-	failingCommands sync.Map
 }
 
 func NewController(cfg Config, memory ControllerStore) (*Controller, error) {
@@ -388,12 +339,7 @@ func (c *Controller) Run(ctx context.Context) error {
 		return fmt.Errorf("open command transport: %w", err)
 	}
 	defer func() { _ = commandBus.Close() }()
-	eventSub, err := eventBus.Subscribe(ctx, c.cfg.subject(), func(ctx context.Context, event goevents.Event) error {
-		if err := c.handleEvent(ctx, event); err != nil {
-			return fmt.Errorf("%w: %v", errRetryableDelivery, err)
-		}
-		return nil
-	})
+	eventSub, err := eventBus.Subscribe(ctx, c.cfg.subject(), c.handleEvent)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -444,80 +390,128 @@ func transportErrorReporter(ctx context.Context, failures chan<- error) func(err
 	}
 }
 
+// A failed persistence transaction cannot authorize an ACK. Diagnostics for
+// successfully recorded dependencies are read from Store; when persistence
+// itself is unavailable, emit a safe operational error without payload data.
+func retryDelivery(err error) error {
+	if err == nil {
+		return nil
+	}
+	var recorded *protocol.DeliveryFault
+	if !errors.As(err, &recorded) {
+		_, _ = fmt.Fprintln(os.Stderr, "mnemo controller: durable delivery outcome could not be committed; delivery remains pending")
+	}
+	return fmt.Errorf("%w: %w", errRetryableDelivery, err)
+}
+
+// Reject malformed envelopes through the same durable outcome path used by
+// the Store. A command reply, when available, comes from the committed record.
+func (c *Controller) rejectDelivery(ctx context.Context, kind protocol.DeliveryKind, identity protocol.DeliveryIdentity, reason protocol.DeliveryReason, reply string) error {
+	raw, err := c.store.RecordRejectedDelivery(ctx, kind, identity, reason)
+	if err != nil {
+		return retryDelivery(err)
+	}
+	if kind == protocol.DeliveryCommand {
+		c.replyTo(reply, raw)
+	}
+	return nil
+}
+
 func (c *Controller) handleEvent(ctx context.Context, delivery goevents.Event) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
-	if c.closed { return errRetryableDelivery }
-	var event Event
-	if err := json.Unmarshal(delivery.Data, &event); err != nil {
-		return fmt.Errorf("decode durable event: %w", err)
+	if c.closed {
+		return errRetryableDelivery
 	}
-	// Keep real deliveries durable and unacknowledged until the installer
-	// commits or rolls back its database snapshot. Health probes are safe.
-	if event.Type != EventHealthProbe && UpgradeMaintenance(c.cfg) {
+	deliveryIdentity := protocol.NewDeliveryIdentity(delivery.ID, delivery.Data)
+	var wire eventEnvelope
+	decodeErr := json.Unmarshal(delivery.Data, &wire)
+	if UpgradeMaintenance(c.cfg) && (decodeErr != nil || wire.Type != protocol.EventHealthProbe) {
 		return fmt.Errorf("%w: database recovery window is active", errRetryableDelivery)
 	}
+	if decodeErr != nil {
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
+	}
+	event := protocol.Event{
+		ID: wire.ID, Type: wire.Type, ProjectID: wire.Project, ExecutionKey: wire.ExecutionKey,
+		AgentID: wire.Agent, NativeID: wire.NativeID, Payload: wire.Payload, OccurredAt: wire.OccurredAt,
+	}
 	if err := event.Validate(); err != nil {
-		return err
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
 	}
-	if event.ID != delivery.ID {
-		return fmt.Errorf("event ID %q differs from transport ID %q", event.ID, delivery.ID)
+	if event.ID != delivery.ID || delivery.Topic != c.cfg.publishSubject(event.ProjectID) {
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
 	}
-	if event.ExecutionKey == "" {
-		identity, err := agents.NewIdentity(event.Agent, event.Project, event.NativeID)
+	if event.AgentID != "" || event.NativeID != "" {
+		identity, err := agents.NewIdentity(agents.Agent(event.AgentID), event.ProjectID, event.NativeID)
 		if err != nil {
-			return err
+			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
+		}
+		if event.ExecutionKey != "" && event.ExecutionKey != identity.Execution {
+			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
 		}
 		event.ExecutionKey = identity.Execution
 	}
-	if event.Type == EventHealthProbe {
-		return nil // The event consumer and broker ACK are verified without a user memory write.
+	if event.Type == protocol.EventHealthProbe {
+		return nil // Probe verifies the broker acknowledgment without writing memory.
 	}
-	return c.store.ApplyDurableEvent(ctx, DurableEvent{
-		ID: event.ID, Type: event.Type, Project: event.Project,
-		ExecutionKey: event.ExecutionKey, Payload: event.Payload,
-	})
+	return retryDelivery(c.store.ApplyDurableEvent(ctx, deliveryIdentity, event))
 }
 
 func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
-	if c.closed { return errRetryableDelivery }
-	var command Command
-	if err := json.Unmarshal(delivery.Data, &command); err != nil {
-		return nil // malformed durable envelope cannot be retried usefully
+	if c.closed {
+		return errRetryableDelivery
 	}
 	if UpgradeMaintenance(c.cfg) {
 		return fmt.Errorf("%w: database recovery window is active", errRetryableDelivery)
 	}
-	if err := command.Validate(); err != nil || command.ID != delivery.ID {
-		c.replyProtocolError(command.Reply, protocol.CodeInvalidRequest, "invalid Mnemo durable command")
-		return nil
+	deliveryIdentity := protocol.NewDeliveryIdentity(delivery.ID, delivery.Data)
+	var command Command
+	if err := json.Unmarshal(delivery.Data, &command); err != nil {
+		return c.rejectDelivery(ctx, protocol.DeliveryCommand, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
 	}
-	raw, err := c.store.ApplyCommand(ctx, command.ID, command.Payload)
+	reason := protocol.DeliveryReason("")
+	if err := command.Validate(); err != nil {
+		reason = protocol.ReasonMalformedEnvelope
+	} else if command.ID != delivery.ID {
+		reason = protocol.ReasonIdentityMismatch
+	}
+	if reason != "" {
+		return c.rejectDelivery(ctx, protocol.DeliveryCommand, deliveryIdentity, reason, command.Reply)
+	}
+	raw, err := c.store.ApplyCommand(ctx, deliveryIdentity, command.Payload)
 	if err != nil {
-		// A failed transaction has no recorded outcome. Keep the delivery durable,
-		// but say so once: retryable failures are not reported as transport
-		// errors, and a command that never completes blocks upgrades.
-		if _, reported := c.failingCommands.LoadOrStore(command.ID, struct{}{}); !reported {
-			_, _ = fmt.Fprintf(os.Stderr, "mnemo controller: durable command %s failed and will be retried: %v\n", command.ID, err)
-		}
-		return fmt.Errorf("%w: %v", errRetryableDelivery, err)
+		return retryDelivery(err)
 	}
-	c.failingCommands.Delete(command.ID)
 	c.replyTo(command.Reply, raw)
 	return nil
 }
 
-func rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, context.CancelFunc) {
-	if message != nil && message.Header != nil {
-		if raw := strings.TrimSpace(message.Header.Get(rpcDeadlineHeader)); raw != "" {
-			if nanos, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				return context.WithDeadline(parent, time.Unix(0, nanos))
-			}
+// A missing deadline is valid; a supplied malformed or repeated value is not.
+func rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, context.CancelFunc, error) {
+	var values []string
+	present := false
+	for name, headerValues := range message.Header {
+		if strings.EqualFold(name, rpcDeadlineHeader) {
+			present = true
+			values = append(values, headerValues...)
 		}
 	}
-	return context.WithCancel(parent)
+	if !present {
+		ctx, cancel := context.WithCancel(parent)
+		return ctx, cancel, nil
+	}
+	if len(values) != 1 {
+		return nil, nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid query deadline header"}
+	}
+	nanos, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil {
+		return nil, nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid query deadline header"}
+	}
+	ctx, cancel := context.WithDeadline(parent, time.Unix(0, nanos))
+	return ctx, cancel, nil
 }
 
 func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
@@ -542,7 +536,11 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 		c.replyProtocolError(message.Reply, protocol.CodeUnavailable, "Mnemo upgrade in progress")
 		return
 	}
-	reqCtx, cancel := rpcRequestContext(parent, message)
+	reqCtx, cancel, err := rpcRequestContext(parent, message)
+	if err != nil {
+		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, err.Error())
+		return
+	}
 	defer cancel()
 	if err := reqCtx.Err(); err != nil {
 		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
@@ -707,7 +705,7 @@ func VerifyUpgrade(ctx context.Context, cfg Config) error {
 		return CheckUpgradeReady(ctx, cfg)
 	}
 
-	probe, err := NewEvent(EventHealthProbe, "_mnemo_upgrade_probe", "upgrade", struct{}{})
+	probe, err := protocol.NewEvent(protocol.EventHealthProbe, "_mnemo_upgrade_probe", "upgrade", struct{}{})
 	if err != nil {
 		return err
 	}
@@ -723,7 +721,7 @@ func VerifyUpgrade(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("inspect event acknowledgment: %w", err)
 	}
-	message, err := js.GetLastMsg(streamName, cfg.publishSubject(probe.Project), nats.Context(ctx))
+	message, err := js.GetLastMsg(streamName, cfg.publishSubject(probe.ProjectID), nats.Context(ctx))
 	if err != nil {
 		return fmt.Errorf("read published probe: %w", err)
 	}

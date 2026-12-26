@@ -17,7 +17,7 @@ The operation catalog classifies each operation as query, command or event. The 
 | Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
 | Context | context.build |
 | Sessions and prompts | session.resolve, session.bind_execution, session.close, prompt.create |
-| Execution maintenance | execution.bindings.check, execution.bindings.repair |
+| Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
 | Projects | project.list, project.merge.plan, project.merge, project.rename |

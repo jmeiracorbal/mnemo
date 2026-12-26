@@ -185,11 +185,15 @@ func (*blockingControllerStore) InstallExtensionSchemas(context.Context, []proto
 	return nil
 }
 
-func (*blockingControllerStore) ApplyDurableEvent(context.Context, events.DurableEvent) error {
+func (*blockingControllerStore) RecordRejectedDelivery(context.Context, protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error) {
+	return nil, nil
+}
+
+func (*blockingControllerStore) ApplyDurableEvent(context.Context, protocol.DeliveryIdentity, protocol.Event) error {
 	return nil
 }
 
-func (*blockingControllerStore) ApplyCommand(ctx context.Context, _ string, _ json.RawMessage) (json.RawMessage, error) {
+func (*blockingControllerStore) ApplyCommand(ctx context.Context, _ protocol.DeliveryIdentity, _ json.RawMessage) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

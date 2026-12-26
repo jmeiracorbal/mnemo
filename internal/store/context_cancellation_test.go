@@ -92,7 +92,7 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 		}()
 
 		start := time.Now()
-		_, err = s.ApplyCommand(opCtx, "cmd-blocked-write", rawCmd)
+		_, err = s.ApplyCommand(opCtx, protocol.NewDeliveryIdentity("cmd-blocked-write", rawCmd), rawCmd)
 		elapsed := time.Since(start)
 		releaseLock()
 
@@ -193,17 +193,17 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ApplyCommand(nil, "cmd-nil", rawCmd); err == nil {
+		if _, err := s.ApplyCommand(nil, protocol.NewDeliveryIdentity("cmd-nil", rawCmd), rawCmd); err == nil {
 			t.Fatal("ApplyCommand(nil) succeeded, want error")
 		}
-		if _, err := s.ApplyCommand(canceled, "cmd-pre-cancel", rawCmd); !errors.Is(err, context.Canceled) {
+		if _, err := s.ApplyCommand(canceled, protocol.NewDeliveryIdentity("cmd-pre-cancel", rawCmd), rawCmd); !errors.Is(err, context.Canceled) {
 			t.Fatalf("ApplyCommand(canceled) = %v, want context.Canceled", err)
 		}
-		if err := s.ApplyDurableEvent(canceled, events.DurableEvent{
-			ID: "ev-pre-cancel", Type: events.EventExecutionStarted,
-			Project: "project-ctx", ExecutionKey: "exec-1",
-			Payload: json.RawMessage(`{"directory":"/tmp"}`),
-		}); !errors.Is(err, context.Canceled) {
+		event, err := protocol.NewEvent(protocol.EventExecutionStarted, "project-ctx", "exec-1", protocol.ExecutionStartedPayload{Directory: "/tmp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ApplyDurableEvent(canceled, testEventIdentity(t, event), event); !errors.Is(err, context.Canceled) {
 			t.Fatalf("ApplyDurableEvent(canceled) = %v, want context.Canceled", err)
 		}
 	})

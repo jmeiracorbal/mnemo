@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
-	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -20,7 +20,7 @@ func TestExecutionBindingRejectsForeignAndInactiveSessions(t *testing.T) {
 	foreign := newTestSession(t, s, "foreign-instance", "foreign")
 	closed := newTestSession(t, s, "closed-instance", "local")
 	deleted := newTestSession(t, s, "deleted-instance", "local")
-	if err := s.EndSession(ctx, closed, ""); err != nil {
+	if err := s.EndSession(context.Background(), closed, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("UPDATE sessions SET is_deleted = 1 WHERE id = ?", deleted); err != nil {
@@ -32,7 +32,7 @@ func TestExecutionBindingRejectsForeignAndInactiveSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.BindExecutionSession(ctx, "local", agents.AgentPi, native, local); err != nil {
+	if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, native, local); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -48,7 +48,7 @@ func TestExecutionBindingRejectsForeignAndInactiveSessions(t *testing.T) {
 			request := mustPublicRequest(t, protocol.OperationSessionBindExecution, "bind-"+tc.name, protocol.SessionBindExecutionInput{
 				ProjectID: "local", AgentID: string(agents.AgentPi), NativeID: native, SessionID: tc.session,
 			})
-			first, err := s.ApplyCommand(ctx, "delivery-"+tc.name, request)
+			first, err := applyTestCommand(s, "delivery-"+tc.name, request)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -59,7 +59,7 @@ func TestExecutionBindingRejectsForeignAndInactiveSessions(t *testing.T) {
 			if response.Error == nil || response.Error.Code != tc.code {
 				t.Fatalf("binding response = %s; want %s", first, tc.code)
 			}
-			replay, err := s.ApplyCommand(ctx, "replay-"+tc.name, request)
+			replay, err := applyTestCommand(s, "replay-"+tc.name, request)
 			if err != nil || string(first) != string(replay) {
 				t.Fatalf("replayed rejection = %s, %v", replay, err)
 			}
@@ -89,16 +89,16 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	start := events.DurableEvent{
-		ID: "start-event", Type: events.EventExecutionStarted, Project: "local",
+	start := protocol.Event{
+		ID: "start-event", Type: protocol.EventExecutionStarted, ProjectID: "local", OccurredAt: time.Now().UTC(),
 		ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"directory":"/tmp/local"}`),
 	}
-	write := events.DurableEvent{
-		ID: "write-event", Type: events.EventWorkspaceFileChanged, Project: "local",
+	write := protocol.Event{
+		ID: "write-event", Type: protocol.EventWorkspaceFileChanged, ProjectID: "local", OccurredAt: time.Now().UTC(),
 		ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"path":"file.go","action":"modified"}`),
 	}
-	for _, event := range []events.DurableEvent{start, write} {
-		err := s.ApplyDurableEvent(ctx, event)
+	for _, event := range []protocol.Event{start, write} {
+		err := applyTestEvent(t, s, event)
 		var coded *protocol.Error
 		if !errors.As(err, &coded) || coded.Code != protocol.CodeProjectMismatch {
 			t.Fatalf("event %s: got %v; want project mismatch", event.ID, err)
@@ -111,11 +111,11 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 
 	// Explicitly restore a valid association. Rejected event markers must
 	// have rolled back so the same identities can be replayed.
-	if err := s.BindExecutionSession(ctx, "local", agents.AgentPi, native, local); err != nil {
+	if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, native, local); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []events.DurableEvent{start, write, start, write} {
-		if err := s.ApplyDurableEvent(ctx, event); err != nil {
+	for _, event := range []protocol.Event{start, write, start, write} {
+		if err := applyTestEvent(t, s, event); err != nil {
 			t.Fatalf("replay %s: %v", event.ID, err)
 		}
 	}
@@ -129,7 +129,7 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 	if err != nil || bound != local {
 		t.Fatalf("binding after replay = %q, %v", bound, err)
 	}
-	if _, err := s.GetSession(ctx, "execution-" + identity.Execution); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.GetSession(context.Background(), "execution-" + identity.Execution); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("replayed start created a second execution session: %v", err)
 	}
 }
@@ -141,7 +141,7 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	canonical, err := s.ensureExecutionSession(ctx, identity, "/tmp/local")
+	canonical, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.AddObservation(ctx, AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		Project: "foreign", SessionID: foreign, Type: "manual", Title: "Existing memory", Content: "Keep in original project",
 	}); err != nil {
 		t.Fatal(err)
@@ -164,15 +164,15 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 	if err != nil || len(checked.Problems) != 2 {
 		t.Fatalf("diagnosis: %+v, %v", checked, err)
 	}
-	event := events.DurableEvent{
-		ID: "pending-repair-event", Type: events.EventWorkspaceFileChanged, Project: "local",
+	event := protocol.Event{
+		ID: "pending-repair-event", Type: protocol.EventWorkspaceFileChanged, ProjectID: "local", OccurredAt: time.Now().UTC(),
 		ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"path":"file.go","action":"modified"}`),
 	}
-	if err := s.ApplyDurableEvent(ctx, event); err == nil {
+	if err := applyTestEvent(t, s, event); err == nil {
 		t.Fatal("invalid binding accepted")
 	}
 	request := mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, "repair-bindings", struct{}{})
-	first, err := s.ApplyCommand(ctx, "repair-delivery", request)
+	first, err := applyTestCommand(s, "repair-delivery", request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 	if err := json.Unmarshal(response.Payload, &result); err != nil || result.Repaired != 1 || result.Remaining != 1 {
 		t.Fatalf("repair result: %+v (%v)", result, err)
 	}
-	replay, err := s.ApplyCommand(ctx, "repair-redelivery", request)
+	replay, err := applyTestCommand(s, "repair-redelivery", request)
 	if err != nil || string(first) != string(replay) {
 		t.Fatalf("repair replay: %s (%v)", replay, err)
 	}
@@ -193,7 +193,7 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 		t.Fatalf("unresolved binding: %+v (%v)", checked, err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := s.ApplyDurableEvent(ctx, event); err != nil {
+		if err := applyTestEvent(t, s, event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -203,7 +203,7 @@ func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 			t.Fatalf("session %s observation count = %d (%v)", session, count, err)
 		}
 	}
-	again, err := s.ApplyCommand(ctx, "repair-again-delivery", mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, "repair-again", struct{}{}))
+	again, err := applyTestCommand(s, "repair-again-delivery", mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, "repair-again", struct{}{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,37 +222,37 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			ctx := context.Background()
 			source := newTestSession(t, s, "orphan-source", "local")
 			target := newTestSession(t, s, "integration-target", "local")
-			if err := s.EndSession(ctx, target, "historical"); err != nil {
+			if err := s.EndSession(context.Background(), target, "historical"); err != nil {
 				t.Fatal(err)
 			}
 			_ = newTestSession(t, s, "unrelated-active-mcp", "local")
-			if err := s.withTx(ctx, func(tx *sql.Tx) error {
-				return s.createSessionTx(ctx, tx, "mnemo-protocol-local", "local", "mnemo/1", ProvenanceInput{})
+			if err := s.withTx(context.Background(), func(tx *sql.Tx) error {
+				return s.createSessionTx(context.Background(), tx, "mnemo-protocol-local", "local", "mnemo/1", ProvenanceInput{})
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.EndSession(ctx, "mnemo-protocol-local", ""); err != nil {
+			if err := s.EndSession(context.Background(), "mnemo-protocol-local", ""); err != nil {
 				t.Fatal(err)
 			}
 			identity, err := agents.NewIdentity(agents.AgentPi, "local", "native-resolution")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.BindExecutionSession(ctx, "local", agents.AgentPi, "native-resolution", source); err != nil {
+			if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, "native-resolution", source); err != nil {
 				t.Fatal(err)
 			}
-			previous := events.DurableEvent{
-				ID: "previous", Type: events.EventWorkspaceFileChanged, Project: "local",
+			previous := protocol.Event{
+				ID: "previous", Type: protocol.EventWorkspaceFileChanged, ProjectID: "local", OccurredAt: time.Now().UTC(),
 				ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"path":"prior.go","action":"modified"}`),
 			}
-			if err := s.ApplyDurableEvent(ctx, previous); err != nil {
+			if err := applyTestEvent(t, s, previous); err != nil {
 				t.Fatal(err)
 			}
-			originalPrompt, err := s.AddPrompt(ctx, AddPromptParams{SessionID: source, Project: "local", Content: "orphan prompt"})
+			originalPrompt, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: source, Project: "local", Content: "orphan prompt"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			replacementPrompt, err := s.AddPrompt(ctx, AddPromptParams{SessionID: source, Project: "local", Content: "replacement prompt"})
+			replacementPrompt, err := s.AddPrompt(context.Background(), AddPromptParams{SessionID: source, Project: "local", Content: "replacement prompt"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -263,16 +263,16 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			if err != nil || len(originalObservations) != 1 {
 				t.Fatalf("seed observation: %v (%v)", originalObservations, err)
 			}
-			replacementObservation, err := s.AddObservation(ctx, AddObservationParams{
+			replacementObservation, err := s.AddObservation(context.Background(), AddObservationParams{
 				SessionID: source, Project: "local", Type: "manual", Title: "Replacement", Content: "Different orphan identity",
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.DeleteObservation(ctx, replacementObservation); err != nil {
+			if err := s.DeleteObservation(context.Background(), replacementObservation); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SetSessionTags(ctx, source, []string{"orphan-tag"}); err != nil {
+			if err := s.SetSessionTags(context.Background(), source, []string{"orphan-tag"}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.db.Exec("UPDATE sessions SET is_deleted = 1 WHERE id = ?", source); err != nil {
@@ -280,7 +280,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			}
 			pending := previous
 			pending.ID = "pending"
-			if err := s.ApplyDurableEvent(ctx, pending); err == nil {
+			if err := applyTestEvent(t, s, pending); err == nil {
 				t.Fatal("invalid binding accepted")
 			}
 			checked, err := s.checkExecutionBindings(ctx)
@@ -309,7 +309,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			if _, err := s.db.Exec("UPDATE user_prompts SET is_deleted = 0 WHERE id = ?", replacementPrompt); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.DeleteObservation(ctx, originalObservations[0]); err != nil {
+			if err := s.DeleteObservation(context.Background(), originalObservations[0]); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.db.Exec("UPDATE observations SET is_deleted = 0 WHERE id = ?", replacementObservation); err != nil {
@@ -318,7 +318,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			var response protocol.Response
 			apply := func(id string, input protocol.ExecutionBindingsRepairInput) json.RawMessage {
 				t.Helper()
-				raw, err := s.ApplyCommand(ctx, "delivery-"+id, mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, id, input))
+				raw, err := applyTestCommand(s, "delivery-"+id, mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, id, input))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -345,16 +345,16 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			if replay := apply("resolution", input); string(replay) != string(first) {
 				t.Fatalf("resolution replay differs: %s", replay)
 			}
-			for _, event := range []events.DurableEvent{previous, pending, pending} {
-				if err := s.ApplyDurableEvent(ctx, event); err != nil {
+			for _, event := range []protocol.Event{previous, pending, pending} {
+				if err := applyTestEvent(t, s, event); err != nil {
 					t.Fatal(err)
 				}
 			}
-			start := events.DurableEvent{
-				ID: "late-start", Type: events.EventExecutionStarted, Project: "local",
+			start := protocol.Event{
+				ID: "late-start", Type: protocol.EventExecutionStarted, ProjectID: "local", OccurredAt: time.Now().UTC(),
 				ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"directory":"/tmp/local"}`),
 			}
-			if err := s.ApplyDurableEvent(ctx, start); err != nil {
+			if err := applyTestEvent(t, s, start); err != nil {
 				t.Fatal(err)
 			}
 			var priorOutcome, pendingOutcome, startOutcome string
@@ -393,11 +393,11 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 				if err != nil || len(prompts) != 1 {
 					t.Fatalf("integration lost prompt: %v (%v)", prompts, err)
 				}
-				session, err := s.GetSession(ctx, target)
+				session, err := s.GetSession(context.Background(), target)
 				if err != nil || session.EndedAt == nil {
 					t.Fatalf("delayed start reopened historical session: %+v (%v)", session, err)
 				}
-				if _, err := s.ensureExecutionSession(ctx, identity, "/tmp/local"); err == nil {
+				if _, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/local"); err == nil {
 					t.Fatal("live resolution accepted a closed session")
 				}
 				tags, err := s.q.ListSessionTags(ctx, target)
@@ -408,10 +408,10 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 				if count != 0 || result.Retired != 1 || pendingOutcome != "discarded" || startOutcome != "discarded" {
 					t.Fatalf("retirement recreated effects: count=%d, result=%+v, outcomes=%s/%s", count, result, pendingOutcome, startOutcome)
 				}
-				if _, err := s.ensureExecutionSession(ctx, identity, "/tmp/local"); err == nil {
+				if _, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/local"); err == nil {
 					t.Fatal("retired execution was recreated")
 				}
-				if err := s.BindExecutionSession(ctx, "local", agents.AgentPi, "native-resolution", target); err == nil {
+				if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, "native-resolution", target); err == nil {
 					t.Fatal("retired execution was rebound")
 				}
 			}
@@ -429,14 +429,14 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.BindExecutionSession(ctx, project, agents.AgentPi, native, session); err != nil {
+	if err := s.BindExecutionSession(context.Background(), project, agents.AgentPi, native, session); err != nil {
 		t.Fatal(err)
 	}
-	previous := events.DurableEvent{
-		ID: "previous-inactive", Type: events.EventWorkspaceFileChanged, Project: project,
+	previous := protocol.Event{
+		ID: "previous-inactive", Type: protocol.EventWorkspaceFileChanged, ProjectID: project, OccurredAt: time.Now().UTC(),
 		ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"path":"file.go","action":"modified"}`),
 	}
-	if err := s.ApplyDurableEvent(ctx, previous); err != nil {
+	if err := applyTestEvent(t, s, previous); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.q.DeleteProjectByID(ctx, project); err != nil {
@@ -447,38 +447,38 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 		t.Fatalf("inactive project diagnosis: %+v (%v)", report, err)
 	}
 	// Previously processed deliveries retain their outcome without reviving the project.
-	if err := s.ApplyDurableEvent(ctx, previous); err != nil {
+	if err := applyTestEvent(t, s, previous); err != nil {
 		t.Fatal(err)
 	}
 	pending := previous
 	pending.ID = "pending-inactive"
-	start := events.DurableEvent{
-		ID: "start-inactive", Type: events.EventExecutionStarted, Project: project,
+	start := protocol.Event{
+		ID: "start-inactive", Type: protocol.EventExecutionStarted, ProjectID: project, OccurredAt: time.Now().UTC(),
 		ExecutionKey: identity.Execution, Payload: json.RawMessage(`{"directory":"/tmp/inactive"}`),
 	}
-	for _, event := range []events.DurableEvent{pending, start} {
+	for _, event := range []protocol.Event{pending, start} {
 		var coded *protocol.Error
-		if err := s.ApplyDurableEvent(ctx, event); !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
+		if err := applyTestEvent(t, s, event); !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
 			t.Fatalf("event %s revived inactive project: %v", event.ID, err)
 		}
 	}
-	if _, err := s.ensureExecutionSession(ctx, identity, "/tmp/inactive"); err == nil {
+	if _, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/inactive"); err == nil {
 		t.Fatal("live resolution accepted inactive project")
 	}
-	if err := s.BindExecutionSession(ctx, project, agents.AgentPi, native, session); err == nil {
+	if err := s.BindExecutionSession(context.Background(), project, agents.AgentPi, native, session); err == nil {
 		t.Fatal("binding accepted inactive project")
 	}
 	problem := report.Problems[0]
 	request := mustPublicRequest(t, protocol.OperationExecutionBindingsRepair, "retire-inactive", protocol.ExecutionBindingsRepairInput{
 		Action: "delete", ProjectID: project, ExecutionKey: identity.Execution, PlanToken: problem.PlanToken,
 	})
-	raw, err := s.ApplyCommand(ctx, "retire-inactive-delivery", request)
+	raw, err := applyTestCommand(s, "retire-inactive-delivery", request)
 	var response protocol.Response
 	if err != nil || json.Unmarshal(raw, &response) != nil || response.Error != nil {
 		t.Fatalf("retire inactive execution: %s (%v)", raw, err)
 	}
-	for _, event := range []events.DurableEvent{previous, pending, start} {
-		if err := s.ApplyDurableEvent(ctx, event); err != nil {
+	for _, event := range []protocol.Event{previous, pending, start} {
+		if err := applyTestEvent(t, s, event); err != nil {
 			t.Fatal(err)
 		}
 	}

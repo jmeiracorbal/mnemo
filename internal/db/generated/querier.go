@@ -12,11 +12,14 @@ import (
 type Querier interface {
 	AttachMCPInstanceSession(ctx context.Context, arg AttachMCPInstanceSessionParams) error
 	BindExecutionSessionKey(ctx context.Context, arg BindExecutionSessionKeyParams) error
+	ClaimDeliveryFailure(ctx context.Context, arg ClaimDeliveryFailureParams) (int64, error)
 	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
 	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error
+	CompleteDeliveryFailure(ctx context.Context, arg CompleteDeliveryFailureParams) (int64, error)
 	CompleteProcessedMCPCommand(ctx context.Context, arg CompleteProcessedMCPCommandParams) (int64, error)
 	CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) (int64, error)
 	CopySessionTag(ctx context.Context, arg CopySessionTagParams) (int64, error)
+	CountDeliveryFailuresByClass(ctx context.Context) ([]CountDeliveryFailuresByClassRow, error)
 	CountLiveObservations(ctx context.Context) (int64, error)
 	CountObservationProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountObservationsByAgent(ctx context.Context) ([]CountObservationsByAgentRow, error)
@@ -29,6 +32,7 @@ type Querier interface {
 	CountSessionObservationsByScope(ctx context.Context, arg CountSessionObservationsByScopeParams) (int64, error)
 	CountSessionProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountSessions(ctx context.Context) (int64, error)
+	DeleteDeliveryFailure(ctx context.Context, arg DeleteDeliveryFailureParams) (int64, error)
 	DeleteExecutionBinding(ctx context.Context, arg DeleteExecutionBindingParams) (int64, error)
 	DeleteObservationExtensionFields(ctx context.Context, observationID int64) error
 	DeleteObservationTagByName(ctx context.Context, arg DeleteObservationTagByNameParams) error
@@ -50,6 +54,7 @@ type Querier interface {
 	FindObservationByTopic(ctx context.Context, arg FindObservationByTopicParams) (int64, error)
 	FindPromptBySyncID(ctx context.Context, syncID sql.NullString) (int64, error)
 	FindUniqueExtensionField(ctx context.Context, arg FindUniqueExtensionFieldParams) (int64, error)
+	GetDeliveryFailure(ctx context.Context, arg GetDeliveryFailureParams) (DurableDeliveryFailure, error)
 	GetExecutionSessionEndedAt(ctx context.Context, arg GetExecutionSessionEndedAtParams) (sql.NullString, error)
 	GetExecutionSessionID(ctx context.Context, arg GetExecutionSessionIDParams) (string, error)
 	GetExtensionSchema(ctx context.Context, arg GetExtensionSchemaParams) (string, error)
@@ -79,6 +84,7 @@ type Querier interface {
 	InsertProvenanceContext(ctx context.Context, arg InsertProvenanceContextParams) (int64, error)
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
 	InsertSessionTag(ctx context.Context, arg InsertSessionTagParams) error
+	ListDeliveryFailures(ctx context.Context, detailLimit int64) ([]DurableDeliveryFailure, error)
 	ListExtensionSchemas(ctx context.Context) ([]ExtensionSchema, error)
 	ListIntegrationSessions(ctx context.Context, arg ListIntegrationSessionsParams) ([]string, error)
 	ListInvalidExecutionBindings(ctx context.Context) ([]ListInvalidExecutionBindingsRow, error)
