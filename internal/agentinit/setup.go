@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 
 	mnemoassets "github.com/jmeiracorbal/mnemo/v2"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/jsonmerge"
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 )
 
 // ConfigSnippet is a file fragment to print or apply during setup.
@@ -78,6 +80,14 @@ func Refresh(home, mnemoBin, agent string) ([]string, error) {
 			}
 			updated = append(updated, registered...)
 		}
+	}
+
+	if _, ok := agents.CredentialAdapterFor(agents.Agent(agent)); ok {
+		key, err := requestauth.EnsureKey(filepath.Join(home, ".mnemo"))
+		if err != nil {
+			return nil, fmt.Errorf("request authentication key: %w", err)
+		}
+		updated = append(updated, key)
 	}
 
 	if agent == "codex" {

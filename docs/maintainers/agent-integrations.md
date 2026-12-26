@@ -12,14 +12,43 @@ Every memory-writing MCP call must explicitly receive:
 
 The controller creates and owns the session bound to the adapter's native
 execution ID. Callers must not provide, recover or generate mnemo session IDs.
-MCP request metadata, inherited process environment, or an adapter-defined
-hook-written side channel supplies the native ID. The runtime rejects a missing
-or malformed documented carrier rather than substituting its PID, path or a
-recent session.
+A verified per-call MCP carrier, a documented inherited process environment or
+a signed hook credential supplies the native ID. The common ToolCallAdapter
+receives the invocation's name, metadata and arguments; the adapter selects its
+verified carrier. Ordinary tool arguments are not trusted as identity. Native
+extensions supply the ID from their invocation context.
+There is no filesystem or hook-order correlation. The runtime rejects missing
+or malformed carriers rather than substituting a PID, path or recent session.
+If an integration lacks a verified carrier, do not register session-associated
+MCP tools. Other tools remain available.
 
-Every supported agent therefore has the same session semantics. The controller
-derives the canonical execution key in Go from adapter + project + native ID;
-no hook, extension or MCP client submits a precomputed key.
+The controller derives the canonical execution key from agent + project +
+native ID. A single durable `session.resolve` command carries native identity
+and, for MCP, the transport instance and PID. The controller resolves the
+binding and transport ownership in the same transaction. An MCP instance can
+own multiple independent native sessions; it is not their execution identity.
+Existing open native sessions can acquire transport ownership, but another
+active connection cannot steal them. Closing a connection closes its owned
+sessions; a new connection can establish a successor to its predecessor's
+closed transport session without reopening historical sessions. Native-only
+sessions retain their native lifecycle. Explicit transport-only clients
+remain supported; this is never a fallback for a configured agent.
+
+OpenCode supplies `params._meta["ai.opencode/sessionID"]` (verified in
+[OpenCode v2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/mcp/client.ts)).
+Cursor supplies its conversation identity only in hook payloads, never to MCP
+servers. Its adapter implements `CredentialAdapter`: a `preToolUse` hook runs
+`mnemo credential --agent=cursor`, which asks the adapter to read the payload,
+signs the native ID together with the agent, project, tool, arguments and a
+nonce (`internal/requestauth`), and returns the original arguments plus the
+reserved `_mnemo_credential` argument through the hook's `updated_input`. The
+MCP runtime verifies the credential before `session.resolve`; a missing,
+altered, replayed or expired credential is rejected. See
+[Cursor session credential](../events/cursor/session-carrier.md).
+
+Hooks may rewrite tool arguments only to attach such a credential. This is the
+one sanctioned exception to "hooks do not change the call": the signature, not
+the hook's position in the call path, is what makes the identity trustworthy.
 
 ## Native extension transports
 
@@ -31,6 +60,16 @@ extension never receives or submits a mnemo session ID. Do not restore Pi's
 static MCP configuration: it cannot inject a Pi session ID into its child
 process. Register tools synchronously while loading the extension, not from an
 asynchronous session event.
+
+## Adapter boundaries
+
+`internal/adapters/mcp` owns the existing MCP server, tool registration, runtime
+and transport-specific presentation. `internal/adapters/native` owns native
+agent tool dispatch and validates its explicit workspace metadata;
+`cmd/mnemo` parses CLI flags and configures the public client. Both use `internal/adapters/toolargs` for shared argument decoding and
+`internal/adapters/agents` for agent-specific identity contracts. No agent
+implements an identical argument parser merely to satisfy an interface. The
+controller and persistence do not depend on these presentation adapters.
 
 ## Integration ownership
 
@@ -70,8 +109,61 @@ not calculate it. Do not substitute a path, PID, another agent's native ID or
 a latest-session lookup when it is unavailable; report the adapter capability
 instead. See [`docs/DURABLE_EVENTS.md`](../DURABLE_EVENTS.md).
 
-Shipped hooks and extensions resolve `PROJECT` exclusively from `.mnemo.id`.
-They must never use a filesystem-derived identity.
+The `internal/projectmarker` package is the single authority for reading and
+validating `.mnemo.id`. Go consumers use it directly; shell and TypeScript
+integrations use `mnemo projects id <absolute-directory>`. The command returns
+the ID on stdout, exits 3 only when the marker is absent, and reports malformed
+markers and invalid workspaces as errors. No controller or SQLite access is
+needed for this local metadata read. Git worktrees resolve their root; non-Git
+workspaces use only the explicit directory. A Git discovery failure must not
+select another marker, and a missing hook workspace must not select the
+process working directory. Legacy identity derivation is exclusive to explicit
+migration, never runtime resolution.
+
+The `internal/adapters/toolargs` package decodes tool inputs for MCP and
+native agents before controller dispatch. Integer fields reject fractional,
+non-numeric, and out-of-range values; booleans and strings reject other JSON
+types. Omitted fields use the documented tool defaults. Native adapters
+retain validated workspace scope; an invalid project filter must never widen
+a query. Session-associated tools decode required content and other inputs
+before resolving a session. The public domain contract and controller remain
+unchanged.
+
+## Integration failure handling
+
+An absent project marker (exit status 3 from `mnemo projects id`) means the
+workspace is intentionally inactive. Invalid markers, malformed hook input,
+missing required session carriers, unavailable context and failed publication
+are failures, not empty memory or successful activation.
+
+The shell context hooks announce retrieval only after the actual controller
+query succeeds. Claude Code reports hook failures through stderr and a
+non-blocking error status; Codex uses a structured `systemMessage` warning
+with `continue: true`, and returns actual context as plain SessionStart
+stdout on success. Cursor reports context/search failures as hook diagnostics.
+Do not inject raw stderr or partial command output into agent context: report
+the operation and direct the operator to `mnemo doctor`.
+
+Pi validates its required event map before registering tools or lifecycle
+handlers and reports runtime publication failures through its notification
+surface. OpenCode checks command exit status before accepting context or
+announcing successful initialization. A failed compaction never re-injects
+stale cached context. The next context hook performs a fresh read without
+re-publishing a successfully submitted session-start event. An event
+publication error means delivery is not
+confirmed, not that an accepted event has been rolled back.
+
+No integration may create another memory store, infer a native identity,
+retry via a different transport, or claim a successful delivery on failure.
+Agent runtime behavior must remain non-blocking where the platform allows it;
+the controller retains durable delivery and execution ownership.
+
+Doctor checks the exact runtime assets and managed skill files against the
+embedded assets of the running binary, using the same inventory as setup.
+It also checks the agent-specific skill discovery links. Stale or missing
+files are repaired through the existing `mnemo doctor --fix` / setup refresh
+path. The memory skill uses the canonical project resolver and delegates
+integration failures to the doctor skill; neither retries uncertain writes.
 
 ## Skills
 

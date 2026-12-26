@@ -7,4 +7,5 @@ type doctorOptions struct {
 	Path    string
 	Home    string
 	DataDir string
+	Resolution string
 }

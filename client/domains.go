@@ -99,3 +99,17 @@ func (c *Client) ListExtensionSchemas(ctx context.Context)([]protocol.ExtensionS
 	err:=c.invoke(ctx,protocol.OperationExtensionSchemaList,"",nil,&output)
 	return output.Schemas,err
 }
+
+// CheckExecutionBindings inspects the installation without mutating its state.
+func (c *Client) CheckExecutionBindings(ctx context.Context) (protocol.ExecutionBindingsCheckOutput, error) {
+	var output protocol.ExecutionBindingsCheckOutput
+	err := c.invoke(ctx, protocol.OperationExecutionBindingsCheck, "", nil, &output)
+	return output, err
+}
+
+// RepairExecutionBindings submits an idempotent durable maintenance command.
+func (c *Client) RepairExecutionBindings(ctx context.Context, requestID string, input protocol.ExecutionBindingsRepairInput) (protocol.ExecutionBindingsRepairOutput, error) {
+	var output protocol.ExecutionBindingsRepairOutput
+	err := c.invoke(ctx, protocol.OperationExecutionBindingsRepair, requestID, input, &output)
+	return output, err
+}

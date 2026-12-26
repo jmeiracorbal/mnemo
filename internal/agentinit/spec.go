@@ -133,6 +133,8 @@ var agentSpecs = []AgentSpec{
 		Hooks: []HookSpec{{
 			RuntimeAssets: cursorRuntimeAssets,
 			Check:         cursorCheckRuntime,
+			Install:       cursorRemoveObsoleteRuntime,
+			Remove:        cursorRemoveObsoleteRuntime,
 		}},
 		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true, SessionLifecycle: true},
 	},

@@ -287,12 +287,12 @@ download_binary() {
     "$INSTALL_DOWNLOAD" controller transaction recover || err "Unresolved Mnemo update; recovery was not possible."
     "$dest" setup refresh --agent="$INSTALL_RESTORE_AGENT" --mnemo-bin="$dest" || err "Could not restart recovered Mnemo."
   fi
-  # Every upgrade waits for a stable, acknowledged durable queue before
-  # replacing the controller executable. Active agent/Mnemo sessions stay open.
+  # The candidate checks durable transport integrity before the fenced stop.
+  # Pending deliveries stay in JetStream; active agent sessions stay open.
   if [ -f "$dest" ]; then
-    info "Waiting for pending memory saves to complete before restarting the controller..."
-    if ! "$dest" controller preflight; then
-      err "Update canceled: pending saves did not finish or the controller is unavailable. The running controller and installed binary are unchanged."
+    info "Verifying durable transport before restarting the controller..."
+    if ! "$INSTALL_DOWNLOAD" controller preflight; then
+      err "Update canceled: durable transport verification failed. The running controller and installed binary are unchanged."
     fi
   fi
 
@@ -473,9 +473,9 @@ main() {
       err "Unknown agent: ${AGENT}. Valid options: auto | claudecode | cursor | codex | opencode | pi | all"
       ;;
   esac
-  # This functional probe is fully automatic and must pass before cleanup
-  # removes the previous executable. It exercises durable events, commands,
-  # and a real SQLite read through the newly restarted controller.
+  # Verify the new controller before committing the release. Under the write
+  # fence it must support read-only health and preserve its durable queues;
+  # user deliveries resume only after the commit is durable.
   if ! "$mnemo_bin" controller verify; then
     err "The new Mnemo controller failed functional verification. Rolling back."
   fi

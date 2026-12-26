@@ -277,11 +277,10 @@ func TestStatsWithClosedDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	stats, err := s.Stats(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		t.Fatalf("expected error from Stats on closed database, got stats=%+v", stats)
 	}
-	if stats == nil || stats.TotalSessions != 0 || stats.TotalObservations != 0 ||
-		stats.TotalPrompts != 0 || len(stats.Projects) != 0 {
-		t.Fatalf("unexpected statistics after database close: %+v", stats)
+	if stats != nil {
+		t.Fatalf("expected nil stats on error, got %+v", stats)
 	}
 }

@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/events"
-	mcpserver "github.com/jmeiracorbal/mnemo/v2/internal/mcp"
+	"github.com/jmeiracorbal/mnemo/v2/client"
+	mcpserver "github.com/jmeiracorbal/mnemo/v2/internal/adapters/mcp"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -20,12 +20,7 @@ func runMCP() {
 		fmt.Fprintf(os.Stderr, "mnemo: config error: %v\n", err)
 		os.Exit(1)
 	}
-	cfg, err := events.LoadActiveConfig(storeConfig.DataDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo: event config: %v\n", err)
-		os.Exit(1)
-	}
-	backend, err := mcpserver.NewControllerBackend(cfg)
+	backend, err := client.New(storeConfig.DataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo: controller client: %v\n", err)
 		os.Exit(1)
@@ -42,7 +37,7 @@ func runMCP() {
 	}
 
 	allowlist := mcpserver.ResolveTools(tools)
-	srv, runtime, err := mcpserver.NewServerWithRuntime(backend, version, allowlist)
+	srv, runtime, err := mcpserver.NewServerWithRuntime(backend, version, allowlist, mcpserver.WithRequestAuth(storeConfig.DataDir))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mnemo: mcp server: %v\n", err)
 		os.Exit(1)

@@ -17,6 +17,7 @@ The operation catalog classifies each operation as query, command or event. The 
 | Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
 | Context | context.build |
 | Sessions and prompts | session.resolve, session.bind_execution, session.close, prompt.create |
+| Execution maintenance | execution.bindings.check, execution.bindings.repair |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
 | Projects | project.list, project.merge.plan, project.merge, project.rename |
@@ -24,6 +25,16 @@ The operation catalog classifies each operation as query, command or event. The 
 | Archive and events | archive.export, archive.import, event.publish |
 
 The [catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operations.go) is exhaustive; the table is illustrative.
+
+## Session resolution
+
+`session.resolve` accepts native identity (`agent_id`, `native_id`), explicit
+transport identity (`instance_id`, `pid`), or both. Configured MCP adapters
+submit both identities in one durable command; the controller creates or
+resolves the session and its association atomically. Independent native
+executions sharing a connection remain separate. A missing native identity
+must not trigger transport-only resolution for a configured agent.
+The existing explicit binding operation is not part of routine MCP resolution.
 
 ## Requests and errors
 

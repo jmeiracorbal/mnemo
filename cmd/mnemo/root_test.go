@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 	"github.com/spf13/cobra"
 )
 
@@ -30,7 +34,7 @@ func TestRootCommandNestedMenu(t *testing.T) {
 		"controller": {"serve", "status", "start", "stop", "restart"},
 		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
-		"projects": {"list", "merge", "rename"},
+		"projects": {"id", "list", "merge", "rename"},
 		"memories": {"list", "review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
 		"session":  {"exists", "obs-count", "project-obs-count"},
 	}
@@ -92,4 +96,30 @@ func findChild(parent *cobra.Command, name string) *cobra.Command {
 		}
 	}
 	return nil
+}
+
+func TestProjectIDCommandReadsOnlyExplicitWorkspace(t *testing.T) {
+	dir := t.TempDir()
+	run := func(directory string) (string, error) {
+		t.Helper()
+		root := newRootCommand()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs([]string{"projects", "id", directory})
+		err := root.Execute()
+		return strings.TrimSpace(out.String()), err
+	}
+	if out, err := run(dir); !errors.Is(err, projectmarker.ErrNotInitialized) || out != "" {
+		t.Fatalf("inactive project output=%q err=%v", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, projectmarker.Name), []byte(`{"id":"test-project"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(dir); err != nil || out != "test-project" {
+		t.Fatalf("project ID output=%q err=%v", out, err)
+	}
+	if out, err := run("."); err == nil || out != "" {
+		t.Fatalf("relative directory output=%q err=%v", out, err)
+	}
 }

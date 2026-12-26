@@ -9,10 +9,15 @@ those integrations. Do not add a second registration path.
 
 - Project identity is only the `id` in `.mnemo`; never derive it from a path.
 - Every memory-writing MCP caller explicitly passes canonical `project` and
-  session-workspace `directory`. The MCP runtime creates and owns the session;
-  callers never pass, infer or generate a session identifier.
+  session-workspace `directory`. The controller resolves the execution and
+  transport ownership atomically from a verified carrier. Callers never pass,
+  infer or generate a Mnemo session identifier. One transport can own multiple
+  executions; a configured agent without a verified carrier cannot write
+  session-associated memory.
 - Equivalent events preserve identical memory semantics across supported
-  agents. Hooks may inject context, but must not create, close or write
+  agents. A platform without a verified carrier declares that capability gap and
+  does not register the affected tools; available tools keep identical
+  semantics. Hooks may inject context, but must not create, close or write
   sessions.
 - Schema changes require a new incremental migration and an updated
   `database/target_schema.sql`; never edit an existing migration.
@@ -24,6 +29,11 @@ those integrations. Do not add a second registration path.
 - Mnemo is an independent memory authority, not an implementation detail of an agent, harness or cloud service.
 - Operations requiring the running controller use the public `mnemo/1` message contract: request/reply for queries, durable commands for mutations and durable events for execution facts.
 - The controller owns normal storage access and execution lifecycle. CLI, MCP, native adapters and external clients must not open SQLite to bypass it. Guarded offline schema/recovery tools are maintenance, not another application path.
+- Keep MCP and native input adapters under `internal/adapters/mcp` and
+  `internal/adapters/native`. Share tool argument decoding only through
+  `internal/adapters/toolargs`; agent-specific carrier extraction stays under
+  `internal/adapters/agents`. CLI entry points orchestrate the adapters, and
+  neither the controller nor persistence depends on tool argument decoding.
 - Domain SQL belongs in `internal/db/queries/` and must use generated sqlc access. Do not construct SQL at runtime. Keep transaction-control statements within the Store's transaction boundary; they are not domain queries.
 - Preserve durable identities, atomic outcomes and acknowledgement ordering. A client timeout is not a rollback of an accepted command.
 - Avoid temporal coupling between independent consumers. Distributed cancellation must not depend on which callback runs first or compensate with an expiring map of early cancellations.

@@ -42,7 +42,7 @@ mnemo update
 ```
 
 
-Use `--prerelease` only when intentionally opting into prereleases. The updater verifies durable processing, coordinates the controller and SQLite recovery, and refuses unsafe transitions. See [Recovery and lifecycle](Recovery-and-Lifecycle). A failed preflight is not a request to discard queued work.
+Use `--prerelease` only when intentionally opting into prereleases. The updater checks durable transport integrity, coordinates the controller and SQLite recovery, and resumes retained deliveries after the release transaction. See [Recovery and lifecycle](Recovery-and-Lifecycle). A failed preflight is not a request to discard queued work.
 
 ## Build from source
 

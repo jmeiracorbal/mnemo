@@ -1,167 +1,21 @@
-// Package agentinit owns project identity and every agent-specific setup surface.
+// Package agentinit owns every agent-specific setup surface.
 // cmd/mnemo orchestrates CLI flags, reports, and printing; it must not encode
 // per-agent paths, config snippets, runtime files, or diagnostics.
 package agentinit
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/google/uuid"
 )
-
-const markerName = ".mnemo"
-
-// mnemoNamespace is the UUID v5 namespace for mnemo project identifiers.
-// Fixed forever — changing this would invalidate all existing project IDs.
-var mnemoNamespace = uuid.MustParse("6f3e4b2a-1c5d-4e7f-8a9b-0c1d2e3f4a5b")
-
-// ProjectUUIDFromPath preserves the legacy UUID v5 derivation for migrations.
-// New projects use random UUIDs; existing legacy identities must remain stable.
-// Panics if absPath is not absolute to prevent non-deterministic migration IDs.
-func ProjectUUIDFromPath(absPath string) string {
-	if !filepath.IsAbs(absPath) {
-		panic("ProjectUUIDFromPath: path must be absolute, got: " + absPath)
-	}
-	return uuid.NewSHA1(mnemoNamespace, []byte(absPath)).String()
-}
 
 const sectionStart = "<!-- mnemo:start -->"
 const sectionEnd = "<!-- mnemo:end -->"
 const claudeSectionStart = "<!-- mnemo:claude-start -->"
 const claudeSectionEnd = "<!-- mnemo:claude-end -->"
 const globalSkillName = "mnemo-memory"
-
-// Marker is the .mnemo file format.
-type Marker struct {
-	Version int      `json:"version"`
-	ID      string   `json:"id,omitempty"`
-	Agents  []string `json:"agents"`
-}
-
-// ProjectRoot returns the git root of dir, or dir itself if not in a git repo.
-func ProjectRoot(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
-	if err == nil {
-		return strings.TrimSpace(string(out))
-	}
-	return dir
-}
-
-func readMarker(root string) (*Marker, error) {
-	data, err := os.ReadFile(filepath.Join(root, markerName))
-	if os.IsNotExist(err) {
-		return &Marker{Version: 1}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var m Marker
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("malformed .mnemo file: %w", err)
-	}
-	return &m, nil
-}
-
-func writeMarker(root string, m *Marker) error {
-	data, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(root, markerName), append(data, '\n'), 0644)
-}
-
-// EnsureProjectID returns the project UUID from .mnemo. If not set, creates
-// a random UUID v4 once, persists it, and returns it. Existing IDs are preserved.
-func EnsureProjectID(root string) (string, error) {
-	m, err := readMarker(root)
-	if err != nil {
-		return "", err
-	}
-	if m.ID != "" {
-		return m.ID, nil
-	}
-	id, err := uuid.NewRandom()
-	if err != nil {
-		return "", fmt.Errorf("generate project UUID: %w", err)
-	}
-	m.ID = id.String()
-	if err := writeMarker(root, m); err != nil {
-		return "", fmt.Errorf("write project ID to .mnemo: %w", err)
-	}
-	return m.ID, nil
-}
-
-// ProjectIDForMigration returns the existing project ID without modifying the marker.
-// Legacy projects without an ID receive a deterministic ID only when migration completes.
-func ProjectIDForMigration(root string) (string, error) {
-	m, err := readMarker(root)
-	if err != nil {
-		return "", err
-	}
-	if m.ID != "" {
-		return m.ID, nil
-	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return "", fmt.Errorf("resolve path: %w", err)
-	}
-	return ProjectUUIDFromPath(abs), nil
-}
-
-// ReadProjectID returns the project UUID from .mnemo.
-// Errors if .mnemo does not exist or has no ID set.
-func ReadProjectID(root string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(root, markerName))
-	if os.IsNotExist(err) {
-		return "", fmt.Errorf(".mnemo not found in %s — run mnemo init first", root)
-	}
-	if err != nil {
-		return "", err
-	}
-	var m Marker
-	if err := json.Unmarshal(data, &m); err != nil {
-		return "", fmt.Errorf("malformed .mnemo: %w", err)
-	}
-	if m.ID == "" {
-		return "", fmt.Errorf(".mnemo has no project ID in %s — run mnemo init", root)
-	}
-	return m.ID, nil
-}
-
-// EnsureMarkerWithID writes id into the .mnemo at root, preserving existing
-// fields. Creates the file if absent. Used by migrate-projects.
-func EnsureMarkerWithID(root, id string) error {
-	m, err := readMarker(root)
-	if err != nil {
-		return err
-	}
-	if m.ID == id {
-		return nil
-	}
-	m.ID = id
-	return writeMarker(root, m)
-}
-
-// AddAgent adds agent to the .mnemo marker, creating it if needed. Idempotent.
-func AddAgent(root, agent string) error {
-	m, err := readMarker(root)
-	if err != nil {
-		return err
-	}
-	for _, a := range m.Agents {
-		if a == agent {
-			return nil
-		}
-	}
-	m.Agents = append(m.Agents, agent)
-	return writeMarker(root, m)
-}
 
 // GlobalSkillPath returns the canonical path used by the skills CLI for a
 // globally installed mnemo-memory skill.
@@ -173,18 +27,6 @@ func GlobalSkillPath(home string) string {
 func GlobalSkillInstalled(home string) bool {
 	info, err := os.Stat(GlobalSkillPath(home))
 	return err == nil && !info.IsDir()
-}
-
-// ReadProjectMarker returns the parsed .mnemo marker for root.
-func ReadProjectMarker(root string) (*Marker, error) {
-	m, err := readMarker(root)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(m.ID) == "" {
-		return nil, fmt.Errorf(".mnemo has no project ID in %s — run mnemo init", root)
-	}
-	return m, nil
 }
 
 // AppendSection creates or updates the managed mnemo protocol section in path.

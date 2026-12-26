@@ -9,6 +9,7 @@ import (
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 // ResolveMCPInstanceSession returns this MCP instance's open session for a
@@ -43,16 +44,83 @@ func (s *Store) ResolveMCPInstanceSession(ctx context.Context, project, director
 			return err
 		}
 
-		sessionID = "mcp-" + uuid.NewString()
-		return q.InsertMCPInstanceSession(ctx, dbgen.InsertMCPInstanceSessionParams{
-			ID: sessionID, Project: project, Directory: directory,
-			McpPid: sql.NullInt64{Int64: int64(mcpPID), Valid: true}, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
-		})
+		sessionID, err = insertMCPInstanceSession(ctx, q, project, directory, instanceID, mcpPID)
+		return err
 	})
 	if err != nil {
 		return "", err
 	}
 	return sessionID, nil
+}
+
+// insertMCPInstanceSession creates a transport-owned session. The caller
+// decides its domain identity and performs any binding in the same transaction.
+func insertMCPInstanceSession(ctx context.Context, q *dbgen.Queries, project, directory, instanceID string, pid int) (string, error) {
+	id := "mcp-" + uuid.NewString()
+	err := q.InsertMCPInstanceSession(ctx, dbgen.InsertMCPInstanceSessionParams{
+		ID: id, Project: project, Directory: directory,
+		McpPid: sql.NullInt64{Int64: int64(pid), Valid: true}, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
+	})
+	return id, err
+}
+
+// resolveMCPExecutionSession resolves an explicitly identified execution and
+// its transport ownership atomically. Independent executions can share one
+// transport. An open session owned by another connection cannot be stolen.
+// A new connection can start a successor to its predecessor's closed MCP
+// session (the established connection lifecycle); native-only closed sessions
+// cannot be reopened or replaced by this operation.
+func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity agents.Identity, directory, instanceID string, pid int) (string, error) {
+	var sessionID string
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		q := s.q.WithTx(tx)
+		if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
+			return err
+		}
+		id, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
+			Project: identity.Project, ExecutionKey: identity.Execution,
+		})
+		if err == sql.ErrNoRows {
+			id, err = s.ensureExecutionSessionTx(ctx, tx, identity, directory, false)
+		}
+		if err != nil {
+			return err
+		}
+		session, err := executionSessionPayload(ctx, q, identity.Project, id)
+		if err != nil {
+			return err
+		}
+		if session.EndedAt.Valid {
+			if !session.McpInstanceID.Valid || session.McpInstanceID.String == instanceID {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
+			}
+			// This is an explicit new transport lifetime, not a guessed
+			// execution identity. Preserve the prior closed session.
+			id, err = insertMCPInstanceSession(ctx, q, identity.Project, directory, instanceID, pid)
+			if err != nil {
+				return err
+			}
+			if err := q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+				Project: identity.Project, ExecutionKey: identity.Execution, SessionID: id,
+			}); err != nil {
+				return err
+			}
+		} else if session.McpInstanceID.Valid {
+			if session.McpInstanceID.String != instanceID {
+				return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is owned by another active MCP connection"}
+			}
+		} else {
+			if err := q.AttachMCPInstanceSession(ctx, dbgen.AttachMCPInstanceSessionParams{
+				ID: id, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
+				McpPid: sql.NullInt64{Int64: int64(pid), Valid: true},
+			}); err != nil {
+				return err
+			}
+		}
+		sessionID = id
+		return nil
+	})
+	return sessionID, err
 }
 
 // CloseMCPInstanceSessions closes every still-open session owned by an MCP
@@ -201,28 +269,28 @@ func (s *Store) Stats(ctx context.Context) (*Stats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	stats := &Stats{}
-	if value, err := s.q.CountSessions(ctx); err == nil {
-		stats.TotalSessions = int(value)
-	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
+	sessions, err := s.q.CountSessions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("stats: count sessions: %w", err)
 	}
-	if value, err := s.q.CountLiveObservations(ctx); err == nil {
-		stats.TotalObservations = int(value)
-	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
+	observations, err := s.q.CountLiveObservations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("stats: count observations: %w", err)
 	}
-	if value, err := s.q.CountPrompts(ctx); err == nil {
-		stats.TotalPrompts = int(value)
-	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
+	prompts, err := s.q.CountPrompts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("stats: count prompts: %w", err)
 	}
-	if projects, err := s.q.ListObservationProjects(ctx); err == nil {
-		stats.Projects = append(stats.Projects, projects...)
-	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
+	projects, err := s.q.ListObservationProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("stats: list projects: %w", err)
 	}
-	return stats, nil
+	return &Stats{
+		TotalSessions:     int(sessions),
+		TotalObservations: int(observations),
+		TotalPrompts:      int(prompts),
+		Projects:          projects,
+	}, nil
 }
 
 // FormatContext returns a formatted context string for agent consumption.
@@ -314,34 +382,55 @@ func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Iden
 	var sessionID string
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		sessionID, err = s.ensureExecutionSessionTx(ctx, tx, identity, directory)
+		sessionID, err = s.ensureExecutionSessionTx(ctx, tx, identity, directory, false)
 		return err
 	})
 	return sessionID, err
 }
 
-func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx *sql.Tx, identity agents.Identity, directory string) (string, error) {
+// A delayed start fact may confirm a historical session, but a live session
+// resolution must reject closed sessions. Neither operation reopens a session.
+func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx *sql.Tx, identity agents.Identity, directory string, historical bool) (string, error) {
 	q := s.q.WithTx(tx)
-	id := "execution-" + identity.Execution
-	endedAt, err := q.GetExecutionSessionEndedAt(ctx, dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
-	if err == sql.ErrNoRows {
-		if err := s.ensureProjectTx(ctx, tx, identity.Project); err != nil {
+	if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
+		return "", err
+	}
+	// An existing binding is authoritative, including bindings created by
+	// MCP. Never create a second session or accept a stale foreign binding.
+	boundID, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
+		Project: identity.Project, ExecutionKey: identity.Execution,
+	})
+	if err == nil {
+		session, err := executionSessionPayload(ctx, q, identity.Project, boundID)
+		if err != nil {
 			return "", err
 		}
+		if session.EndedAt.Valid && !historical {
+			return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
+		}
+		return boundID, nil
+	}
+	if err != sql.ErrNoRows {
+		return "", err
+	}
+
+	id := canonicalExecutionSessionID(identity.Execution)
+	endedAt, err := q.GetExecutionSessionEndedAt(ctx, dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
+	if err == sql.ErrNoRows {
 		if err := s.createSessionTx(ctx, tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
 			return "", err
 		}
 	} else if err != nil {
 		return "", err
-	} else if endedAt.Valid {
-		return "", fmt.Errorf("execution is already closed")
+	} else if endedAt.Valid && !historical {
+		return "", &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 	}
 	if err := q.InsertExecutionSessionIfMissing(ctx, dbgen.InsertExecutionSessionIfMissingParams{
 		Project: identity.Project, ExecutionKey: identity.Execution, SessionID: id,
 	}); err != nil {
 		return "", err
 	}
-	if _, err := q.GetSessionPayload(ctx, id); err != nil {
+	if _, err := executionSessionPayload(ctx, q, identity.Project, id); err != nil {
 		return "", err
 	}
 	return id, nil

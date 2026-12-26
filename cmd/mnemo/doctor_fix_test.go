@@ -57,7 +57,7 @@ esac
 	}
 
 	var out bytes.Buffer
-	if err := fixDoctorReport(before, opts, &out); err != nil {
+	if err := fixDoctorReport(before, opts, nil, &out); err != nil {
 		t.Fatalf("fix: %v\n%s", err, out.String())
 	}
 	calls, err := os.ReadFile(log)
@@ -69,14 +69,39 @@ esac
 	}
 
 	after := doctor.BuildReport(toDoctorOptions(opts))
-	for _, id := range []string{"legacy_plugin.claudecode", "runtime_files.claudecode", "mcp_config.claudecode", "global_instructions.claudecode"} {
+	for _, id := range []string{"legacy_plugin.claudecode", "runtime_files.claudecode", "mcp_config.claudecode", "global_instructions.claudecode", "skills.claudecode"} {
 		if check := checkByID(after, id); check.Status != "ok" {
 			t.Errorf("%s after fix = %+v, want ok", id, check)
 		}
 	}
 
+	// Simulate older installed assets while leaving config and permissions valid.
+	hook := filepath.Join(home, ".claude", "hooks", "mnemo", "session-start.sh")
+	skill := filepath.Join(home, ".agents", "skills", "mnemo-doctor", "SKILL.md")
+	for _, path := range []string{hook, skill} {
+		if err := os.WriteFile(path, []byte("obsolete managed asset\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drift := doctor.BuildReport(toDoctorOptions(opts))
+	for _, id := range []string{"runtime_files.claudecode", "skills.claudecode"} {
+		if check := checkByID(drift, id); check.Status != "warning" || check.Fix != "mnemo doctor --fix --agent=claudecode" {
+			t.Fatalf("%s drift was not diagnosed: %+v", id, check)
+		}
+	}
 	out.Reset()
-	if err := fixDoctorReport(after, opts, &out); err != nil || !strings.Contains(out.String(), "nothing to repair") {
+	if err := fixDoctorReport(drift, opts, nil, &out); err != nil {
+		t.Fatalf("repair stale assets: %v\n%s", err, out.String())
+	}
+	after = doctor.BuildReport(toDoctorOptions(opts))
+	for _, id := range []string{"runtime_files.claudecode", "skills.claudecode"} {
+		if check := checkByID(after, id); check.Status != "ok" {
+			t.Fatalf("%s after repair = %+v", id, check)
+		}
+	}
+
+	out.Reset()
+	if err := fixDoctorReport(after, opts, nil, &out); err != nil || !strings.Contains(out.String(), "nothing to repair") {
 		t.Fatalf("second fix err=%v out=%q", err, out.String())
 	}
 }
@@ -141,5 +166,15 @@ func TestClaudePreToolUseHookDeniesWritesWithoutMarker(t *testing.T) {
 	}
 	if reason := deny(run(call("mcp__mnemo__mem_save", "p2"))); !strings.Contains(reason, "mismatch") {
 		t.Fatalf("reason = %q", reason)
+	}
+	if reason := deny(run(call("mcp__mnemo__mem_save", ""))); !strings.Contains(reason, "explicit workspace and project") {
+		t.Fatalf("missing project accepted: %q", reason)
+	}
+	if reason := deny(run(`{"tool_name":"mcp__mnemo__mem_save","tool_input":{"project":"p1"}}`)); !strings.Contains(reason, "explicit workspace and project") {
+		t.Fatalf("missing workspace accepted: %q", reason)
+	}
+	writeFile(t, filepath.Join(project, ".mnemo"), `{"id":42}`)
+	if reason := deny(run(call("mcp__mnemo__mem_save", "p1"))); !strings.Contains(reason, "invalid") {
+		t.Fatalf("malformed marker accepted: %q", reason)
 	}
 }

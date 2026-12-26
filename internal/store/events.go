@@ -10,6 +10,7 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 // BindExecutionSession records the controller-owned session selected by an MCP
@@ -19,21 +20,50 @@ import (
 // runtime's session.
 func (s *Store) BindExecutionSession(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
 	identity, err := agents.NewIdentity(agent, project, nativeID)
+	// These inputs can never become valid by retrying. They are typed so the
+	// durable command receives an outcome instead of being redelivered forever.
 	if err != nil {
-		return fmt.Errorf("derive execution identity: %w", err)
+		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("derive execution identity: %v", err)}
 	}
 	if strings.TrimSpace(sessionID) == "" {
-		return fmt.Errorf("session id must not be empty")
+		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session id must not be empty"}
 	}
 	return s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
-		if _, err := q.GetSessionPayload(ctx, sessionID); err != nil {
-			return fmt.Errorf("resolve session for execution key: %w", err)
+		if err := requireActiveExecution(ctx, q, project, identity.Execution); err != nil {
+			return err
+		}
+		session, err := executionSessionPayload(ctx, q, project, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.EndedAt.Valid {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
 		}
 		return q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
 			Project: project, ExecutionKey: identity.Execution, SessionID: sessionID,
 		})
 	})
+}
+
+// executionSessionPayload checks persisted ownership and deletion state at the
+// transaction boundary. Closed sessions may still receive delayed facts, but
+// live session resolution and binding require an open session.
+func executionSessionPayload(ctx context.Context, q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
+	session, err := q.GetSessionPayload(ctx, sessionID)
+	if err == sql.ErrNoRows {
+		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session not found"}
+	}
+	if err != nil {
+		return session, fmt.Errorf("resolve execution session: %w", err)
+	}
+	if session.Project != project {
+		return session, &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "execution session belongs to another project"}
+	}
+	if session.IsDeleted != 0 {
+		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session is deleted"}
+	}
+	return session, nil
 }
 
 // ApplyDurableEvent applies one typed broker event and its idempotency marker in
@@ -48,10 +78,25 @@ func (s *Store) ApplyDurableEvent(ctx context.Context, event events.DurableEvent
 	}
 
 	return s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(ctx, tx, event.Project); err != nil {
+		q := s.q.WithTx(tx)
+		retired, err := q.ExecutionRetired(ctx, dbgen.ExecutionRetiredParams{
+			Project: event.Project, ExecutionKey: event.ExecutionKey,
+		})
+		if err != nil {
 			return err
 		}
-		q := s.q.WithTx(tx)
+		if retired {
+			// A user-authorized retirement is a durable domain outcome.
+			// Record the discard before acknowledging the delivery, without
+			// resurrecting the project or altering prior processed outcomes.
+			_, err := q.InsertDiscardedEvent(ctx, dbgen.InsertDiscardedEventParams{
+				ID: event.ID, EventType: event.Type, Project: event.Project, ExecutionKey: event.ExecutionKey,
+			})
+			return err
+		}
+		if err := q.EnsureExecutionProject(ctx, event.Project); err != nil {
+			return err
+		}
 		changed, err := q.InsertProcessedEvent(ctx, dbgen.InsertProcessedEventParams{
 			ID: event.ID, EventType: event.Type, Project: event.Project, ExecutionKey: event.ExecutionKey,
 		})
@@ -69,7 +114,10 @@ func (s *Store) ApplyDurableEvent(ctx context.Context, event events.DurableEvent
 			if err := json.Unmarshal(event.Payload, &payload); err != nil || strings.TrimSpace(payload.Directory) == "" {
 				return fmt.Errorf("%s payload requires directory", event.Type)
 			}
-			_, err := s.ensureExecutionSessionTx(ctx, tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory)
+			_, err := s.ensureExecutionSessionTx(ctx, tx, agents.Identity{Project: event.Project, Execution: event.ExecutionKey}, payload.Directory, true)
+			return err
+		}
+		if err := requireActiveExecutionProject(ctx, q, event.Project); err != nil {
 			return err
 		}
 		sessionID, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
@@ -77,6 +125,9 @@ func (s *Store) ApplyDurableEvent(ctx context.Context, event events.DurableEvent
 		})
 		if err != nil {
 			return fmt.Errorf("resolve event session: %w", err)
+		}
+		if _, err := executionSessionPayload(ctx, q, event.Project, sessionID); err != nil {
+			return err
 		}
 		switch event.Type {
 		case events.EventExecutionClosed:

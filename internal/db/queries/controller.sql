@@ -32,3 +32,17 @@ ON CONFLICT(id) DO NOTHING;
 -- name: CompleteProcessedMCPCommand :execrows
 UPDATE processed_mcp_commands SET result_json = sqlc.arg('result_json')
 WHERE id = sqlc.arg('id') AND result_json = '';
+
+-- name: ExecutionSessionBound :one
+SELECT EXISTS(SELECT 1 FROM execution_sessions WHERE session_id = ?);
+
+-- name: ListInvalidExecutionBindings :many
+SELECT e.project, e.execution_key, e.session_id
+FROM execution_sessions e
+WHERE NOT EXISTS (
+    SELECT 1 FROM sessions s
+    JOIN projects p ON p.id = s.project AND p.is_deleted = 0
+    WHERE s.id = e.session_id AND s.project = e.project AND s.is_deleted = 0
+)
+ORDER BY e.project, e.execution_key;
+

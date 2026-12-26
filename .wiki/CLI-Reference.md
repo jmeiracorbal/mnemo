@@ -12,8 +12,10 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 | Review | `mnemo memories review --project=PROJECT` |
 | Consolidate topics (plan) | `mnemo memories consolidate-topic --from=TOPIC --to=TOPIC --project=PROJECT --dry-run` |
 | List projects | `mnemo projects list` |
+| Read workspace project ID | `mnemo projects id /absolute/workspace` |
 | Inspect schemas | `mnemo extensions list` |
 | Inspect installation | `mnemo doctor --agent=all --path=.` |
+| Sign a hook tool call (used by agent hooks) | `mnemo credential --agent=AGENT` |
 | Controller status | `mnemo controller status --json` |
 | Transfer archive | `mnemo export FILE` / `mnemo import FILE` |
 | Check update | `mnemo update --check` |
@@ -21,3 +23,5 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 `mnemo memories list` opens interactive structured filtering when run without arguments in a terminal. Flags also support deterministic enumeration and pagination. See [Observation extensions](Observation-Extensions) for examples.
 
 Administrative project and topic merges accept a dry-run plan and explicit `--yes` for execution. Use the canonical project and observation identities. Offline database maintenance is guarded; see [Storage and migrations](Storage-and-Migrations).
+
+The project ID command reads the canonical `.mnemo` marker without contacting the controller. It requires an existing absolute workspace directory and exits with status 3 if the project is not initialized. Invalid workspaces and malformed markers are errors; it never derives an ID from the directory.

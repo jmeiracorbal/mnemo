@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 var competingMemoryFilenames = []string{
@@ -14,7 +16,7 @@ var competingMemoryFilenames = []string{
 // CheckCompetingMemory reports native or plaintext memory surfaces that conflict
 // with mnemo when a valid .mnemo marker exists.
 func CheckCompetingMemory(root, home string) Check {
-	if _, err := ReadProjectID(root); err != nil {
+	if _, err := projectmarker.Read(root); err != nil {
 		return Check{}
 	}
 

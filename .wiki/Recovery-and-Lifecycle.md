@@ -38,7 +38,7 @@ The diagram is a conceptual lifecycle, not an exhaustive transition table. Inval
 
 ```mermaid
 flowchart TD
-    A["Download and verify candidate"] --> B["Preflight: drain durable deliveries"]
+    A["Download and verify candidate"] --> B["Preflight: verify durable transport"]
     B --> C["Write fence and recovery journal"]
     C --> D["Stop controller and snapshot SQLite"]
     D --> E["Apply migrations and activate candidate"]
@@ -48,9 +48,10 @@ flowchart TD
     H --> I["Restart previous controller"]
     G --> J["Release maintenance fence"]
     I --> J
+    J --> K["Resume retained deliveries"]
 ```
 
 
 The durable upgrade journal defines the commit boundary. Before commit, interrupted updates restore the previous executable and the matching database recovery point. After commit, recovery must not replay an old snapshot over newly acknowledged data. A failed recovery keeps the write fence rather than accepting writes against uncertain state.
 
-If preflight reports pending messages, inspect controller health and delivery progress. Do not force acknowledgements or discard the queue. See [Troubleshooting](Troubleshooting).
+Pending and unacknowledged deliveries do not prevent an upgrade. Preflight checks durable stream configuration and retained transport identities; the maintenance fence and native service stop establish the SQLite writer boundary. Verification checks the new controller's read-only health after durable subscriptions start, without advancing the user queue during rollback. After commit or rollback, the resumed controller processes retained deliveries using the original identities and durable outcomes. Do not force acknowledgements or discard the queue. See [Troubleshooting](Troubleshooting).

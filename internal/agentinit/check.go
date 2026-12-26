@@ -1,12 +1,18 @@
 package agentinit
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+
+	mnemoassets "github.com/jmeiracorbal/mnemo/v2"
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 )
 
 // Check is a diagnostic result for one agent-owned concern.
@@ -83,7 +89,7 @@ func RemoveLegacy(home, agent string) ([]string, error) {
 	return spec.Legacy.Remove(home)
 }
 
-// CheckRuntime reports whether agent's runtime files (hooks/plugin) are present.
+// CheckRuntime checks agent configuration and the binary-owned runtime assets.
 // A zero Check means the agent has no runtime surface to report.
 func CheckRuntime(home, agent string) Check {
 	spec, ok := Spec(agent)
@@ -96,10 +102,61 @@ func CheckRuntime(home, agent string) Check {
 		}
 		check := hook.Check(home)
 		if check.ID != "" {
+			if check.Status != "ok" {
+				return check
+			}
+			targets, err := runtimeAssets(home, agent)
+			if err != nil {
+				return checkError(agent, check.ID, err.Error(), home)
+			}
+			if drift := checkManagedAssets(home, agent, check.ID, targets); drift.ID != "" {
+				return drift
+			}
+			if _, ok := agents.CredentialAdapterFor(agents.Agent(agent)); ok {
+				return checkRequestAuthKey(agent, home, check)
+			}
 			return check
 		}
 	}
 	return Check{}
+}
+
+// checkManagedAssets compares the exact files owned by setup against this
+// binary. A zero Check means every asset matches; agent-specific configuration
+// and skill link checks remain at their respective boundaries.
+func checkManagedAssets(home, agent, id string, targets []assetTarget) Check {
+	for _, target := range targets {
+		path := target.target(home)
+		expected, err := mnemoassets.SetupAssets.ReadFile(target.Asset)
+		if err != nil {
+			return checkError(agent, id, "read bundled asset: "+err.Error(), target.Asset)
+		}
+		actual, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return checkWarning(agent, id, "managed asset is missing", path)
+		}
+		if err != nil {
+			return checkError(agent, id, "read managed asset: "+err.Error(), path)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return checkError(agent, id, "inspect managed asset: "+err.Error(), path)
+		}
+		if !bytes.Equal(actual, expected) || info.Mode().Perm() != target.Mode.Perm() {
+			return checkWarning(agent, id, "managed asset differs from the installed binary", path)
+		}
+	}
+	return Check{}
+}
+
+// checkRequestAuthKey downgrades an otherwise healthy runtime check when the
+// agent's adapter is a CredentialAdapter and the key is unusable.
+func checkRequestAuthKey(agent, home string, ok Check) Check {
+	dir := filepath.Join(home, ".mnemo")
+	if _, err := requestauth.LoadKey(dir); err != nil {
+		return checkError(agent, ok.ID, "request authentication key unavailable: "+err.Error(), filepath.Join(dir, requestauth.KeyFilename))
+	}
+	return ok
 }
 
 func checkInstructionFile(agent, path string, requireMarkers bool) Check {

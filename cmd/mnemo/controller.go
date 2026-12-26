@@ -23,11 +23,11 @@ func runControllerPreflight() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return events.WaitUpgradeReady(ctx, cfg, 3*time.Second)
+	return events.CheckUpgradeReady(ctx, cfg)
 }
 
 // runControllerVerify is called by install.sh after a managed-service restart.
-// It performs a real read and durable processing check without changing memories.
+// It verifies the restarted controller without committing user work under the fence.
 func runControllerVerify() error {
 	storeConfig, err := store.DefaultConfig()
 	if err != nil {
@@ -41,25 +41,7 @@ func runControllerVerify() error {
 		if loadErr != nil {
 			lastErr = loadErr
 		} else if err := events.VerifyUpgrade(ctx, cfg); err == nil {
-			// When SQLite can be restored, legitimate user events remain queued
-			// until commit. Re-test durable processing after a short stability
-			// observation; do not require the deliberately deferred queue to drain.
-			if events.UpgradeMaintenance(cfg) {
-				select {
-				case <-time.After(2 * time.Second):
-					if err := events.VerifyUpgrade(ctx, cfg); err == nil {
-						return nil
-					} else {
-						lastErr = err
-					}
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			} else if err := events.WaitUpgradeReady(ctx, cfg, 2*time.Second); err == nil {
-				return nil
-			} else {
-				lastErr = err
-			}
+			return nil
 		} else {
 			lastErr = err
 		}

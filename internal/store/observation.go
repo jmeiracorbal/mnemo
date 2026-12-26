@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,19 @@ import (
 )
 
 func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int64, error) {
+	var observationID int64
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		observationID, err = s.addObservationTx(ctx, tx, p)
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return observationID, nil
+}
+
+func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservationParams) (int64, error) {
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, &p.Title, &p.Content)
 	if err != nil {
 		return 0, err
@@ -20,52 +34,51 @@ func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int
 	normHash := hashNormalized(content)
 	topicKey := normalizeTopicKey(p.TopicKey)
 
-	var observationID int64
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
-		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
-		if err != nil {
-			return err
-		}
-		if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
-			return err
-		}
-		provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
-		if err != nil {
-			return err
-		}
-		if topicKey != "" {
-			existingID, err := q.FindObservationByTopic(ctx, dbgen.FindObservationByTopicParams{
-				TopicKey: sqlNullString(topicKey), Project: sessionProject, Scope: scope,
-			})
-			if err == nil {
-				if p.Strict {
-					return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
-				}
-				if err := q.UpdateObservationByTopic(ctx, dbgen.UpdateObservationByTopicParams{
-					Type: p.Type, Title: title, Content: content, ToolName: sqlNullString(p.ToolName),
-					TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ID: existingID,
-					ProvenanceID: provenanceID,
-				}); err != nil {
-					return err
-				}
-				observationID = existingID
-				if p.Extensions!=nil {
-					if err:=replaceExtensions(ctx,q,existingID,sessionProject,p.Extensions,false);err!=nil { return err }
-				}
-				if len(p.Tags) > 0 {
-					if err := s.setTagsForObservationTx(ctx, tx, existingID, p.Tags); err != nil {
-						return err
-					}
-				}
-				return nil
+	q := s.q.WithTx(tx)
+	sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
+	if err != nil {
+		return 0, err
+	}
+	if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
+		return 0, err
+	}
+	provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
+	if err != nil {
+		return 0, err
+	}
+	if topicKey != "" {
+		existingID, err := q.FindObservationByTopic(ctx, dbgen.FindObservationByTopicParams{
+			TopicKey: sqlNullString(topicKey), Project: sessionProject, Scope: scope,
+		})
+		if err == nil {
+			if p.Strict {
+				return 0, &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
 			}
-			if err != sql.ErrNoRows {
-				return err
+			if err := q.UpdateObservationByTopic(ctx, dbgen.UpdateObservationByTopicParams{
+				Type: p.Type, Title: title, Content: content, ToolName: sqlNullString(p.ToolName),
+				TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ID: existingID,
+				ProvenanceID: provenanceID,
+			}); err != nil {
+				return 0, err
 			}
+			if p.Extensions != nil {
+				if err := replaceExtensions(ctx, q, existingID, sessionProject, p.Extensions, false); err != nil {
+					return 0, err
+				}
+			}
+			if len(p.Tags) > 0 {
+				if err := s.setTagsForObservationTx(ctx, tx, existingID, p.Tags); err != nil {
+					return 0, err
+				}
+			}
+			return existingID, nil
 		}
+		if err != sql.ErrNoRows {
+			return 0, err
+		}
+	}
 
-		if !p.Strict && p.WriteMode != protocol.WriteExact && len(p.Extensions)==0 {
+	if !p.Strict && p.WriteMode != protocol.WriteExact && len(p.Extensions) == 0 {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
 		existingID, err := q.FindDuplicateObservation(ctx, dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
@@ -73,37 +86,32 @@ func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int
 		})
 		if err == nil {
 			if err := q.TouchDuplicateObservation(ctx, existingID); err != nil {
-				return err
+				return 0, err
 			}
-			observationID = existingID
-			return nil
+			return existingID, nil
 		}
 		if err != sql.ErrNoRows {
-			return err
+			return 0, err
 		}
-
-		}
-		syncID := newSyncID("obs")
-		observationID, err = q.InsertObservation(ctx, dbgen.InsertObservationParams{
-			SyncID: sqlNullString(syncID), SessionID: p.SessionID, Type: p.Type, Title: title, Content: content,
-			ToolName: sqlNullString(p.ToolName), Scope: scope,
-			TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ProvenanceID: provenanceID,
-		})
-		if err != nil {
-			return err
-		}
-		if p.Extensions!=nil {
-			if err:=replaceExtensions(ctx,q,observationID,sessionProject,p.Extensions,false);err!=nil { return err }
-		}
-		if len(p.Tags) > 0 {
-			if err := s.setTagsForObservationTx(ctx, tx, observationID, p.Tags); err != nil {
-				return err
-			}
-		}
-		return nil
+	}
+	syncID := newSyncID("obs")
+	observationID, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
+		SyncID: sqlNullString(syncID), SessionID: p.SessionID, Type: p.Type, Title: title, Content: content,
+		ToolName: sqlNullString(p.ToolName), Scope: scope,
+		TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ProvenanceID: provenanceID,
 	})
 	if err != nil {
 		return 0, err
+	}
+	if p.Extensions != nil {
+		if err := replaceExtensions(ctx, q, observationID, sessionProject, p.Extensions, false); err != nil {
+			return 0, err
+		}
+	}
+	if len(p.Tags) > 0 {
+		if err := s.setTagsForObservationTx(ctx, tx, observationID, p.Tags); err != nil {
+			return 0, err
+		}
 	}
 	return observationID, nil
 }
@@ -266,8 +274,8 @@ func (s *Store) Timeline(ctx context.Context, observationID int64, before, after
 
 	session, err := s.GetSession(ctx, focus.SessionID)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("timeline: session lookup: %w", err)
 		}
 		session = nil
 	}
@@ -322,8 +330,8 @@ func (s *Store) Timeline(ctx context.Context, observationID int64, before, after
 	}
 
 	totalInRange, err := s.q.CountSessionObservations(ctx, focus.SessionID)
-	if err != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+	if err != nil {
+		return nil, fmt.Errorf("timeline: count session observations: %w", err)
 	}
 
 	return &TimelineResult{
@@ -509,6 +517,9 @@ func (s *Store) sessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID stri
 	payload, err := s.q.WithTx(tx).GetSessionPayload(ctx, sessionID)
 	if err != nil {
 		return "", err
+	}
+	if payload.IsDeleted != 0 {
+		return "", &protocol.Error{Code: protocol.CodeNotFound, Message: "session is deleted"}
 	}
 	project := strings.TrimSpace(payload.Project)
 	if project == "" {

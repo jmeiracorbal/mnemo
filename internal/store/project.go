@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func (s *Store) EnsureProject(ctx context.Context, id, name string) error {
@@ -79,13 +80,13 @@ func (s *Store) BuildProjectMergePlan(ctx context.Context, from, to string) (*Pr
 	from = strings.TrimSpace(from)
 	to = strings.TrimSpace(to)
 	if from == "" {
-		return nil, fmt.Errorf("source project must not be empty")
+		return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "source project must not be empty"}
 	}
 	if to == "" {
-		return nil, fmt.Errorf("destination project must not be empty")
+		return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "destination project must not be empty"}
 	}
 	if from == to {
-		return nil, fmt.Errorf("source and destination projects must differ")
+		return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "source and destination projects must differ"}
 	}
 
 	projects, err := s.ListProjectSummaries(ctx)
@@ -96,13 +97,15 @@ func (s *Store) BuildProjectMergePlan(ctx context.Context, from, to string) (*Pr
 	for _, project := range projects {
 		byID[project.ID] = project
 	}
+	// An absent project is a definitive domain result for this request.
+	// The typed error is recorded instead of retrying an invalid merge.
 	source, ok := byID[from]
 	if !ok {
-		return nil, fmt.Errorf("source project %q not found", from)
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("source project %q not found", from)}
 	}
 	destination, ok := byID[to]
 	if !ok {
-		return nil, fmt.Errorf("destination project %q not found", to)
+		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("destination project %q not found", to)}
 	}
 
 	q := s.q

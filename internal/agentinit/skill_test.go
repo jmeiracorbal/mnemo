@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 )
 
 func TestCheckCompetingMemoryDetectsProjectMEMORYmd(t *testing.T) {
 	root := t.TempDir()
 	home := t.TempDir()
-	if err := EnsureMarkerWithID(root, "project-123"); err != nil {
+	if err := projectmarker.EnsureMarkerWithID(root, "project-123"); err != nil {
 		t.Fatalf("marker: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "MEMORY.md"), []byte("# memory\n"), 0644); err != nil {
@@ -112,5 +114,28 @@ func TestClaudeCodeMCPPathRespectsConfigDir(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", configDir)
 	if got, want := claudeCodeMCPPath(home), filepath.Join(configDir, ".claude.json"); got != want {
 		t.Fatalf("profile path = %q, want %q", got, want)
+	}
+}
+
+func TestCheckSkillsDetectsAndRepairsIncorrectDiscoveryLink(t *testing.T) {
+	home := t.TempDir()
+	if _, err := InstallGlobalSkillForAgents(home, []string{AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".pi", "agent", "skills", "mnemo-doctor")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckSkills(home, AgentPi); check.Status != "warning" || check.Path != link {
+		t.Fatalf("incorrect skill link not diagnosed: %+v", check)
+	}
+	if _, err := InstallGlobalSkillForAgents(home, []string{AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckSkills(home, AgentPi); check.Status != "ok" {
+		t.Fatalf("skill link not repaired: %+v", check)
 	}
 }

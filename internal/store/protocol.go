@@ -206,20 +206,27 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id and directory are required"}
 			break
 		}
-		mcpIdentity := input.InstanceID != ""
+		mcpIdentity := strings.TrimSpace(input.InstanceID) != ""
 		nativeIdentity := input.AgentID != "" && input.NativeID != ""
-		if mcpIdentity == nativeIdentity {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "choose exactly one of instance_id or agent_id and native_id"}
+		if (input.AgentID == "") != (input.NativeID == "") || (input.InstanceID != "" && !mcpIdentity) ||
+			(!mcpIdentity && (!nativeIdentity || input.PID != 0)) {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session.resolve requires complete native identity, MCP instance identity, or both"}
 			break
 		}
 		var sessionID string
 		var err error
-		if mcpIdentity {
-			sessionID, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
-		} else {
+		if nativeIdentity {
 			var identity agents.Identity
 			identity, err = agents.NewIdentity(agents.Agent(input.AgentID), input.ProjectID, input.NativeID)
-			if err == nil { sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory) }
+			if err == nil {
+				if mcpIdentity {
+					sessionID, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
+				} else {
+					sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory)
+				}
+			}
+		} else {
+			sessionID, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
 		}
 		if err != nil { return nil, err }
 		result = protocol.SessionResolveOutput{SessionID: sessionID}
@@ -235,6 +242,20 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		}
 		if err := s.CloseMCPInstanceSessions(ctx, input.InstanceID); err != nil { return nil, err }
 		result = struct{}{}
+	case protocol.OperationExecutionBindingsCheck:
+		checked, err := s.checkExecutionBindings(ctx)
+		if err != nil { return nil, err }
+		result = checked
+	case protocol.OperationExecutionBindingsRepair:
+		var input *protocol.ExecutionBindingsRepairInput
+		decoder := json.NewDecoder(strings.NewReader(string(request.Payload)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil || input == nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid execution binding resolution"}
+		}
+		repaired, err := s.repairExecutionBindings(ctx, *input)
+		if err != nil { return nil, err }
+		result = repaired
 	case protocol.OperationSessionBindExecution:
 		var input protocol.SessionBindExecutionInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {
@@ -258,7 +279,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 		switch request.Operation {
 		case protocol.OperationSessionExists:
 			_, err := s.GetSession(ctx, input.SessionID)
-			if err != nil && ctx.Err() != nil { return nil, ctx.Err() }
+			if err != nil && !errors.Is(err, sql.ErrNoRows) { return nil, err }
 			result = protocol.SessionExistsOutput{Exists: err == nil}
 		case protocol.OperationSessionObservationCount:
 			count, err := s.ObsCount(ctx, input.SessionID)
@@ -335,8 +356,14 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		session, err := s.GetSession(ctx, input.SessionID)
-		if err != nil && ctx.Err() != nil { return nil, ctx.Err() }
-		if err != nil || session.Project != input.ProjectID {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
+				break
+			}
+			return nil, err
+		}
+		if session.Project != input.ProjectID {
 			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
 			break
 		}
@@ -352,8 +379,14 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			break
 		}
 		session, err := s.GetSession(ctx, input.SessionID)
-		if err != nil && ctx.Err() != nil { return nil, ctx.Err() }
-		if err != nil || session.Project != input.ProjectID {
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
+				break
+			}
+			return nil, err
+		}
+		if session.Project != input.ProjectID {
 			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
 			break
 		}

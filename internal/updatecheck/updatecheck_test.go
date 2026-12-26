@@ -108,6 +108,12 @@ func TestShouldCheckSkipsMachineAndAgentPaths(t *testing.T) {
 	}
 }
 
+func TestProjectIDCommandSkipsUpdateCheck(t *testing.T) {
+	if !commandSkipsUpdateCheck([]string{"projects", "id", "/workspace"}) {
+		t.Fatal("project identity lookup must not trigger an update check")
+	}
+}
+
 func TestCommandSkipsUpdateCheckForHelp(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"save", "--help"}} {
 		if !commandSkipsUpdateCheck(args) {

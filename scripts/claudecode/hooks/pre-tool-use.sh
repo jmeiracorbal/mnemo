@@ -19,24 +19,26 @@ case "$TOOL_NAME" in
 esac
 
 CWD=$(echo "$INPUT" | mnemo json cwd 2>/dev/null)
-[ -z "$CWD" ] && CWD="$(pwd)"
 PROJECT_ARG=$(echo "$INPUT" | mnemo json tool_input project 2>/dev/null)
-
-PROJECT_ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null || echo "$CWD")
-MARKER_ID=""
-[ -f "${PROJECT_ROOT}/.mnemo" ] && MARKER_ID=$(mnemo json id < "${PROJECT_ROOT}/.mnemo" 2>/dev/null)
 
 deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
   exit 0
 }
 
-if [ -z "$MARKER_ID" ]; then
-  deny "mnemo: project not initialized at ${PROJECT_ROOT} — run mnemo init to activate persistent memory."
+if [ -z "$CWD" ] || [ -z "$PROJECT_ARG" ]; then
+  deny "mnemo: explicit workspace and project are required."
 fi
 
-if [ -n "$PROJECT_ARG" ] && [ "$MARKER_ID" != "$PROJECT_ARG" ]; then
-  deny "mnemo: project id mismatch — .mnemo has ${MARKER_ID} but request carries ${PROJECT_ARG}."
+MARKER_ID=$(mnemo projects id "$CWD" 2>/dev/null)
+case "$?" in
+  0) ;;
+  3) deny "mnemo: project not initialized; run mnemo init." ;;
+  *) deny "mnemo: project marker unavailable or invalid; run mnemo doctor." ;;
+esac
+
+if [ "$MARKER_ID" != "$PROJECT_ARG" ]; then
+  deny "mnemo: project id mismatch with the authoritative workspace marker."
 fi
 
 exit 0

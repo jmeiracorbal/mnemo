@@ -176,7 +176,7 @@ func transportTestFreePort(t *testing.T) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func TestUpgradeReadinessRejectsPendingMessagesAndAcceptsDrainedDurables(t *testing.T) {
+func TestUpgradeReadinessPreservesPendingAndUnacknowledgedDeliveries(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
 	if err != nil {
@@ -192,44 +192,65 @@ func TestUpgradeReadinessRejectsPendingMessagesAndAcceptsDrainedDurables(t *test
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := CheckUpgradeReady(ctx, cfg); err != nil {
-		t.Fatalf("empty consumers should be safe: %v", err)
-	}
-	for _, item := range []struct{
-		stream string
-		subject string
-		sub *nats.Subscription
+	for _, item := range []struct {
+		stream   string
+		consumer string
+		subject  string
+		sub      *nats.Subscription
 	}{
-		{streamName, cfg.publishSubject("old-project"), eventSub},
-		{commandStreamName, commandSubject, commandSub},
+		{streamName, consumerName, cfg.publishSubject("old-project"), eventSub},
+		{commandStreamName, commandConsumerName, commandSubject, commandSub},
 	} {
-		body := []byte(`{"id":"persisted-before-upgrade"}`)
-		if _, err := controller.js.Publish(item.subject, body); err != nil {
+		message := nats.NewMsg(item.subject)
+		message.Data = []byte(`{"id":"persisted-before-upgrade"}`)
+		message.Header.Set("Nats-Msg-Id", "persisted-before-upgrade")
+		published, err := controller.js.PublishMsg(message)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckUpgradeReady(ctx, cfg); err == nil || !strings.Contains(err.Error(), "upgrade blocked") {
-			t.Fatalf("expected %s pending to block upgrade: %v", item.stream, err)
+		if err := CheckUpgradeReady(ctx, cfg); err != nil {
+			t.Fatalf("pending %s must survive preflight: %v", item.stream, err)
 		}
 		messages, err := item.sub.Fetch(1, nats.MaxWait(2*time.Second))
 		if err != nil || len(messages) != 1 {
 			t.Fatalf("fetch %s: %v", item.stream, err)
 		}
-		if err := CheckUpgradeReady(ctx, cfg); err == nil || !strings.Contains(err.Error(), "awaiting acknowledgment") {
-			t.Fatalf("expected %s unacked delivery to block upgrade: %v", item.stream, err)
-		}
-		if err := messages[0].AckSync(); err != nil {
-			t.Fatal(err)
-		}
-		if err := CheckUpgradeReady(ctx, cfg); err != nil {
-			t.Fatalf("drained %s should be safe: %v", item.stream, err)
-		}
-		stored, err := controller.js.GetLastMsg(item.stream, item.subject)
+		before, err := controller.js.ConsumerInfo(item.stream, item.consumer)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(stored.Data) != string(body) || stored.Header.Get("Nats-Msg-Id") != "" {
-			t.Fatalf("preflight rewrote legacy %s message", item.stream)
+		if err := CheckUpgradeReady(ctx, cfg); err != nil {
+			t.Fatalf("unacknowledged %s must survive preflight: %v", item.stream, err)
 		}
+		after, err := controller.js.ConsumerInfo(item.stream, item.consumer)
+		if err != nil || before.AckFloor.Stream != after.AckFloor.Stream || after.NumAckPending != 1 {
+			t.Fatalf("preflight changed durable state: before=%+v after=%+v err=%v", before, after, err)
+		}
+		stored, err := controller.js.GetMsg(item.stream, published.Sequence)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(stored.Data) != string(message.Data) || stored.Header.Get("Nats-Msg-Id") != message.Header.Get("Nats-Msg-Id") {
+			t.Fatalf("preflight changed %s message", item.stream)
+		}
+	}
+}
+
+func TestUpgradeReadinessRejectsPendingMessagesWithoutTransportIdentity(t *testing.T) {
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	if _, err := controller.js.PullSubscribe(cfg.subject(), consumerName, nats.BindStream(streamName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.js.Publish(cfg.publishSubject("old-project"), []byte(`{"id":"missing-transport-id"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUpgradeReady(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "Nats-Msg-Id") {
+		t.Fatalf("unsafe delivery identity must block upgrade: %v", err)
 	}
 }
 
@@ -279,113 +300,6 @@ func TestTransportErrorReporterPropagatesFatalErrorsOnly(t *testing.T) {
 	}
 }
 
-func TestUpgradeGraceWaitsForBothDurablesToBeAcknowledged(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer controller.Close()
-	eventsSub, err := controller.js.PullSubscribe(cfg.subject(), consumerName, nats.BindStream(streamName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	commandsSub, err := controller.js.PullSubscribe(commandSubject, commandConsumerName, nats.BindStream(commandStreamName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.js.Publish(cfg.publishSubject("old-project"), []byte(`{"id":"pending-event"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.js.Publish(commandSubject, []byte(`{"id":"pending-command"}`)); err != nil {
-		t.Fatal(err)
-	}
-
-	acknowledged := make(chan error, 1)
-	go func() {
-		time.Sleep(250 * time.Millisecond)
-		for _, sub := range []*nats.Subscription{eventsSub, commandsSub} {
-			messages, err := sub.Fetch(1, nats.MaxWait(2*time.Second))
-			if err != nil {
-				acknowledged <- err
-				return
-			}
-			if len(messages) != 1 {
-				acknowledged <- fmt.Errorf("got %d pending deliveries, want one", len(messages))
-				return
-			}
-			if err := messages[0].AckSync(); err != nil {
-				acknowledged <- err
-				return
-			}
-		}
-		acknowledged <- nil
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	started := time.Now()
-	if err := WaitUpgradeReady(ctx, cfg, 350*time.Millisecond); err != nil {
-		t.Fatalf("upgrade should proceed after grace: %v", err)
-	}
-	if err := <-acknowledged; err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(started); elapsed < 500*time.Millisecond {
-		t.Fatalf("upgrade did not wait for acknowledged saves and quiet window: %s", elapsed)
-	}
-}
-
-func TestUpgradeGraceDoesNotReplaceControllerWhileSavesArePending(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer controller.Close()
-	if _, err := controller.js.PullSubscribe(cfg.subject(), consumerName, nats.BindStream(streamName)); err != nil {
-		t.Fatal(err)
-	}
-	body := []byte(`{"id":"still-pending"}`)
-	published, err := controller.js.Publish(cfg.publishSubject("old-project"), body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	err = WaitUpgradeReady(ctx, cfg, 350*time.Millisecond)
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "pending saves") {
-		t.Fatalf("pending saves must block an unsafe cutover: %v", err)
-	}
-	stored, err := controller.js.GetMsg(streamName, published.Sequence)
-	if err != nil || string(stored.Data) != string(body) {
-		t.Fatalf("pending event was lost or modified: %v", err)
-	}
-}
-
-func TestUpgradeGraceRequiresQuietPeriodWhenQueueInitiallyEmpty(t *testing.T) {
-	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
-	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer controller.Close()
-	if _, err := controller.js.PullSubscribe(cfg.subject(), consumerName, nats.BindStream(streamName)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := controller.js.PullSubscribe(commandSubject, commandConsumerName, nats.BindStream(commandStreamName)); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	started := time.Now()
-	if err := WaitUpgradeReady(ctx, cfg, 350*time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(started); elapsed < 350*time.Millisecond {
-		t.Fatalf("empty queue did not receive a grace period: %s", elapsed)
-	}
-}
-
 func TestVerifyUpgradeProvesDurableCommandAndEventAcknowledgment(t *testing.T) {
 	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := NewController(cfg, &transportTestStore{applied: make(chan DurableEvent, 2)})
@@ -432,16 +346,16 @@ func TestUpgradeMaintenanceDefersUserEventsUntilReleaseCommit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- controller.Run(ctx) }()
-	if err := VerifyUpgrade(ctx, cfg); err != nil {
-		t.Fatalf("health probes should work under maintenance: %v", err)
-	}
 	event, err := NewEvent(EventExecutionStarted, "project-maintenance", "execution", struct{}{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := Publish(ctx, cfg, event); err != nil {
 		t.Fatal(err)
+	}
+	go func() { done <- controller.Run(ctx) }()
+	if err := VerifyUpgrade(ctx, cfg); err != nil {
+		t.Fatalf("verification must work with a fenced event ahead of any probe: %v", err)
 	}
 	select {
 	case <-store.applied:

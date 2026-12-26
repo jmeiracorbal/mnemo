@@ -38,6 +38,6 @@ Adapters provide the real native execution identity, the canonical project and e
 
 A caller timeout can end the wait for a reply. Once a durable command is accepted, processing is independent of the caller; a timeout alone is not evidence that the mutation failed or was undone. Current query requests support cancellation of the local wait, not a guaranteed remote interruption of SQLite work. Do not promise distributed cancellation until its protocol guarantees are implemented.
 
-Transient delivery failures may be retried. Upgrade preflight checks pending deliveries, acknowledgements and stream sequence progress. See [Recovery and lifecycle](Recovery-and-Lifecycle). Never delete pending messages just to clear an upgrade blocker.
+Transient delivery failures may be retried. Upgrade preflight validates durable storage and transport identities without requiring all deliveries to be acknowledged. The write fence and stopped controller protect SQLite during replacement; the retained queue resumes after the release transaction. See [Recovery and lifecycle](Recovery-and-Lifecycle). Never delete pending messages just to clear an upgrade blocker.
 
 Implementation: [internal/events](https://github.com/jmeiracorbal/mnemo/blob/main/internal/events), [operation catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operations.go).

@@ -105,6 +105,7 @@ type ProcessedEvent struct {
 	Project      string `json:"project"`
 	ExecutionKey string `json:"execution_key"`
 	ProcessedAt  string `json:"processed_at"`
+	Disposition  string `json:"disposition"`
 }
 
 type ProcessedMcpCommand struct {
@@ -131,6 +132,12 @@ type ProvenanceContext struct {
 	McpClientID  string `json:"mcp_client_id"`
 	IsDeleted    int64  `json:"is_deleted"`
 	CreatedAt    string `json:"created_at"`
+}
+
+type RetiredExecution struct {
+	Project      string `json:"project"`
+	ExecutionKey string `json:"execution_key"`
+	RetiredAt    string `json:"retired_at"`
 }
 
 type SchemaMigration struct {

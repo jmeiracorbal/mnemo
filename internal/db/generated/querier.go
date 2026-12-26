@@ -10,6 +10,7 @@ import (
 )
 
 type Querier interface {
+	AttachMCPInstanceSession(ctx context.Context, arg AttachMCPInstanceSessionParams) error
 	BindExecutionSessionKey(ctx context.Context, arg BindExecutionSessionKeyParams) error
 	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
 	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error
@@ -28,6 +29,7 @@ type Querier interface {
 	CountSessionObservationsByScope(ctx context.Context, arg CountSessionObservationsByScopeParams) (int64, error)
 	CountSessionProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountSessions(ctx context.Context) (int64, error)
+	DeleteExecutionBinding(ctx context.Context, arg DeleteExecutionBindingParams) (int64, error)
 	DeleteObservationExtensionFields(ctx context.Context, observationID int64) error
 	DeleteObservationTagByName(ctx context.Context, arg DeleteObservationTagByNameParams) error
 	DeleteObservationTags(ctx context.Context, observationID int64) error
@@ -35,7 +37,11 @@ type Querier interface {
 	DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
+	EnsureExecutionProject(ctx context.Context, id string) error
 	EnsureProject(ctx context.Context, arg EnsureProjectParams) error
+	ExecutionProjectInactive(ctx context.Context, id string) (bool, error)
+	ExecutionRetired(ctx context.Context, arg ExecutionRetiredParams) (bool, error)
+	ExecutionSessionBound(ctx context.Context, sessionID string) (bool, error)
 	ExportObservations(ctx context.Context) ([]ExportObservationsRow, error)
 	ExportPrompts(ctx context.Context) ([]ExportPromptsRow, error)
 	ExportSessions(ctx context.Context) ([]ExportSessionsRow, error)
@@ -61,6 +67,7 @@ type Querier interface {
 	ImportObservation(ctx context.Context, arg ImportObservationParams) (int64, error)
 	ImportPrompt(ctx context.Context, arg ImportPromptParams) error
 	ImportSession(ctx context.Context, arg ImportSessionParams) (int64, error)
+	InsertDiscardedEvent(ctx context.Context, arg InsertDiscardedEventParams) (int64, error)
 	InsertExecutionSessionIfMissing(ctx context.Context, arg InsertExecutionSessionIfMissingParams) error
 	InsertExtensionSchema(ctx context.Context, arg InsertExtensionSchemaParams) error
 	InsertMCPInstanceSession(ctx context.Context, arg InsertMCPInstanceSessionParams) error
@@ -73,6 +80,8 @@ type Querier interface {
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
 	InsertSessionTag(ctx context.Context, arg InsertSessionTagParams) error
 	ListExtensionSchemas(ctx context.Context) ([]ExtensionSchema, error)
+	ListIntegrationSessions(ctx context.Context, arg ListIntegrationSessionsParams) ([]string, error)
+	ListInvalidExecutionBindings(ctx context.Context) ([]ListInvalidExecutionBindingsRow, error)
 	ListMemoryReviewCandidates(ctx context.Context, arg ListMemoryReviewCandidatesParams) ([]ListMemoryReviewCandidatesRow, error)
 	ListObservationExtensionFields(ctx context.Context, observationID int64) ([]ObservationExtensionField, error)
 	ListObservationIDsByTopic(ctx context.Context, arg ListObservationIDsByTopicParams) ([]int64, error)
@@ -81,6 +90,8 @@ type Querier interface {
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)
 	ListObservations(ctx context.Context, arg ListObservationsParams) ([]ListObservationsRow, error)
 	ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMCPInstanceSessionsRow, error)
+	ListOrphanObservationIDs(ctx context.Context, sessionID string) ([]int64, error)
+	ListOrphanPromptIDs(ctx context.Context, sessionID string) ([]int64, error)
 	ListProjectSummaries(ctx context.Context) ([]ListProjectSummariesRow, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListRecentObservations(ctx context.Context, arg ListRecentObservationsParams) ([]ListRecentObservationsRow, error)
@@ -94,12 +105,17 @@ type Querier interface {
 	ListTagsForObservationIDs(ctx context.Context, observationIds []int64) ([]ListTagsForObservationIDsRow, error)
 	ListTimelineAfter(ctx context.Context, arg ListTimelineAfterParams) ([]ListTimelineAfterRow, error)
 	ListTimelineBefore(ctx context.Context, arg ListTimelineBeforeParams) ([]ListTimelineBeforeRow, error)
+	MoveOrphanObservations(ctx context.Context, arg MoveOrphanObservationsParams) (int64, error)
+	MoveOrphanPrompts(ctx context.Context, arg MoveOrphanPromptsParams) (int64, error)
 	ProjectExists(ctx context.Context, projectName string) (bool, error)
 	RenameSessionProject(ctx context.Context, arg RenameSessionProjectParams) (int64, error)
+	RetireExecution(ctx context.Context, arg RetireExecutionParams) error
 	SearchObservationsByFilter(ctx context.Context, arg SearchObservationsByFilterParams) ([]SearchObservationsByFilterRow, error)
 	SearchObservationsFTS(ctx context.Context, arg SearchObservationsFTSParams) ([]SearchObservationsFTSRow, error)
 	SearchPromptsFTS(ctx context.Context, arg SearchPromptsFTSParams) ([]SearchPromptsFTSRow, error)
 	SoftDeleteObservation(ctx context.Context, id int64) error
+	SoftDeleteOrphanObservations(ctx context.Context, sessionID string) (int64, error)
+	SoftDeleteOrphanPrompts(ctx context.Context, sessionID string) (int64, error)
 	TouchDuplicateObservation(ctx context.Context, id int64) error
 	TouchSessionCompact(ctx context.Context, id string) error
 	UpdateObservationByTopic(ctx context.Context, arg UpdateObservationByTopicParams) error

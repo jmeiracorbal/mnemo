@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
+	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
 	"github.com/spf13/cobra"
 )
 
@@ -40,6 +41,7 @@ func newRootCommand() *cobra.Command {
 		command("session", "Manage memory sessions", runSession),
 		command("events", "Publish durable agent events", runEvents),
 		&cobra.Command{Use: "controller", Short: "Manage the installation-wide controller", RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }},
+		command("credential --agent=AGENT", "Sign a tool-call credential from an agent hook payload on stdin", runCredential),
 		command("json [KEY ...]", "Extract fields from JSON on stdin", runJSON),
 		command("json-merge <file>", "Deep-merge JSON from stdin into a file", runJSONMerge),
 		command("extract-transcript <file>", "Extract assistant text from a JSONL transcript", runExtractTranscript),
@@ -94,6 +96,19 @@ func addCommandTree(root *cobra.Command) {
 		addChildren(root, "setup", command(agent, "Alias for setup refresh", runSetup))
 	}
 	addChildren(root, "projects",
+		&cobra.Command{
+			Use: "id <absolute-directory>",
+			Short: "Read the canonical project identity from the workspace marker",
+			Args: cobra.ExactArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				marker, err := projectmarker.Resolve(args[0])
+				if err != nil {
+					return err
+				}
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), marker.ID)
+				return err
+			},
+		},
 		command("list [--sort=FIELD] [--asc|--desc] [--unused-since=AGE] [--empty] [--json]", "List known projects", runProjectsList),
 		command("merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]", "Merge duplicate project identities", runProjectsMerge),
 		command("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),
@@ -116,10 +131,10 @@ func addCommandTree(root *cobra.Command) {
 		controllerStatusCommand(),
 		&cobra.Command{Use: "start", Short: "Start the managed controller", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return runControllerStart(cmd.OutOrStdout()) }},
 		&cobra.Command{Use: "restart", Short: "Restart the controller and verify recovery", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return runControllerRestart(cmd.OutOrStdout()) }},
-		&cobra.Command{Use: "preflight", Short: "Verify no durable messages remain pending before upgrade", RunE: func(*cobra.Command, []string) error {
+		&cobra.Command{Use: "preflight", Short: "Verify durable transport is safe to preserve across upgrade", RunE: func(*cobra.Command, []string) error {
 			return runControllerPreflight()
 		}},
-		&cobra.Command{Use: "verify", Short: "Verify controller, SQLite and durable processing after upgrade", RunE: func(*cobra.Command, []string) error {
+		&cobra.Command{Use: "verify", Short: "Verify controller and SQLite readiness after upgrade", RunE: func(*cobra.Command, []string) error {
 			return runControllerVerify()
 		}},
 		&cobra.Command{Use: "stop", Short: "Stop the managed controller", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {

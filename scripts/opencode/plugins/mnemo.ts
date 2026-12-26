@@ -1,30 +1,24 @@
 import { Plugin } from "@opencode/plugin"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-function gitRoot(cwd: string): string {
-  const r = Bun.spawnSync(["git", "-C", cwd, "rev-parse", "--show-toplevel"], { stderr: "ignore" })
-  return r.exitCode === 0 ? (r.stdout?.toString().trim() ?? cwd) : cwd
-}
-
-function mnemoProject(root: string): string | null {
-  const marker = `${root}/.mnemo`
-  if (!existsSync(marker)) return null
+function mnemoProject(directory: string): string | null {
+  let result: ReturnType<typeof Bun.spawnSync>
   try {
-    return (JSON.parse(readFileSync(marker, "utf8")) as { id?: string }).id ?? null
+    result = Bun.spawnSync(["mnemo", "projects", "id", directory], { stderr: "pipe" })
   } catch {
-    return null
+    throw new Error("mnemo project resolver could not start; run mnemo doctor")
   }
+  if (result.exitCode === 3) return null
+  if (result.exitCode !== 0) throw new Error(`mnemo project resolver failed (exit ${result.exitCode}); run mnemo doctor`)
+  const id = result.stdout.toString().trim()
+  if (!id) throw new Error("mnemo returned an empty project identity")
+  return id
 }
 
-function sideChannelPath(project: string): string {
-  return join(tmpdir(), `mnemo-opencode-${project}`)
-}
-
-function run(cmd: string[]): { ok: boolean; out: string } {
-  const r = Bun.spawnSync(cmd, { stderr: "ignore" })
-  return { ok: r.exitCode === 0, out: r.stdout?.toString().trim() ?? "" }
+function run(cmd: string[], operation: string): string {
+  const r = Bun.spawnSync(cmd, { stderr: "pipe" })
+  if (r.exitCode !== 0) throw new Error(`mnemo OpenCode ${operation} failed (exit ${r.exitCode}); run mnemo doctor`)
+  return r.stdout.toString().trim()
 }
 
 function publish(type: string, project: string, directory: string, nativeID: string, payload: object): void {
@@ -32,73 +26,86 @@ function publish(type: string, project: string, directory: string, nativeID: str
     "--project", project, "--directory", directory,
     "--agent", "opencode", "--native-id", nativeID,
     "--type", type, "--payload", JSON.stringify(payload),
-  ])
+  ], "event publication")
 }
 
 function invoke(tool: string, project: string, directory: string, nativeID: string, args: Record<string, unknown>): string {
-  const r = run(["mnemo", "events", "invoke",
+  return run(["mnemo", "events", "invoke",
     "--project", project, "--directory", directory,
     "--agent", "opencode", "--native-id", nativeID,
     "--tool", tool, "--payload", JSON.stringify(args),
-  ])
-  return r.ok ? r.out : ""
+  ], "memory retrieval")
 }
 
-type Entry = { nativeID: string; context: string; injected: boolean }
+type Entry = { nativeID: string; context: string | undefined; injected: boolean }
 
 export default Plugin.define({
   id: "mnemo",
   async setup(ctx) {
-    const PROTOCOL = await Bun.file(join(import.meta.dir, "mnemo-protocol.md")).text()
     const directory = ctx.location.directory as string
-    const root = gitRoot(directory)
-    const project = mnemoProject(root)
+    const project = mnemoProject(directory)
 
-    if (!project) return
+    if (project === null) return
+    const PROTOCOL = await Bun.file(join(import.meta.dir, "mnemo-protocol.md")).text()
 
     const sessions = new Map<string, Entry>()
 
     function startSession(sessionId: string): Entry {
-      try { writeFileSync(sideChannelPath(project!), sessionId) } catch {}
+      if (typeof sessionId !== "string" || !sessionId.trim()) throw new Error("mnemo OpenCode hook has no native session id; run mnemo doctor")
       publish("execution.started", project!, directory, sessionId, { directory })
-      const context = invoke("mem_context", project!, directory, sessionId, { project: project! })
-      const entry: Entry = { nativeID: sessionId, context, injected: false }
+      const entry: Entry = { nativeID: sessionId, context: undefined, injected: false }
       sessions.set(sessionId, entry)
       return entry
+    }
+
+    function reportFailure(operation: string): string {
+      const text = `[mnemo] OpenCode ${operation} failed; memory context or event delivery is not confirmed. Run mnemo doctor. Do not use an alternative memory store.`
+      console.error(text)
+      return text
     }
 
     // Inject memory context before each primary model call.
     // First call for a new sessionID also starts the session in mnemo.
     await ctx.session.hook("context", (event) => {
       const sessionId = event.sessionID as string
-      let entry = sessions.get(sessionId)
-      if (!entry) {
-        entry = startSession(sessionId)
+      try {
+        let entry = sessions.get(sessionId)
+        if (!entry) entry = startSession(sessionId)
+        if (entry.injected) return
+        if (entry.context === undefined) {
+          entry.context = invoke("mem_context", project, directory, entry.nativeID, { project })
+        }
+
+        const parts: string[] = [`[mnemo] Memory context retrieved (project: ${project})`]
+        if (entry.context) parts.push(entry.context)
+        parts.push(PROTOCOL)
+        event.system.push({ type: "text", text: parts.join("\n\n") })
+        entry.injected = true
+      } catch {
+        event.system.push({ type: "text", text: reportFailure("session initialization") })
       }
-      if (entry.injected) return
-      entry.injected = true
-
-      const parts: string[] = [`[mnemo] Session started (project: ${project})`]
-      if (entry.context) parts.push(entry.context)
-      parts.push(PROTOCOL)
-
-      event.system.push({ type: "text", text: parts.join("\n\n") })
     })
 
     // On compaction: refresh context and let the next primary call re-inject it.
     await ctx.session.hook("compaction", async (event) => {
       const sessionId = event.sessionID as string
-      let entry = sessions.get(sessionId)
-      if (!entry) {
-        entry = startSession(sessionId)
-      }
-      const context = invoke("mem_context", project, directory, entry.nativeID, { project })
-      if (context) {
-        event.system.push({ type: "text", text: context })
+      try {
+        let entry = sessions.get(sessionId)
+        if (!entry) entry = startSession(sessionId)
+        publish("session.compacted", project, directory, entry.nativeID, {})
+        const context = invoke("mem_context", project, directory, entry.nativeID, { project })
         entry.context = context
+        entry.injected = false
+        if (context) event.system.push({ type: "text", text: context })
+      } catch {
+        // Never re-inject stale context as if compaction succeeded.
+        const entry = sessions.get(sessionId)
+        if (entry) {
+          entry.context = undefined
+          entry.injected = false
+        }
+        event.system.push({ type: "text", text: reportFailure("compaction") })
       }
-      entry.injected = false
-      publish("session.compacted", project, directory, entry.nativeID, {})
     })
   },
 })

@@ -2,9 +2,7 @@
 export MNEMO_AGENT="${MNEMO_AGENT:-cursor}"
 export MNEMO_SOURCE="${MNEMO_SOURCE:-hook}"
 # mnemo — beforeSubmitPrompt hook for Cursor 2.6+
-# Fires before every prompt. We use it as session start by tracking
-# conversation_id — first time we see it we create the session, emit general
-# context, and search for memories relevant to the opening prompt.
+# Fires before every prompt and injects project context. No session mutation.
 #
 # Input: {
 #   "conversation_id": "...", "generation_id": "...", "prompt": "...",
@@ -12,42 +10,45 @@ export MNEMO_SOURCE="${MNEMO_SOURCE:-hook}"
 #   "hook_event_name": "beforeSubmitPrompt"
 # }
 
+fail() {
+  printf '[mnemo] %s. Run mnemo doctor. Memory operation was not completed; do not use an alternative memory store.\n' "$1" >&2
+  exit 1
+}
+
 INPUT=$(cat)
-CONVERSATION_ID=$(echo "$INPUT" | mnemo json conversation_id 2>/dev/null)
-WORKSPACE=$(echo "$INPUT" | mnemo json workspace_roots 0 2>/dev/null)
-PROMPT=$(echo "$INPUT" | mnemo json prompt 2>/dev/null)
+WORKSPACE=$(printf '%s' "$INPUT" | mnemo json workspace_roots 0 2>/dev/null) || fail "Could not read hook workspace"
+PROMPT=$(printf '%s' "$INPUT" | mnemo json prompt 2>/dev/null) || fail "Could not read hook prompt"
 
-[ -z "$CONVERSATION_ID" ] && exit 0
-[ -z "$WORKSPACE" ] && WORKSPACE="$(pwd)"
+# Only an explicitly supplied workspace may select a project.
+[ -z "$WORKSPACE" ] && exit 0
+PROJECT=$(mnemo projects id "$WORKSPACE" 2>/dev/null)
+STATUS=$?
+case "$STATUS" in
+  0) ;;
+  3) exit 0 ;;
+  *) fail "Project marker resolution failed (exit $STATUS)" ;;
+esac
+[ -n "$PROJECT" ] || fail "Project resolver returned no identity"
 
-PROJECT_ROOT=$(git -C "$WORKSPACE" rev-parse --show-toplevel 2>/dev/null || echo "$WORKSPACE")
-MNEMO_FILE="${PROJECT_ROOT}/.mnemo"
-[ -f "$MNEMO_FILE" ] && PROJECT=$(mnemo json id < "$MNEMO_FILE" 2>/dev/null)
-[ -z "$PROJECT" ] && exit 0
-
-# Write conversation_id to the side-channel so the MCP server can correlate
-# the native Cursor identity without a per-call metadata carrier.
-printf '%s' "$CONVERSATION_ID" > "${TMPDIR:-/tmp}/mnemo-cursor-${PROJECT}" 2>/dev/null || true
-
-# Emit context. MCP owns session creation and closure on its stdio connection.
-printf "\n[mnemo] MCP memory connection active (project: %s)\n" "$PROJECT"
-
-CONTEXT=$(mnemo context "$PROJECT" 2>/dev/null)
-if [ -n "$CONTEXT" ]; then
-  printf "\n%s\n" "$CONTEXT"
-fi
+# Retrieve project context without publishing a guessed session identity.
+CONTEXT=$(mnemo context "$PROJECT" 2>/dev/null) || fail "Context retrieval failed (exit $?)"
+SEARCH_RESULTS=""
 
 # Prompt-specific search: only if prompt has meaningful content (>20 chars)
 PROMPT_LEN=${#PROMPT}
 if [ "$PROMPT_LEN" -gt 20 ]; then
-  SEARCH_QUERY=$(echo "$PROMPT" | cut -c1-100)
-  SEARCH_RESULTS=$(mnemo search "$SEARCH_QUERY" --project "$PROJECT" --limit 3 2>/dev/null)
-  if [ -n "$SEARCH_RESULTS" ] && ! echo "$SEARCH_RESULTS" | grep -q "^No memories found"; then
-    printf "\n[mnemo] Relevant memories for this prompt:\n%s\n" "$SEARCH_RESULTS"
-  fi
+  SEARCH_QUERY=$(printf '%s' "$PROMPT" | cut -c1-100)
+  SEARCH_RESULTS=$(mnemo search "$SEARCH_QUERY" --project="$PROJECT" --limit=3 2>/dev/null) || fail "Prompt memory search failed (exit $?)"
 fi
 
-HOOKS_DIR="$(dirname "$0")"
-cat "${HOOKS_DIR}/session-start-protocol.md" 2>/dev/null
+printf "\n[mnemo] Project context (%s). Session-associated MCP writes require the native identity from the per-call hook.\n" "$PROJECT"
+if [ -n "$CONTEXT" ]; then
+  printf "\n%s\n" "$CONTEXT"
+fi
+if [ -n "$SEARCH_RESULTS" ] && ! printf '%s\n' "$SEARCH_RESULTS" | grep -q "^No memories found"; then
+  printf "\n[mnemo] Relevant memories for this prompt:\n%s\n" "$SEARCH_RESULTS"
+fi
+
+printf '\n[mnemo] Use memory search and context for recall. For saving, the per-call hook must supply the execution identity. Do not create another memory store or invent a session identity.\n'
 
 exit 0
