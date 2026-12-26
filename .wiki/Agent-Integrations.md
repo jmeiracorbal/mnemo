@@ -18,6 +18,8 @@ mnemo doctor --agent=all --path=.
 ```
 
 
+A project without a marker is intentionally inactive. An invalid marker, unavailable controller or failed event publication is reported through the integration's hook diagnostics or notifications, rather than represented as empty memory or a successful connection. Run `mnemo doctor` to investigate. No alternate memory store is used.
+
 Codex may require an interactive hook trust review. Claude Code respects `CLAUDE_CONFIG_DIR`; otherwise it uses the standard home configuration. Do not install a second Mnemo agent plugin or MCP registration.
 
 

@@ -6,9 +6,9 @@ type ToolArguments = Record<string, unknown>;
 
 function projectID(cwd: string): string | undefined {
   const result = spawnSync("mnemo", ["projects", "id", cwd], { encoding: "utf8" });
-  if (result.error) throw result.error;
+  if (result.error) throw new Error("mnemo project resolver could not start; run mnemo doctor");
   if (result.status === 3) return undefined;
-  if (result.status !== 0) throw new Error(result.stderr.trim() || `mnemo projects id exited ${result.status}`);
+  if (result.status !== 0) throw new Error(`mnemo project resolver failed (exit ${result.status}); run mnemo doctor`);
   const id = result.stdout.trim();
   if (!id) throw new Error("mnemo returned an empty project identity");
   return id;
@@ -57,20 +57,41 @@ const tools: Array<{ name: string; label: string; description: string }> = [
 type PiEventMapping = { native_type: string; mnemo_type: string; payload_context?: string }
 
 function loadPiEventMap(): PiEventMapping[] {
+  const r = spawnSync("mnemo", ["events", "map", "--agent", "pi"], { encoding: "utf8" });
+  if (r.error || r.status !== 0) throw new Error("mnemo Pi event map could not be loaded; run mnemo doctor");
+  let map: unknown;
   try {
-    const r = spawnSync("mnemo", ["events", "map", "--agent", "pi"], { encoding: "utf8" })
-    if (r.status === 0) return (JSON.parse(r.stdout) as any)?.events ?? []
-  } catch {}
-  return []
+    map = JSON.parse(r.stdout);
+  } catch {
+    throw new Error("mnemo Pi event map is not valid JSON; run mnemo doctor");
+  }
+  if (!map || typeof map !== "object" || !("agent" in map) || map.agent !== "pi" ||
+      !("events" in map) || !Array.isArray(map.events) || map.events.length === 0) {
+    throw new Error("mnemo Pi event map is invalid or empty; run mnemo doctor");
+  }
+  const seen = new Set<string>();
+  for (const entry of map.events) {
+    if (!entry || typeof entry.native_type !== "string" || !entry.native_type.trim() ||
+        typeof entry.mnemo_type !== "string" || !entry.mnemo_type.trim() ||
+        (entry.payload_context !== undefined && entry.payload_context !== "directory") ||
+        seen.has(entry.native_type)) {
+      throw new Error("mnemo Pi event map contains an invalid or duplicate mapping; run mnemo doctor");
+    }
+    seen.add(entry.native_type);
+  }
+  return map.events as PiEventMapping[];
 }
 
 export default function (pi: ExtensionAPI) {
+  // Validate required lifecycle configuration before registering any tools.
+  const piEventMap = loadPiEventMap();
   async function publish(type: string, ctx: ExtensionContext, payload: object) {
     const project = projectID(ctx.cwd);
+    if (project === undefined) return;
     const nativeID = ctx.sessionManager.getSessionId();
-    if (!project || !nativeID) return;
+    if (typeof nativeID !== "string" || !nativeID.trim()) throw new Error("mnemo Pi event has no native session id; run mnemo doctor");
     const result = await pi.exec("mnemo", ["events", "publish", "--project", project, "--directory", ctx.cwd, "--agent", "pi", "--native-id", nativeID, "--type", type, "--payload", JSON.stringify(payload)], { cwd: ctx.cwd });
-    if (result.code !== 0) throw new Error(result.stderr.trim() || `mnemo event publish exited ${result.code}`);
+    if (result.code !== 0) throw new Error(`mnemo Pi event publication failed (exit ${result.code}); delivery is not confirmed; run mnemo doctor`);
   }
 
   async function invoke(tool: string, args: ToolArguments, signal: AbortSignal | undefined, ctx: ExtensionContext) {
@@ -81,7 +102,7 @@ export default function (pi: ExtensionAPI) {
     if (args.directory !== ctx.cwd) throw new Error("directory must equal Pi's current workspace");
     const { project: _project, directory: _directory, ...arguments_ } = args;
     const result = await pi.exec("mnemo", ["events", "invoke", "--project", project, "--directory", ctx.cwd, "--agent", "pi", "--native-id", nativeID, "--tool", tool, "--payload", JSON.stringify(arguments_)], { cwd: ctx.cwd, signal, timeout: 15_000 });
-    if (result.code !== 0 || result.stderr.trim()) throw new Error(result.stderr.trim() || `mnemo controller command exited ${result.code}`);
+    if (result.code !== 0) throw new Error(result.stderr.trim() || `mnemo controller command exited ${result.code}; run mnemo doctor`);
     return result.stdout.trim();
   }
 
@@ -101,11 +122,16 @@ export default function (pi: ExtensionAPI) {
     });
   }
 
-  const piEventMap = loadPiEventMap()
   for (const m of piEventMap) {
     pi.on(m.native_type as any, async (_event, ctx) => {
       const payload = m.payload_context === "directory" ? { directory: ctx.cwd } : {}
-      await publish(m.mnemo_type, ctx, payload)
+      try {
+        await publish(m.mnemo_type, ctx, payload);
+      } catch {
+        const message = `mnemo Pi ${m.native_type} lifecycle event failed; delivery is not confirmed. Run mnemo doctor.`;
+        if (ctx.hasUI) ctx.ui.notify(message, "error");
+        else console.error(message);
+      }
     })
   }
 }

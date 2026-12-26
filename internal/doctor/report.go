@@ -101,6 +101,7 @@ func BuildReport(opts Options) Report {
 					agentinit.CheckInstructions(home, agent),
 					agentinit.CheckMCP(home, agent),
 					agentinit.CheckRuntime(home, agent),
+					agentinit.CheckSkills(home, agent),
 					agentinit.CheckLegacy(home, agent),
 				}
 				for _, check := range checks {

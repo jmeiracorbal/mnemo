@@ -11,13 +11,11 @@ Use mnemo MCP tools to recover and persist project knowledge across sessions. Ke
 
 Before any memory operation:
 
-1. Resolve the Git repository root, or use the current workspace when it is not a Git repository.
-2. Read `<root>/.mnemo`.
-3. Continue only when it is valid JSON with a non-empty `id`.
-4. Use that `id` as `project` in every mnemo tool call.
-5. Use the Git repository root (or current workspace) as `directory` in every mnemo write call — `mem_save`, `mem_session_summary`, `mem_save_prompt`, `mem_capture_passive`. The MCP server resolves the active session automatically from the project and directory; do not pass a `session_id`.
+1. Use the actual absolute workspace supplied by the agent. Run `mnemo projects id <absolute-workspace>`; it resolves the Git root when applicable and validates `<root>/.mnemo` with a non-empty `id`.
+2. On exit 0, use the returned ID as `project` in every project-scoped tool call.
+3. For session-associated writes, supply the actual workspace as `directory`, not a guessed repository or session path. The adapter and controller resolve the session; never provide a Mnemo session ID.
 
-If `.mnemo` is missing or invalid, tell the user to run `mnemo init` and stop the memory workflow. If session-associated tools are unavailable because the configured agent lacks a verified native execution identity, report that limitation and use only available recall or independent curation tools. Do not retry with a different identity or bypass the adapter. If mnemo tools are otherwise unavailable, report that integration is incomplete. Never create `MEMORY.md`, write into an agent's native memory directory, or use arbitrary text files as a fallback.
+Exit 3 means the project is intentionally inactive. Use `mnemo init` only if the user wants to activate it. Other exit codes, an invalid marker, a missing runtime carrier, or a failing hook or native extension are integration failures: report the specific failure and use the `mnemo-doctor` skill. A known agent without a verified native identity may only use its available read or independent curation tools. Do not retry through a different identity or transport. Never create `MEMORY.md`, write into an agent's native memory directory, or use arbitrary text files as a fallback.
 
 ### Troubleshoot integration
 
@@ -28,16 +26,16 @@ mnemo doctor --path <root>
 mnemo doctor --json --path <root>
 ```
 
-Use the output to explain missing `.mnemo`, PATH, global instruction, MCP, hook/plugin, or store issues. Do not repair global setup automatically unless the user explicitly asks for setup or install changes.
+Use the output to distinguish an inactive project from invalid identity, PATH, stale managed hooks/extensions or skills, missing MCP configuration, or an unavailable controller. An empty successful memory query is not an error. A failed operation is not an empty result or confirmed delivery. A publication timeout can leave delivery unconfirmed; never automatically replay a mutation with a new request ID. Follow `mnemo-doctor` for diagnosis and approved repair. Do not repair global setup automatically unless the user explicitly asks for setup or install changes.
 
 ### Database upgrade recovery
 
-mnemo applies safe database migrations automatically when any CLI, MCP, or hook path opens the store. If an older local database is detected, the normal agent workflow should recover it without a separate user decision.
+The controller owns normal storage access. CLI commands, hooks and MCP/native tools do not open SQLite to bypass it. A migration or schema error requires diagnosis through the managed repair workflow, not an alternative storage path.
 
 If a mnemo command or MCP tool reports that the database requires migration, is dirty, is ahead of the bundled migrations, or has an inconsistent schema:
 
 1. Run `mnemo db migrate --check` to inspect the state without writing.
-2. If the state only shows pending bundled migrations, run `mnemo db migrate` and retry the original mnemo action.
+2. If the state only shows pending bundled migrations, follow `mnemo-doctor` and use the supported migration command only with the user's approval. Retry read-only operations after successful repair; do not blindly repeat an unconfirmed mutation.
 3. If the state is dirty, ahead, or inconsistent, stop and report the exact diagnostic instead of editing SQLite manually.
 
 Never add ad hoc DDL or direct SQLite repairs in an agent workflow; schema changes must come from bundled mnemo migrations.

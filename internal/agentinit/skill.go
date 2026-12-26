@@ -1,11 +1,10 @@
 package agentinit
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-
-	mnemoassets "github.com/jmeiracorbal/mnemo/v2"
 )
 
 // globalSkills are the embedded skills installed under ~/.agents/skills and
@@ -35,22 +34,28 @@ func InstallGlobalSkillForAgents(home string, agents []string) ([]string, error)
 	return installGlobalSkill(home, agents)
 }
 
+// skillAssets is the authoritative inventory shared by installation and doctor.
+func skillAssets() []assetTarget {
+	var targets []assetTarget
+	for _, skill := range globalSkills {
+		for _, rel := range skill.files {
+			targets = append(targets, assetTarget{
+				Asset: "skills/" + skill.name + "/" + rel,
+				Path:  filepath.Join(".agents", "skills", skill.name, filepath.FromSlash(rel)),
+				Mode:  0644,
+			})
+		}
+	}
+	return targets
+}
+
 func installGlobalSkill(home string, agents []string) ([]string, error) {
-	var updated []string
+	updated, err := writeSetupAssets(home, skillAssets())
+	if err != nil {
+		return nil, err
+	}
 	for _, skill := range globalSkills {
 		destRoot := filepath.Join(home, ".agents", "skills", skill.name)
-		for _, rel := range skill.files {
-			asset := "skills/" + skill.name + "/" + rel
-			data, err := mnemoassets.SetupAssets.ReadFile(asset)
-			if err != nil {
-				return nil, fmt.Errorf("read embedded skill asset %s: %w", asset, err)
-			}
-			path := filepath.Join(destRoot, filepath.FromSlash(rel))
-			if _, err := WriteFileIfChanged(path, data, 0644); err != nil {
-				return nil, fmt.Errorf("write skill file %s: %w", path, err)
-			}
-			updated = append(updated, path)
-		}
 		for _, link := range globalSkillSymlinks(home, destRoot, skill.name, agents) {
 			if err := ensureDirSymlink(link.link, link.target); err != nil {
 				return nil, err
@@ -59,6 +64,34 @@ func installGlobalSkill(home string, agents []string) ([]string, error) {
 		}
 	}
 	return updated, nil
+}
+
+// CheckSkills verifies the managed skills and the agent's discovery links.
+// Doctor repairs failures through the existing setup refresh path.
+func CheckSkills(home, agent string) Check {
+	id := "skills." + agent
+	if _, ok := Spec(agent); !ok {
+		return checkError(agent, id, "unknown agent", "")
+	}
+	if drift := checkManagedAssets(home, agent, id, skillAssets()); drift.ID != "" {
+		return drift
+	}
+	for _, skill := range globalSkills {
+		destRoot := filepath.Join(home, ".agents", "skills", skill.name)
+		for _, link := range globalSkillSymlinks(home, destRoot, skill.name, []string{agent}) {
+			info, err := os.Lstat(link.link)
+			if errors.Is(err, os.ErrNotExist) {
+				return checkWarning(agent, id, "managed skill link is missing", link.link)
+			}
+			if err != nil {
+				return checkError(agent, id, "inspect skill link: "+err.Error(), link.link)
+			}
+			if info.Mode()&os.ModeSymlink == 0 || !sameSymlinkTarget(link.link, link.target) {
+				return checkWarning(agent, id, "managed skill link does not point to the canonical skill", link.link)
+			}
+		}
+	}
+	return checkOK(agent, id, "managed skills match the installed binary", filepath.Join(home, ".agents", "skills"))
 }
 
 func globalSkillSymlinks(home, destRoot, name string, agents []string) []skillSymlink {

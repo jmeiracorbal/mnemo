@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 
@@ -24,10 +25,15 @@ func runJSON() {
 		os.Exit(1)
 	}
 
+	payload, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mnemo json: could not read input")
+		os.Exit(1)
+	}
 	var data any
-	if err := json.NewDecoder(os.Stdin).Decode(&data); err != nil {
-		fmt.Println("")
-		return
+	if err := json.Unmarshal(payload, &data); err != nil {
+		fmt.Fprintln(os.Stderr, "mnemo json: invalid JSON input")
+		os.Exit(1)
 	}
 
 	value := data

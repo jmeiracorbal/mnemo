@@ -8,41 +8,37 @@ export MNEMO_SOURCE="${MNEMO_SOURCE:-hook}"
 #   "session_id": "...", "cwd": "...", "hook_event_name": "SessionStart"
 # }
 #
-# Output: { "continue": true, "systemMessage": "..." }
+# Output: SessionStart plain-text context on success; JSON systemMessage on failure.
 
 HOOKS_DIR="$(dirname "$0")"
 
+# systemMessage is an agent-visible warning, not a successful context payload.
+fail() {
+  printf '{"continue":true,"systemMessage":"[mnemo] %s. Run mnemo doctor. Memory operation was not completed; do not use an alternative memory store."}\n' "$1"
+  exit 0
+}
+
 INPUT=$(cat)
-SESSION_ID=$(echo "$INPUT" | mnemo json session_id 2>/dev/null)
-CWD=$(echo "$INPUT" | mnemo json cwd 2>/dev/null)
+SESSION_ID=$(printf '%s' "$INPUT" | mnemo json session_id 2>/dev/null) || fail "Could not read hook session identity"
+CWD=$(printf '%s' "$INPUT" | mnemo json cwd 2>/dev/null) || fail "Could not read hook workspace"
 
-if [ -z "$SESSION_ID" ]; then
-  printf '{"continue":true}\n'
-  exit 0
-fi
+[ -n "$SESSION_ID" ] || fail "Hook did not supply a session identity"
+[ -n "$CWD" ] || fail "Hook did not supply a workspace"
 
-if [ -z "$CWD" ]; then
-  printf '{"continue":true}\n'
-  exit 0
-fi
-
-PROJECT=$(mnemo projects id "$CWD")
+PROJECT=$(mnemo projects id "$CWD" 2>/dev/null)
 STATUS=$?
 case "$STATUS" in
   0) ;;
   3) printf '{"continue":true}\n'; exit 0 ;;
-  *) exit "$STATUS" ;;
+  *) fail "Project marker resolution failed (exit $STATUS)" ;;
 esac
 
-STATUS="[mnemo] MCP memory connection active (project: ${PROJECT})"
+[ -n "$PROJECT" ] || fail "Project resolver returned no identity"
+CONTEXT=$(mnemo context "$PROJECT" 2>/dev/null) || fail "Context retrieval failed (exit $?)"
+PROTOCOL=$(cat "${HOOKS_DIR}/mnemo-protocol.md" 2>/dev/null) || fail "Session protocol is unavailable"
 
-CONTEXT=$(mnemo context "$PROJECT" 2>/dev/null)
-PROTOCOL=$(cat "${HOOKS_DIR}/mnemo-protocol.md" 2>/dev/null)
-
-MSG=$(printf '%s\n\n%s\n\n%s' "$STATUS" "$CONTEXT" "$PROTOCOL")
-
-MSG_JSON=$(printf '%s' "$MSG" | awk 'BEGIN{ORS=""} NR>1{printf "\\n"} {gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); print}')
-
-printf '{"continue":true,"systemMessage":"%s"}\n' "$MSG_JSON"
+# Codex SessionStart accepts plain stdout as additional developer context.
+# Do not hand-escape memory content into JSON.
+printf '[mnemo] Memory context retrieved (project: %s)\n\n%s\n\n%s\n' "$PROJECT" "$CONTEXT" "$PROTOCOL"
 
 exit 0

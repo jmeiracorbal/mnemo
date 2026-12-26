@@ -116,3 +116,26 @@ func TestClaudeCodeMCPPathRespectsConfigDir(t *testing.T) {
 		t.Fatalf("profile path = %q, want %q", got, want)
 	}
 }
+
+func TestCheckSkillsDetectsAndRepairsIncorrectDiscoveryLink(t *testing.T) {
+	home := t.TempDir()
+	if _, err := InstallGlobalSkillForAgents(home, []string{AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, ".pi", "agent", "skills", "mnemo-doctor")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckSkills(home, AgentPi); check.Status != "warning" || check.Path != link {
+		t.Fatalf("incorrect skill link not diagnosed: %+v", check)
+	}
+	if _, err := InstallGlobalSkillForAgents(home, []string{AgentPi}); err != nil {
+		t.Fatal(err)
+	}
+	if check := CheckSkills(home, AgentPi); check.Status != "ok" {
+		t.Fatalf("skill link not repaired: %+v", check)
+	}
+}

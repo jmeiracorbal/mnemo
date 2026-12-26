@@ -129,6 +129,42 @@ a query. Session-associated tools decode required content and other inputs
 before resolving a session. The public domain contract and controller remain
 unchanged.
 
+## Integration failure handling
+
+An absent project marker (exit status 3 from `mnemo projects id`) means the
+workspace is intentionally inactive. Invalid markers, malformed hook input,
+missing required session carriers, unavailable context and failed publication
+are failures, not empty memory or successful activation.
+
+The shell context hooks announce retrieval only after the actual controller
+query succeeds. Claude Code reports hook failures through stderr and a
+non-blocking error status; Codex uses a structured `systemMessage` warning
+with `continue: true`, and returns actual context as plain SessionStart
+stdout on success. Cursor reports context/search failures as hook diagnostics.
+Do not inject raw stderr or partial command output into agent context: report
+the operation and direct the operator to `mnemo doctor`.
+
+Pi validates its required event map before registering tools or lifecycle
+handlers and reports runtime publication failures through its notification
+surface. OpenCode checks command exit status before accepting context or
+announcing successful initialization. A failed compaction never re-injects
+stale cached context. The next context hook performs a fresh read without
+re-publishing a successfully submitted session-start event. An event
+publication error means delivery is not
+confirmed, not that an accepted event has been rolled back.
+
+No integration may create another memory store, infer a native identity,
+retry via a different transport, or claim a successful delivery on failure.
+Agent runtime behavior must remain non-blocking where the platform allows it;
+the controller retains durable delivery and execution ownership.
+
+Doctor checks the exact runtime assets and managed skill files against the
+embedded assets of the running binary, using the same inventory as setup.
+It also checks the agent-specific skill discovery links. Stale or missing
+files are repaired through the existing `mnemo doctor --fix` / setup refresh
+path. The memory skill uses the canonical project resolver and delegates
+integration failures to the doctor skill; neither retries uncertain writes.
+
 ## Skills
 
 Setup installs every embedded skill (`mnemo-memory` and `mnemo-doctor`) under
