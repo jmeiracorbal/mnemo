@@ -48,7 +48,7 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- controller.Run(ctx) }()
 
-	event, err := events.NewEvent(events.EventWorkspaceFileChanged, project, identity.Execution, map[string]string{"path": "internal/events/events.go", "action": "modified"})
+	event, err := protocol.NewEvent(protocol.EventWorkspaceFileChanged, project, identity.Execution, map[string]string{"path": "internal/events/events.go", "action": "modified"})
 	if err != nil {
 		t.Fatalf("new event: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = controller.Run(ctx) }()
-	event := events.Event{ID: "pi-start", Type: events.EventExecutionStarted, Project: "project-pi", Agent: agents.AgentPi, NativeID: "native-pi-session", Payload: []byte(`{"directory":"/tmp/pi-project"}`), OccurredAt: time.Now().UTC()}
+	event := protocol.Event{ID: "pi-start", Type: protocol.EventExecutionStarted, ProjectID: "project-pi", AgentID: string(agents.AgentPi), NativeID: "native-pi-session", Payload: []byte(`{"directory":"/tmp/pi-project"}`), OccurredAt: time.Now().UTC()}
 	if err := events.Publish(context.Background(), cfg, event); err != nil {
 		t.Fatal(err)
 	}
@@ -155,9 +155,9 @@ func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
 	}
 }
 
-func mustExecution(t *testing.T, event events.Event) string {
+func mustExecution(t *testing.T, event protocol.Event) string {
 	t.Helper()
-	identity, err := agents.NewIdentity(event.Agent, event.Project, event.NativeID)
+	identity, err := agents.NewIdentity(agents.Agent(event.AgentID), event.ProjectID, event.NativeID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -354,14 +354,14 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	// Deliver starts and execution facts after the interleaved commands,
 	// including duplicate delivery. The controller must keep both bindings.
 	for _, nativeID := range []string{"native-b", "native-a"} {
-		event := events.Event{
-			ID: "start-"+nativeID, Type: events.EventExecutionStarted, Project: project,
-			Agent: agents.AgentOpenCode, NativeID: nativeID, OccurredAt: time.Now().UTC(),
+		event := protocol.Event{
+			ID: "start-"+nativeID, Type: protocol.EventExecutionStarted, ProjectID: project,
+			AgentID: string(agents.AgentOpenCode), NativeID: nativeID, OccurredAt: time.Now().UTC(),
 		}
 		event.Payload, err = json.Marshal(map[string]string{"directory": directory})
 		if err != nil { t.Fatal(err) }
 		if err := events.Publish(ctx, cfg, event); err != nil { t.Fatal(err) }
-		event.ID, event.Type = "file-"+nativeID, events.EventWorkspaceFileChanged
+		event.ID, event.Type = "file-"+nativeID, protocol.EventWorkspaceFileChanged
 		event.Payload, err = json.Marshal(map[string]string{"path": nativeID+".go", "action":"modified"})
 		if err != nil { t.Fatal(err) }
 		for range 2 {
@@ -490,7 +490,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			publish(protocol.OperationObservationCreate, "upgrade-committed", committed)
 			publish(protocol.OperationObservationCreate, "upgrade-pending", pending)
 			publish(protocol.OperationProjectMerge, "upgrade-invalid", invalid)
-			event, err := events.NewEvent(events.EventExecutionStarted, "upgrade-event", "upgrade-execution",
+			event, err := protocol.NewEvent(protocol.EventExecutionStarted, "upgrade-event", "upgrade-execution",
 				map[string]string{"directory": t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
@@ -609,7 +609,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			if _, err := api.MergeProjects(ctx, "upgrade-invalid", invalid); !errors.As(err, &coded) || coded.Code != protocol.CodeNotFound {
 				t.Fatalf("invalid command did not retain a terminal outcome: %v", err)
 			}
-			if project, err := memory.GetProjectByID(event.Project); err != nil || project == nil {
+			if project, err := memory.GetProjectByID(event.ProjectID); err != nil || project == nil {
 				t.Fatalf("retained execution event was not applied: %+v (%v)", project, err)
 			}
 		})

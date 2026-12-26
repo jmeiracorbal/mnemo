@@ -38,6 +38,18 @@ Adapters provide the real native execution identity, the canonical project and e
 
 A caller timeout can end the wait for a reply. Once a durable command is accepted, processing is independent of the caller; a timeout alone is not evidence that the mutation failed or was undone. Current query requests support cancellation of the local wait, not a guaranteed remote interruption of SQLite work. Do not promise distributed cancellation until its protocol guarantees are implemented.
 
-Transient delivery failures may be retried. Upgrade preflight validates durable storage and transport identities without requiring all deliveries to be acknowledged. The write fence and stopped controller protect SQLite during replacement; the retained queue resumes after the release transaction. See [Recovery and lifecycle](Recovery-and-Lifecycle). Never delete pending messages just to clear an upgrade blocker.
+Mnemo owns the canonical `protocol.Event`, event payload contracts, classification and domain outcomes. The durable wire envelope retains its existing field names for already stored deliveries. `go-events` treats the payload as opaque and acknowledges only completed handlers; its transport contracts do not contain Mnemo rules.
+
+| Classification | Domain disposition | Delivery |
+|---|---|---|
+| Permanent | Persist rejection before completion | ACK after commit |
+| Dependency | Roll back partial effects and record missing/invalid dependency | Original message remains pending |
+| Transient | Roll back partial effects and record processing failure when persistence permits | Original message remains pending |
+
+The durable failure record uses the delivery identity and fingerprint of the original encoded bytes. It contains safe metadata only, not a second copy of the message or an alternate queue. Successful redelivery clears the pending failure in the domain transaction; permanent rejections are retained. The logical request/event idempotency ledgers remain authoritative. If the diagnostic transaction cannot commit, the handler cannot authorize acknowledgment.
+
+`delivery.failures.check` is a read-only Mnemo query. It reports complete counts by classification and up to 100 recorded failures (pending first, with explicit truncation). Attempts count committed processing attempts, not broker delivery counters. `mnemo doctor` and `mem_doctor` expose this snapshot; pending failures are errors and permanent-only history is a warning. A healthy snapshot does not prove that no deliveries are pending or unconfirmed. `doctor --fix` reuses existing execution binding and installation repairs; it does not purge, acknowledge, replay or delete delivery records.
+
+Upgrade preflight validates durable storage and transport identities without requiring all deliveries to be acknowledged. The write fence and stopped controller protect SQLite during replacement; the retained queue resumes after the release transaction. See [Recovery and lifecycle](Recovery-and-Lifecycle). Never delete pending messages just to clear an upgrade blocker.
 
 Implementation: [internal/events](https://github.com/jmeiracorbal/mnemo/blob/main/internal/events), [operation catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operations.go).

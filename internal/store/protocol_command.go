@@ -17,22 +17,33 @@ import (
 // mutable domain state. The first statement is a SQLite write: competing
 // commands cannot both make decisions against stale identity snapshots.
 // The reservation and final response are never committed separately.
-func (s *Store) ApplyCommand(id string, payload json.RawMessage) (json.RawMessage, error) {
+func (s *Store) ApplyCommand(identity protocol.DeliveryIdentity, payload json.RawMessage) (json.RawMessage, error) {
+	meta := newDeliveryMetadata(protocol.DeliveryCommand, identity)
 	var request protocol.Request
-	if err := json.Unmarshal(payload, &request); err != nil {
-		return protocolFailure(protocol.CodeInvalidRequest, "invalid protocol request"), nil
+	decodeErr := json.Unmarshal(payload, &request)
+	if _, ok := request.Operation.Spec(); ok {
+		meta.operation = string(request.Operation)
 	}
-	if err := request.Validate(); err != nil {
-		var coded *protocol.Error
-		if errors.As(err, &coded) {
-			return protocolFailure(coded.Code, coded.Message), nil
+	return s.applyDelivery(meta, func(transactional *Store) (json.RawMessage, error) {
+		if decodeErr != nil {
+			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid protocol request"})
 		}
-		return protocolFailure(protocol.CodeInvalidRequest, err.Error()), nil
-	}
-	spec, ok := request.Operation.Spec()
-	if !ok || spec.Kind != protocol.KindCommand {
-		return protocolFailure(protocol.CodeInvalidRequest, "non-mutating protocol operation submitted as durable command"), nil
-	}
+		if err := request.Validate(); err != nil {
+			return nil, invalidCommand(err)
+		}
+		spec, ok := request.Operation.Spec()
+		if !ok || spec.Kind != protocol.KindCommand {
+			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "non-mutating operation on durable command channel"})
+		}
+		return transactional.applyCommand(request, payload)
+	})
+}
+
+func invalidCommand(err error) error {
+	return &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonInvalidCommand, Cause: err}
+}
+
+func (s *Store) applyCommand(request protocol.Request, payload json.RawMessage) (json.RawMessage, error) {
 	key := protocol.Version + ":" + request.RequestID
 	hash := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(hash[:])
@@ -96,6 +107,11 @@ func (s *Store) ApplyCommand(id string, payload json.RawMessage) (json.RawMessag
 			return err
 		}
 		if response.Error != nil {
+			if response.Error.Code == protocol.CodeInternal || response.Error.Code == protocol.CodeUnavailable {
+				// Infrastructure failures have no definitive mutation outcome.
+				// The outer delivery savepoint rolls back the reservation too.
+				return response.Error
+			}
 			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT mnemo_command"); err != nil {
 				return err
 			}

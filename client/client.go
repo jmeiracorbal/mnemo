@@ -8,7 +8,6 @@ import (
 	"fmt"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -244,9 +243,5 @@ func (c *Client) PublishEvent(ctx context.Context, event protocol.Event) error {
 	if err := event.Validate(); err != nil { return err }
 	config, err := events.LoadActiveConfig(c.dataDir)
 	if err != nil { return err }
-	return events.Publish(ctx, config, events.Event{
-		ID: event.ID, Type: event.Type, Project: event.ProjectID,
-		ExecutionKey: event.ExecutionKey, Agent: agents.Agent(event.AgentID),
-		NativeID: event.NativeID, Payload: event.Payload, OccurredAt: event.OccurredAt,
-	})
+	return events.Publish(ctx, config, event)
 }

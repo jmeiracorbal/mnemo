@@ -12,7 +12,7 @@ import (
 
 func strictResponse(t *testing.T, s *Store, delivery string, payload json.RawMessage) protocol.Response {
 	t.Helper()
-	raw, err := s.ApplyCommand(delivery, payload)
+	raw, err := applyTestCommand(s, delivery, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 		go func(i int, s *Store) {
 			defer wg.Done()
 			<-start
-			results[i].raw, results[i].err = s.ApplyCommand("concurrent-delivery", payloads[i])
+			results[i].raw, results[i].err = applyTestCommand(s, "concurrent-delivery", payloads[i])
 		}(i, s)
 	}
 	close(start)
@@ -137,7 +137,7 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 		}
 	}()
 	for i, r := range results {
-		replayed, err := reopened.ApplyCommand("replayed-delivery", payloads[i])
+		replayed, err := applyTestCommand(reopened, "replayed-delivery", payloads[i])
 		if err != nil || string(replayed) != string(r.raw) {
 			t.Fatalf("durable replay changed result: %s %v", replayed, err)
 		}
@@ -167,7 +167,7 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 	if deleted.Error != nil {
 		t.Fatal(deleted.Error)
 	}
-	replayed, err := reopened.ApplyCommand("replay-after-delete", payloads[loser])
+	replayed, err := applyTestCommand(reopened, "replay-after-delete", payloads[loser])
 	if err != nil || string(replayed) != string(results[loser].raw) {
 		t.Fatalf("previous conflict was not stable: %s %v", replayed, err)
 	}

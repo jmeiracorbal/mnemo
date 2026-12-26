@@ -135,7 +135,7 @@ func TestControllerGenerationRecoversUnacknowledgedDurableWork(t *testing.T) {
 	err = bus.Publish(ctx, goevents.Event{ID:command.ID, Topic:"mnemo.commands", Data:encoded})
 	closeErr := bus.Close()
 	if err != nil || closeErr != nil { seed.Close(); _ = memory.Close(); t.Fatalf("persist command: %v %v", err, closeErr) }
-	event, err := events.NewEvent(events.EventHealthProbe, "recovery", "pending-event", struct{}{})
+	event, err := protocol.NewEvent(protocol.EventHealthProbe, "recovery", "pending-event", struct{}{})
 	if err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
 	if err := events.Publish(ctx, cfg, event); err != nil { seed.Close(); _ = memory.Close(); t.Fatal(err) }
 	seed.Close()
