@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -10,14 +9,15 @@ import (
 
 // Read both the complete counters and the bounded details in one snapshot.
 // This is a query only; no retry or acknowledgment is triggered.
-func (s *Store) checkDeliveryFailures(ctx context.Context) (protocol.DeliveryFailuresCheckOutput, error) {
+func (s *readStore) checkDeliveryFailures(ctx context.Context) (protocol.DeliveryFailuresCheckOutput, error) {
+	return withReadTransaction(ctx, s, func(reader *readStore) (protocol.DeliveryFailuresCheckOutput, error) {
+		return reader.readDeliveryFailures(ctx)
+	})
+}
+
+func (s *readStore) readDeliveryFailures(ctx context.Context) (protocol.DeliveryFailuresCheckOutput, error) {
 	var output protocol.DeliveryFailuresCheckOutput
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return output, err
-	}
-	defer tx.Rollback()
-	q := s.q.WithTx(tx)
+	q := s.q
 	counts, err := q.CountDeliveryFailuresByClass(ctx)
 	if err != nil {
 		return output, err

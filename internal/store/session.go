@@ -28,10 +28,17 @@ func (s *Store) ResolveMCPInstanceSession(ctx context.Context, project, director
 	}
 
 	var sessionID string
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
+		owner, err := projectOwner(ctx, q, project)
+		if err != nil {
+			return err
+		}
+		if err := requireActiveExecutionProject(ctx, q, project); err != nil {
+			return err
+		}
 		id, err := q.GetOpenSessionByMCPInstance(ctx, dbgen.GetOpenSessionByMCPInstanceParams{
-			Project: project, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
+			Project: owner, McpInstanceID: sql.NullString{String: instanceID, Valid: true},
 		})
 		if err == nil {
 			sessionID = id
@@ -44,7 +51,7 @@ func (s *Store) ResolveMCPInstanceSession(ctx context.Context, project, director
 			return err
 		}
 
-		sessionID, err = insertMCPInstanceSession(ctx, q, project, directory, instanceID, mcpPID)
+		sessionID, err = insertMCPInstanceSession(ctx, q, owner, directory, instanceID, mcpPID)
 		return err
 	})
 	if err != nil {
@@ -72,8 +79,8 @@ func insertMCPInstanceSession(ctx context.Context, q *dbgen.Queries, project, di
 // cannot be reopened or replaced by this operation.
 func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity agents.Identity, directory, instanceID string, pid int) (string, error) {
 	var sessionID string
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
 			return err
 		}
@@ -96,7 +103,7 @@ func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity agents.
 			}
 			// This is an explicit new transport lifetime, not a guessed
 			// execution identity. Preserve the prior closed session.
-			id, err = insertMCPInstanceSession(ctx, q, identity.Project, directory, instanceID, pid)
+			id, err = insertMCPInstanceSession(ctx, q, session.Project, directory, instanceID, pid)
 			if err != nil {
 				return err
 			}
@@ -129,8 +136,8 @@ func (s *Store) CloseMCPInstanceSessions(ctx context.Context, instanceID string)
 	if strings.TrimSpace(instanceID) == "" {
 		return fmt.Errorf("MCP instance id must not be empty")
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).CloseMCPInstanceSessions(ctx, sql.NullString{String: instanceID, Valid: true})
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		return tx.writeQueries().CloseMCPInstanceSessions(ctx, sql.NullString{String: instanceID, Valid: true})
 	})
 }
 
@@ -158,8 +165,8 @@ func (s *Store) CloseOrphanedMCPSessions(ctx context.Context, alive func(pid int
 }
 
 func (s *Store) EndSession(ctx context.Context, id string, summary string) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		if _, err := q.GetSessionPayload(ctx, id); err == sql.ErrNoRows {
 			return nil
 		} else if err != nil {
@@ -174,7 +181,7 @@ func (s *Store) EndSession(ctx context.Context, id string, summary string) error
 	})
 }
 
-func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
+func (s *readStore) GetSession(ctx context.Context, id string) (*Session, error) {
 	row, err := s.q.GetSession(ctx, id)
 	if err != nil {
 		return nil, err
@@ -197,26 +204,26 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 }
 
 // ObsCount returns the number of non-deleted observations for a given session.
-func (s *Store) ObsCount(ctx context.Context, sessionID string) (int, error) {
+func (s *readStore) ObsCount(ctx context.Context, sessionID string) (int, error) {
 	count, err := s.q.CountSessionObservations(ctx, sessionID)
 	return int(count), err
 }
 
 // ObsCountForSession counts all non-deleted observations saved for the session's
 // project on or after the session started.
-func (s *Store) ObsCountForSession(ctx context.Context, sessionID string) (int, error) {
+func (s *readStore) ObsCountForSession(ctx context.Context, sessionID string) (int, error) {
 	count, err := s.q.CountObservationsForSessionProject(ctx, sessionID)
 	return int(count), err
 }
 
-func (s *Store) RecentSessions(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
+func (s *readStore) RecentSessions(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
 	if limit <= 0 {
 		limit = 5
 	}
 	return s.listSessions(ctx, project, limit)
 }
 
-func (s *Store) listSessions(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
+func (s *readStore) listSessions(ctx context.Context, project string, limit int) ([]SessionSummary, error) {
 	rows, err := s.q.ListSessions(ctx, dbgen.ListSessionsParams{
 		Project: project, ResultLimit: int64(limit),
 	})
@@ -239,7 +246,7 @@ func (s *Store) listSessions(ctx context.Context, project string, limit int) ([]
 	return results, nil
 }
 
-func (s *Store) SessionObservations(ctx context.Context, sessionID string, limit int) ([]Observation, error) {
+func (s *readStore) SessionObservations(ctx context.Context, sessionID string, limit int) ([]Observation, error) {
 	if limit <= 0 {
 		limit = 200
 	}
@@ -265,7 +272,7 @@ func (s *Store) SessionObservations(ctx context.Context, sessionID string, limit
 	return results, nil
 }
 
-func (s *Store) Stats(ctx context.Context) (*Stats, error) {
+func (s *readStore) Stats(ctx context.Context) (*Stats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -294,7 +301,7 @@ func (s *Store) Stats(ctx context.Context) (*Stats, error) {
 }
 
 // FormatContext formats memory for agent consumption using explicit context options.
-func (s *Store) FormatContext(ctx context.Context, project, scope string, opts ContextOptions) (string, error) {
+func (s *readStore) FormatContext(ctx context.Context, project, scope string, opts ContextOptions) (string, error) {
 	sessions, err := s.RecentSessions(ctx, project, 5)
 	if err != nil {
 		return "", err
@@ -354,7 +361,7 @@ func (s *Store) FormatContext(ctx context.Context, project, scope string, opts C
 	return b.String(), nil
 }
 
-func (s *Store) createSessionTx(ctx context.Context, tx *sql.Tx, id, project, directory string, provenance ProvenanceInput) error {
+func (s *Store) createSessionTx(ctx context.Context, tx WriteTransaction, id, project, directory string, provenance ProvenanceInput) error {
 	if strings.TrimSpace(project) == "" {
 		return fmt.Errorf("project id must not be empty")
 	}
@@ -364,18 +371,22 @@ func (s *Store) createSessionTx(ctx context.Context, tx *sql.Tx, id, project, di
 	if err := s.ensureProjectTx(ctx, tx, project); err != nil {
 		return err
 	}
+	owner, err := projectOwner(ctx, tx.writeQueries(), project)
+	if err != nil {
+		return err
+	}
 	provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenance)
 	if err != nil {
 		return err
 	}
-	return s.q.WithTx(tx).InsertSession(ctx, dbgen.InsertSessionParams{
-		ID: id, Project: project, Directory: directory, ProvenanceID: provenanceID,
+	return tx.writeQueries().InsertSession(ctx, dbgen.InsertSessionParams{
+		ID: id, Project: owner, Directory: directory, ProvenanceID: provenanceID,
 	})
 }
 
 func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Identity, directory string) (string, error) {
 	var sessionID string
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		var err error
 		sessionID, err = s.ensureExecutionSessionTx(ctx, tx, identity, directory, false)
 		return err
@@ -385,8 +396,8 @@ func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Iden
 
 // A delayed start fact may confirm a historical session, but a live session
 // resolution must reject closed sessions. Neither operation reopens a session.
-func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx *sql.Tx, identity agents.Identity, directory string, historical bool) (string, error) {
-	q := s.q.WithTx(tx)
+func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx WriteTransaction, identity agents.Identity, directory string, historical bool) (string, error) {
+	q := tx.writeQueries()
 	if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
 		return "", err
 	}
@@ -409,8 +420,12 @@ func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx *sql.Tx, identi
 		return "", err
 	}
 
+	owner, err := projectOwner(ctx, q, identity.Project)
+	if err != nil {
+		return "", err
+	}
 	id := canonicalExecutionSessionID(identity.Execution)
-	endedAt, err := q.GetExecutionSessionEndedAt(ctx, dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: identity.Project})
+	endedAt, err := q.GetExecutionSessionEndedAt(ctx, dbgen.GetExecutionSessionEndedAtParams{ID: id, Project: owner})
 	if err == sql.ErrNoRows {
 		if err := s.createSessionTx(ctx, tx, id, identity.Project, directory, ProvenanceInput{}); err != nil {
 			return "", err

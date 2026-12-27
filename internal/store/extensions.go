@@ -18,8 +18,8 @@ func (s *Store) InstallExtensionSchemas(ctx context.Context, schemas []protocol.
 	if len(schemas) == 0 {
 		return nil
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		pending, err := pendingExtensionSchemas(ctx, q, schemas)
 		if err != nil {
 			return err
@@ -43,7 +43,7 @@ func extensionConflict(message string)error{
 	return &protocol.Error{Code:protocol.CodeConflict,Message:message}
 }
 
-func listExtensionSchemas(ctx context.Context,q *dbgen.Queries)([]protocol.ExtensionSchema,error){
+func listExtensionSchemas(ctx context.Context,q readQueries)([]protocol.ExtensionSchema,error){
 	rows,err:=q.ListExtensionSchemas(ctx)
 	if err!=nil { return nil,err }
 	result:=make([]protocol.ExtensionSchema,0,len(rows))
@@ -57,7 +57,7 @@ func listExtensionSchemas(ctx context.Context,q *dbgen.Queries)([]protocol.Exten
 	return result,nil
 }
 
-func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,version int64)(protocol.ExtensionSchema,error){
+func getExtensionSchema(ctx context.Context,q readQueries,namespace string,version int64)(protocol.ExtensionSchema,error){
 	var schema protocol.ExtensionSchema
 	raw,err:=q.GetExtensionSchema(ctx,dbgen.GetExtensionSchemaParams{Namespace:namespace,Version:version})
 	if err!=nil { return schema,err }
@@ -69,14 +69,14 @@ func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,ve
 
 // ValidateExtensionSchemas checks startup compatibility without installing
 // anything. The installation transaction repeats this check before writing.
-func (s *Store) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
+func (s *readStore) ValidateExtensionSchemas(ctx context.Context, schemas []protocol.ExtensionSchema) error {
 	_, err := pendingExtensionSchemas(ctx, s.q, schemas)
 	return err
 }
 
 // pendingExtensionSchemas validates the complete candidate against immutable
 // registered definitions and earlier versions in the same candidate. It never writes.
-func pendingExtensionSchemas(ctx context.Context, q *dbgen.Queries, schemas []protocol.ExtensionSchema) ([]protocol.ExtensionSchema, error) {
+func pendingExtensionSchemas(ctx context.Context, q readQueries, schemas []protocol.ExtensionSchema) ([]protocol.ExtensionSchema, error) {
 	if len(schemas) == 0 {
 		return nil, nil
 	}
@@ -135,11 +135,13 @@ func extensionRegistrationRequired(schema protocol.ExtensionSchema, all []protoc
 // References are stored by the native observation sync identity. The
 // project is derived from the source observation's current session, so
 // project identity migration does not leave embedded stale project URIs.
-func storedExtensionValue(ctx context.Context,q *dbgen.Queries,project string,field protocol.ExtensionField,raw json.RawMessage,archive bool)(string,error){
+func storedExtensionValue(ctx context.Context,q readQueries,project string,field protocol.ExtensionField,raw json.RawMessage,archive bool)(string,error){
 	if field.Kind!=protocol.FieldReference { return string(raw),nil }
 	var ref protocol.ResourceRef
 	if err:=json.Unmarshal(raw,&ref);err!=nil { return "",err }
-	if ref.ProjectID!=project {
+	owner, err := projectOwner(ctx, q, ref.ProjectID)
+	if err != nil { return "", err }
+	if owner!=project {
 		return "",&protocol.Error{Code:protocol.CodeProjectMismatch,Message:"extension references must belong to the same project"}
 	}
 	if archive {
@@ -157,7 +159,7 @@ func storedExtensionValue(ctx context.Context,q *dbgen.Queries,project string,fi
 	return string(encoded),err
 }
 
-func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string,extensions protocol.Extensions,archive bool)error{
+func prepareExtensionFields(ctx context.Context,q readQueries,id int64,project string,extensions protocol.Extensions,archive bool)([]dbgen.InsertObservationExtensionFieldParams,error){
 	var fields []dbgen.InsertObservationExtensionFieldParams
 	namespaces:=make([]string,0,len(extensions))
 	for name:=range extensions { namespaces=append(namespaces,name) }
@@ -165,21 +167,21 @@ func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project str
 	for _,namespace:=range namespaces {
 		extension:=extensions[namespace]
 		schema,err:=getExtensionSchema(ctx,q,namespace,extension.Version)
-		if err==sql.ErrNoRows { return &protocol.Error{Code:protocol.CodeInvalidRequest,Message:"extension schema is not registered"} }
-		if err!=nil { return err }
+		if err==sql.ErrNoRows { return nil,&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"extension schema is not registered"} }
+		if err!=nil { return nil,err }
 		normalized,err:=schema.Normalize(extension)
-		if err!=nil { return err }
+		if err!=nil { return nil,err }
 		names:=make([]string,0,len(normalized.Fields))
 		for name:=range normalized.Fields { names=append(names,name) }
 		sort.Strings(names)
 		for _,name:=range names {
 			field:=schema.Fields[name]
 			value,err:=storedExtensionValue(ctx,q,project,field,normalized.Fields[name],archive)
-			if err!=nil { return err }
+			if err!=nil { return nil,err }
 			if field.Unique {
 				owner,err:=q.FindUniqueExtensionField(ctx,dbgen.FindUniqueExtensionFieldParams{Namespace:namespace,FieldName:name,FieldValue:value})
-				if err!=nil&&err!=sql.ErrNoRows { return err }
-				if err==nil&&owner!=id { return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "extension field value is already assigned: "+namespace+"."+name} }
+				if err!=nil&&err!=sql.ErrNoRows { return nil,err }
+				if err==nil&&owner!=id { return nil,&protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "extension field value is already assigned: "+namespace+"."+name} }
 			}
 			fields=append(fields,dbgen.InsertObservationExtensionFieldParams{
 				ObservationID:id,Namespace:namespace,Version:extension.Version,FieldName:name,FieldValue:value,
@@ -187,6 +189,12 @@ func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project str
 			})
 		}
 	}
+	return fields,nil
+}
+
+func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string,extensions protocol.Extensions,archive bool)error{
+	fields,err:=prepareExtensionFields(ctx,q,id,project,extensions,archive)
+	if err!=nil { return err }
 	if err:=q.DeleteObservationExtensionFields(ctx,id);err!=nil { return err }
 	for _,field:=range fields {
 		if err:=q.InsertObservationExtensionField(ctx,field);err!=nil { return err }
@@ -194,7 +202,7 @@ func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project str
 	return nil
 }
 
-func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string)(protocol.Extensions,error){
+func readExtensions(ctx context.Context,q readQueries,id int64,project string)(protocol.Extensions,error){
 	rows,err:=q.ListObservationExtensionFields(ctx,id)
 	if err!=nil||len(rows)==0 { return nil,err }
 	result:=make(protocol.Extensions)
@@ -242,7 +250,7 @@ type storedExtensionFilter struct {
 	Comparisons []int `json:"comparisons"`
 }
 
-func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptions) (string, error) {
+func extensionFilterJSON(ctx context.Context, q readQueries, opts SearchOptions) (string, error) {
 	filters := make([]storedExtensionFilter, 0, len(opts.ExtensionFilters))
 	if len(opts.ExtensionFilters) != 0 {
 		schemas, err := listExtensionSchemas(ctx, q)
@@ -265,7 +273,7 @@ func extensionFilterJSON(ctx context.Context, q *dbgen.Queries, opts SearchOptio
 	return string(data), err
 }
 
-func normalizeStoredExtensionFilter(ctx context.Context, q *dbgen.Queries, project string, filter protocol.ExtensionFilter, versions []int64, field protocol.ExtensionField) (storedExtensionFilter, error) {
+func normalizeStoredExtensionFilter(ctx context.Context, q readQueries, project string, filter protocol.ExtensionFilter, versions []int64, field protocol.ExtensionField) (storedExtensionFilter, error) {
 	out := storedExtensionFilter{
 		Namespace: filter.Namespace, Versions: versions, Field: filter.Field, Kind: field.Kind,
 		Values: make([]string, 0), Comparisons: make([]int, 0),

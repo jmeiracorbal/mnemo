@@ -22,6 +22,10 @@ func (c *Client) ListProjects(ctx context.Context) ([]protocol.ProjectSummary, e
 	return output.Projects, err
 }
 
+func (c *Client) CheckProjectOwnership(ctx context.Context, input protocol.ProjectOwnershipCheckInput) error {
+	return c.invoke(ctx, protocol.OperationProjectOwnershipCheck, "", input, nil)
+}
+
 func (c *Client) PlanProjectMerge(ctx context.Context, input protocol.ProjectPairInput) (protocol.ProjectMergePlan, error) {
 	var output protocol.ProjectMergePlan
 	err := c.invoke(ctx, protocol.OperationProjectMergePlan, "", input, &output)

@@ -64,6 +64,13 @@ CREATE TABLE projects (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE project_consolidations (
+    source_id TEXT NOT NULL PRIMARY KEY REFERENCES projects(id),
+    owner_id TEXT NOT NULL REFERENCES projects(id) CHECK (source_id != owner_id)
+);
+
+CREATE INDEX idx_project_consolidations_owner ON project_consolidations(owner_id);
+
 CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     project TEXT NOT NULL REFERENCES projects(id),

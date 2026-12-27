@@ -55,6 +55,7 @@ const (
 	OperationMemoryConsolidationPlan Operation = "memory.consolidation.plan"
 	OperationMemoryConsolidate Operation = "memory.consolidate"
 	OperationProjectList Operation = "project.list"
+	OperationProjectOwnershipCheck Operation = "project.ownership.check"
 	OperationProjectMergePlan Operation = "project.merge.plan"
 	OperationProjectMerge Operation = "project.merge"
 	OperationProjectRenamePlan Operation = "project.rename.plan"
@@ -100,6 +101,7 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationMemoryConsolidationPlan, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationMemoryConsolidate, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationProjectList, Kind: KindQuery, RequiresPayload: false},
+	{Name: OperationProjectOwnershipCheck, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationProjectMergePlan, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationProjectMerge, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationProjectRenamePlan, Kind: KindQuery, RequiresPayload: true},

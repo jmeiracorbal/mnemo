@@ -22,6 +22,6 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 
 `mnemo memories list` opens interactive structured filtering when run without arguments in a terminal. Flags also support deterministic enumeration and pagination. See [Observation extensions](Observation-Extensions) for examples.
 
-Administrative project and topic merges accept a dry-run plan and explicit `--yes` for execution. Use the canonical project and observation identities. Offline database maintenance is guarded; see [Storage and migrations](Storage-and-Migrations).
+Administrative project and topic merges accept a dry-run plan and explicit `--yes` for execution. Use the canonical project and observation identities. Consolidation preserves original namespace references and active execution identities. It rejects ownership conflicts rather than merging ambiguous sessions or topic keys; see [Project isolation](Project-Isolation). Offline database maintenance is guarded; see [Storage and migrations](Storage-and-Migrations).
 
 The project ID command reads the canonical `.mnemo` marker without contacting the controller. It requires an existing absolute workspace directory and exits with status 3 if the project is not initialized. Invalid workspaces and malformed markers are errors; it never derives an ID from the directory.

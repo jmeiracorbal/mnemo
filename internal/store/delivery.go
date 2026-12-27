@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,8 +74,8 @@ func (s *Store) applyDelivery(ctx context.Context, meta deliveryMetadata, apply 
 	}
 	var result json.RawMessage
 	var retry error
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		claimed, err := q.ClaimDeliveryFailure(ctx, dbgen.ClaimDeliveryFailureParams{
 			Kind: string(meta.kind), DeliveryID: meta.id, Fingerprint: meta.fingerprint,
 			Operation: meta.operation, ProjectID: meta.project, ExecutionKey: meta.execution,
@@ -101,19 +100,13 @@ func (s *Store) applyDelivery(ctx context.Context, meta deliveryMetadata, apply 
 			return fmt.Errorf("unexpected durable delivery reservation count: %d", claimed)
 		}
 
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT mnemo_delivery"); err != nil {
+		var computed json.RawMessage
+		failure, err := tx.withSavepoint(ctx, deliverySavepoint, func() error {
+			var err error
+			computed, err = apply(s.transactionStore(tx))
 			return err
-		}
-		transactional := *s
-		transactional.activeTx = tx
-		transactional.q = q
-		computed, failure := apply(&transactional)
-		if failure != nil {
-			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT mnemo_delivery"); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT mnemo_delivery"); err != nil {
+		})
+		if err != nil {
 			return err
 		}
 

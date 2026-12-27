@@ -17,7 +17,7 @@ func canonicalExecutionSessionID(executionKey string) string {
 	return "execution-" + executionKey
 }
 
-func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol.ExecutionBindingProblem, error) {
+func executionBindingProblems(ctx context.Context, q readQueries) ([]protocol.ExecutionBindingProblem, error) {
 	rows, err := q.ListInvalidExecutionBindings(ctx)
 	if err != nil {
 		return nil, err
@@ -28,6 +28,10 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 			ProjectID: row.Project, ExecutionKey: row.ExecutionKey, SessionID: row.SessionID,
 			IntegrationTargets: []string{}, OrphanTags: []string{},
 		}
+		owner, err := projectOwner(ctx, q, row.Project)
+		if err != nil {
+			return nil, err
+		}
 		source, err := q.GetSessionPayload(ctx, row.SessionID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -35,7 +39,7 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 		// Never infer ownership of a foreign session from an invalid binding.
 		// The plan identifies each affected live child, not only its count.
 		var observationIDs, promptIDs []int64
-		if err == nil && source.Project == row.Project && source.IsDeleted != 0 {
+		if err == nil && source.Project == owner && source.IsDeleted != 0 {
 			problem.OrphanSession = true
 			observationIDs, err = q.ListOrphanObservationIDs(ctx, row.SessionID)
 			if err != nil {
@@ -53,7 +57,7 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 			}
 		}
 		candidate := canonicalExecutionSessionID(row.ExecutionKey)
-		_, err = q.GetProjectByID(ctx, row.Project)
+		_, err = q.GetProjectByID(ctx, owner)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			problem.Reason = "project_inactive"
@@ -61,7 +65,7 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 			return nil, err
 		default:
 			problem.IntegrationTargets, err = q.ListIntegrationSessions(ctx, dbgen.ListIntegrationSessionsParams{
-				Project: row.Project, CanonicalID: candidate,
+				Project: owner, CanonicalID: candidate,
 			})
 			if err != nil {
 				return nil, err
@@ -88,14 +92,11 @@ func executionBindingProblems(ctx context.Context, q *dbgen.Queries) ([]protocol
 	return problems, nil
 }
 
-func (s *Store) checkExecutionBindings(ctx context.Context) (protocol.ExecutionBindingsCheckOutput, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return protocol.ExecutionBindingsCheckOutput{}, err
-	}
-	defer tx.Rollback()
-	problems, err := executionBindingProblems(ctx, s.q.WithTx(tx))
-	return protocol.ExecutionBindingsCheckOutput{Problems: problems}, err
+func (s *readStore) checkExecutionBindings(ctx context.Context) (protocol.ExecutionBindingsCheckOutput, error) {
+	return withReadTransaction(ctx, s, func(reader *readStore) (protocol.ExecutionBindingsCheckOutput, error) {
+		problems, err := executionBindingProblems(ctx, reader.q)
+		return protocol.ExecutionBindingsCheckOutput{Problems: problems}, err
+	})
 }
 
 // Resolve only the association's proven orphaned children. The source session
@@ -140,8 +141,8 @@ func resolveOrphanChildren(ctx context.Context, q *dbgen.Queries, problem protoc
 // transaction. No stale diagnostic can authorize deleting or reassigning data.
 func (s *Store) repairExecutionBindings(ctx context.Context, input protocol.ExecutionBindingsRepairInput) (protocol.ExecutionBindingsRepairOutput, error) {
 	var result protocol.ExecutionBindingsRepairOutput
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		problems, err := executionBindingProblems(ctx, q)
 		if err != nil {
 			return err
@@ -230,7 +231,7 @@ func (s *Store) repairExecutionBindings(ctx context.Context, input protocol.Exec
 	return result, err
 }
 
-func requireActiveExecution(ctx context.Context, q *dbgen.Queries, project, executionKey string) error {
+func requireActiveExecution(ctx context.Context, q readQueries, project, executionKey string) error {
 	retired, err := q.ExecutionRetired(ctx, dbgen.ExecutionRetiredParams{Project: project, ExecutionKey: executionKey})
 	if err != nil {
 		return err
@@ -241,7 +242,7 @@ func requireActiveExecution(ctx context.Context, q *dbgen.Queries, project, exec
 	return requireActiveExecutionProject(ctx, q, project)
 }
 
-func requireActiveExecutionProject(ctx context.Context, q *dbgen.Queries, project string) error {
+func requireActiveExecutionProject(ctx context.Context, q readQueries, project string) error {
 	inactive, err := q.ExecutionProjectInactive(ctx, project)
 	if err != nil {
 		return err

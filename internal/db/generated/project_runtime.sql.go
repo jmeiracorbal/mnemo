@@ -48,15 +48,88 @@ func (q *Queries) CountSessionProjectRows(ctx context.Context, projectName strin
 	return count, err
 }
 
-const projectExists = `-- name: ProjectExists :one
+const getProjectOwner = `-- name: GetProjectOwner :one
+SELECT owner_id FROM project_consolidations WHERE source_id = ?
+`
+
+func (q *Queries) GetProjectOwner(ctx context.Context, sourceID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getProjectOwner, sourceID)
+	var owner_id string
+	err := row.Scan(&owner_id)
+	return owner_id, err
+}
+
+const insertProjectConsolidation = `-- name: InsertProjectConsolidation :exec
+INSERT INTO project_consolidations (source_id, owner_id) VALUES (?, ?)
+`
+
+type InsertProjectConsolidationParams struct {
+	SourceID string `json:"source_id"`
+	OwnerID  string `json:"owner_id"`
+}
+
+func (q *Queries) InsertProjectConsolidation(ctx context.Context, arg InsertProjectConsolidationParams) error {
+	_, err := q.db.ExecContext(ctx, insertProjectConsolidation, arg.SourceID, arg.OwnerID)
+	return err
+}
+
+const moveProjectConsolidations = `-- name: MoveProjectConsolidations :exec
+UPDATE project_consolidations SET owner_id = ?1 WHERE owner_id = ?2
+`
+
+type MoveProjectConsolidationsParams struct {
+	Destination string `json:"destination"`
+	Source      string `json:"source"`
+}
+
+func (q *Queries) MoveProjectConsolidations(ctx context.Context, arg MoveProjectConsolidationsParams) error {
+	_, err := q.db.ExecContext(ctx, moveProjectConsolidations, arg.Destination, arg.Source)
+	return err
+}
+
+const projectConsolidationSessionConflict = `-- name: ProjectConsolidationSessionConflict :one
 SELECT EXISTS(
-  SELECT 1 FROM projects pr WHERE pr.id = ?1 AND pr.is_deleted = 0
-  UNION SELECT 1 FROM sessions s WHERE s.project = ?1 AND s.is_deleted = 0
+    SELECT 1 FROM sessions s
+    WHERE (s.project = ?1 OR s.project = ?2)
+      AND s.is_deleted = 0 AND s.ended_at IS NULL
+      AND s.mcp_instance_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM execution_sessions e WHERE e.session_id = s.id)
+    GROUP BY s.mcp_instance_id
+    HAVING COUNT(DISTINCT s.project) > 1
 )
 `
 
-func (q *Queries) ProjectExists(ctx context.Context, projectName string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, projectExists, projectName)
+type ProjectConsolidationSessionConflictParams struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+}
+
+func (q *Queries) ProjectConsolidationSessionConflict(ctx context.Context, arg ProjectConsolidationSessionConflictParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, projectConsolidationSessionConflict, arg.Source, arg.Destination)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const projectConsolidationTopicConflict = `-- name: ProjectConsolidationTopicConflict :one
+SELECT EXISTS(
+    SELECT 1 FROM observations o
+    JOIN sessions s ON s.id = o.session_id
+    WHERE (s.project = ?1 OR s.project = ?2)
+      AND o.is_deleted = 0
+      AND o.topic_key IS NOT NULL AND o.topic_key != ''
+    GROUP BY o.topic_key, o.scope
+    HAVING COUNT(DISTINCT s.project) > 1
+)
+`
+
+type ProjectConsolidationTopicConflictParams struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+}
+
+func (q *Queries) ProjectConsolidationTopicConflict(ctx context.Context, arg ProjectConsolidationTopicConflictParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, projectConsolidationTopicConflict, arg.Source, arg.Destination)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

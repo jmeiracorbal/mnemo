@@ -28,6 +28,7 @@ type MemoryBackend interface {
 	Timeline(context.Context, protocol.ObservationTimelineInput) (protocol.ObservationTimelineOutput, error)
 	Get(context.Context, protocol.ResourceRef) (protocol.Observation, error)
 	Limits(context.Context) (protocol.LimitsOutput, error)
+	CheckProjectOwnership(context.Context, protocol.ProjectOwnershipCheckInput) error
 }
 
 var _ MemoryBackend = (*client.Client)(nil)

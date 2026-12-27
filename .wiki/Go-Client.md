@@ -35,4 +35,6 @@ func Search(ctx context.Context, dataDir, projectID, query string) ([]protocol.O
 
 For mutations, supply a stable logical request ID and retain it with the original input when retrying after an uncertain result. Use typed resource references and typed errors rather than internal integer IDs or NATS subjects. Check `Health` before diagnosing controller availability. `CheckDeliveryFailures` is an installation-wide read-only query for recorded durable rejection and pending-failure metadata, not a broker queue API or proof of a particular mutation's completion.
 
+Use `CheckProjectOwnership` with the validated workspace and reference project IDs when comparing scopes after project consolidation. It delegates equivalence to the controller; existing `Create`, `Get`, `Update` and `Delete` signatures and logical request IDs are unchanged.
+
 See the [client API](https://github.com/jmeiracorbal/mnemo/blob/main/client/client.go) and [Public protocol](Public-Protocol). For typed extensions, exact content and conditional updates, see [Observation extensions](Observation-Extensions).

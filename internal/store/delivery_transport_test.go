@@ -123,6 +123,26 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 		t.Fatal("upgrade preflight acknowledged a pending dependency")
 	}
 
+	// Explicitly register both projects before applying a durable merge.
+	// The pending delivery was rolled back and cannot itself register the source.
+	for _, project := range []string{"project", "destination"} {
+		if err := memory.EnsureProject(ctx, project, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request, err := protocol.NewRequest(protocol.OperationProjectMerge, "merge-pending-project", protocol.ProjectPairInput{From: "project", To: "destination"})
+	if err != nil { t.Fatal(err) }
+	payload, err := json.Marshal(request)
+	if err != nil { t.Fatal(err) }
+	command, err := json.Marshal(events.Command{ID: "merge-pending-delivery", Payload: payload})
+	if err != nil { t.Fatal(err) }
+	_, mergeSequence := publish("mnemo.commands", "merge-pending-delivery", command)
+	wait(func() bool { return acked("MNEMO_COMMANDS", "mnemo-controller-commands", mergeSequence) })
+	owner, err := memory.q.GetProjectOwner(ctx, "project")
+	if err != nil || owner != "destination" {
+		t.Fatalf("durable consolidation did not commit: %q (%v)", owner, err)
+	}
+
 	start, err := protocol.NewEvent(protocol.EventExecutionStarted, "project", "execution", map[string]string{"directory": t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +160,9 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 	rows, err := memory.SessionObservations(ctx, canonicalExecutionSessionID("execution"), 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("read recovered observation: %d (%v)", len(rows), err)
+	}
+	if rows[0].Project == nil || *rows[0].Project != "destination" {
+		t.Fatalf("recovered event has incorrect owner: %+v", rows[0])
 	}
 	if strings.Contains(rows[0].Content, "BROKER_SECRET") || !strings.Contains(rows[0].Content, "[REDACTED]") ||
 		rows[0].Provenance == nil || rows[0].Provenance.SourceKindID != SourceDurableEvent {

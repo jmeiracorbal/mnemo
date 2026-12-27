@@ -11,6 +11,41 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
+// projectOwner resolves the authoritative consolidation relation. A project
+// that has never been consolidated owns its own namespace, including a new
+// identity that has not yet been registered. Only an explicit relation
+// authorizes ownership of a different project's resources.
+func projectOwner(ctx context.Context, q readQueries, project string) (string, error) {
+	owner, err := q.GetProjectOwner(ctx, project)
+	if err == sql.ErrNoRows {
+		return project, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return owner, nil
+}
+
+func (s *readStore) checkProjectOwnership(ctx context.Context, input protocol.ProjectOwnershipCheckInput) error {
+	if err := input.Validate(); err != nil {
+		return err
+	}
+	// The protocol query runs inside the controller's read snapshot.
+	q := s.q
+	owner, err := projectOwner(ctx, q, input.ProjectID)
+	if err != nil {
+		return err
+	}
+	referenceOwner, err := projectOwner(ctx, q, input.ReferenceProjectID)
+	if err != nil {
+		return err
+	}
+	if owner != referenceOwner {
+		return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "observation reference does not belong to the validated project"}
+	}
+	return requireActiveExecutionProject(ctx, q, owner)
+}
+
 func (s *Store) EnsureProject(ctx context.Context, id, name string) error {
 	id = strings.TrimSpace(id)
 	name = strings.TrimSpace(name)
@@ -20,20 +55,28 @@ func (s *Store) EnsureProject(ctx context.Context, id, name string) error {
 	if name == "" {
 		name = id
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: name})
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
+		if err := q.EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: name}); err != nil {
+			return err
+		}
+		return requireActiveExecutionProject(ctx, q, id)
 	})
 }
 
-func (s *Store) ensureProjectTx(ctx context.Context, tx *sql.Tx, id string) error {
+func (s *Store) ensureProjectTx(ctx context.Context, tx WriteTransaction, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil
 	}
-	return s.q.WithTx(tx).EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: id})
+	q := tx.writeQueries()
+	if err := q.EnsureProject(ctx, dbgen.EnsureProjectParams{ID: id, Name: id}); err != nil {
+		return err
+	}
+	return requireActiveExecutionProject(ctx, q, id)
 }
 
-func (s *Store) GetProjectByID(ctx context.Context, id string) (*Project, error) {
+func (s *readStore) GetProjectByID(ctx context.Context, id string) (*Project, error) {
 	p, err := s.q.GetProjectByID(ctx, id)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -43,7 +86,7 @@ func (s *Store) GetProjectByID(ctx context.Context, id string) (*Project, error)
 	return &Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt}, nil
 }
 
-func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
+func (s *readStore) ListProjects(ctx context.Context) ([]Project, error) {
 	rows, err := s.q.ListProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -55,7 +98,7 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 	return projects, nil
 }
 
-func (s *Store) ListProjectSummaries(ctx context.Context) ([]ProjectSummary, error) {
+func (s *readStore) ListProjectSummaries(ctx context.Context) ([]ProjectSummary, error) {
 	rows, err := s.q.ListProjectSummaries(ctx)
 	if err != nil {
 		return nil, err
@@ -76,7 +119,7 @@ func (s *Store) ListProjectSummaries(ctx context.Context) ([]ProjectSummary, err
 	return projects, nil
 }
 
-func (s *Store) BuildProjectMergePlan(ctx context.Context, from, to string) (*ProjectMergePlan, error) {
+func (s *readStore) BuildProjectMergePlan(ctx context.Context, from, to string) (*ProjectMergePlan, error) {
 	from = strings.TrimSpace(from)
 	to = strings.TrimSpace(to)
 	if from == "" {
@@ -137,36 +180,66 @@ func (s *Store) BuildProjectMergePlan(ctx context.Context, from, to string) (*Pr
 	}, nil
 }
 
-func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMergeResult, error) {
-	plan, err := s.BuildProjectMergePlan(ctx, from, to)
+// consolidateProjectsTx is the single ownership transition shared by explicit
+// consolidation and legacy identity migration. The execution namespace and
+// historical delivery ledgers are immutable; sessions carry current ownership.
+func consolidateProjectsTx(ctx context.Context, q *dbgen.Queries, from, to string) (int64, bool, error) {
+	sessionConflict, err := q.ProjectConsolidationSessionConflict(ctx, dbgen.ProjectConsolidationSessionConflictParams{Source: from, Destination: to})
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
-
-	result := &ProjectMergeResult{
-		Plan:   *plan,
-		Merged: true,
+	topicConflict, err := q.ProjectConsolidationTopicConflict(ctx, dbgen.ProjectConsolidationTopicConflictParams{Source: from, Destination: to})
+	if err != nil {
+		return 0, false, err
 	}
-
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
-		result.ObservationsUpdated = plan.Observations
-		result.PromptsUpdated = plan.Prompts
-
-		var err error
-		result.SessionsUpdated, err = q.RenameSessionProject(ctx, dbgen.RenameSessionProjectParams{
-			NewName: plan.To.ID,
-			OldName: plan.From.ID,
-		})
+	if sessionConflict || topicConflict {
+		return 0, false, &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "project consolidation would create conflicting session or topic identities"}
+	}
+	// Do not authorize a previously inconsistent execution association as
+	// part of an unrelated project consolidation.
+	invalid, err := q.ListInvalidExecutionBindings(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, binding := range invalid {
+		owner, err := projectOwner(ctx, q, binding.Project)
 		if err != nil {
-			return fmt.Errorf("merge sessions: %w", err)
+			return 0, false, err
 		}
+		if owner == from || owner == to {
+			return 0, false, &protocol.Error{Code: protocol.CodeConflict, Message: "repair invalid execution bindings before project consolidation"}
+		}
+	}
+	updated, err := q.RenameSessionProject(ctx, dbgen.RenameSessionProjectParams{NewName: to, OldName: from})
+	if err != nil {
+		return 0, false, err
+	}
+	if err := q.MoveProjectConsolidations(ctx, dbgen.MoveProjectConsolidationsParams{Destination: to, Source: from}); err != nil {
+		return 0, false, err
+	}
+	if err := q.InsertProjectConsolidation(ctx, dbgen.InsertProjectConsolidationParams{SourceID: from, OwnerID: to}); err != nil {
+		return 0, false, err
+	}
+	deleted, err := q.DeleteProjectByID(ctx, from)
+	return updated, deleted > 0, err
+}
 
-		deleted, err := q.DeleteProjectByID(ctx, plan.From.ID)
+func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMergeResult, error) {
+	var result *ProjectMergeResult
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		transactional := s.transactionStore(tx)
+		plan, err := transactional.BuildProjectMergePlan(ctx, from, to)
 		if err != nil {
-			return fmt.Errorf("merge project metadata: %w", err)
+			return err
 		}
-		result.SourceProjectDeleted = deleted > 0
+		updated, deleted, err := consolidateProjectsTx(ctx, transactional.q, plan.From.ID, plan.To.ID)
+		if err != nil {
+			return err
+		}
+		result = &ProjectMergeResult{
+			Plan: *plan, Merged: true, ObservationsUpdated: plan.Observations,
+			PromptsUpdated: plan.Prompts, SessionsUpdated: updated, SourceProjectDeleted: deleted,
+		}
 		return nil
 	})
 	if err != nil {
@@ -175,7 +248,7 @@ func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMer
 	return result, nil
 }
 
-func (s *Store) BuildProjectRenamePlan(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
+func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
 	newName = strings.TrimSpace(newName)
 	if newName == "" {
 		return nil, fmt.Errorf("project name must not be empty")
@@ -248,8 +321,8 @@ func (s *Store) RenameProject(ctx context.Context, selector ProjectRenameSelecto
 	if !plan.WillChange {
 		return result, nil
 	}
-	if err := s.withTx(ctx, func(tx *sql.Tx) error {
-		return s.q.WithTx(tx).UpsertProjectName(ctx, dbgen.UpsertProjectNameParams{
+	if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		return tx.writeQueries().UpsertProjectName(ctx, dbgen.UpsertProjectNameParams{
 			ID: plan.Project.ID, Name: plan.NewName,
 		})
 	}); err != nil {
@@ -270,48 +343,50 @@ func (s *Store) MigrateProject(ctx context.Context, oldName, newName string) (*M
 	if oldName == "" || newName == "" || oldName == newName {
 		return &MigrateResult{}, nil
 	}
-
-	exists, err := s.q.ProjectExists(ctx, oldName)
-	if err != nil {
-		return nil, fmt.Errorf("check old project: %w", err)
-	}
-	if !exists {
-		return &MigrateResult{}, nil
-	}
-
-	result := &MigrateResult{Migrated: true}
-
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		if err := s.ensureProjectTx(ctx, tx, newName); err != nil {
-			return fmt.Errorf("ensure destination project: %w", err)
+	result := &MigrateResult{}
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
+		oldOwner, err := projectOwner(ctx, q, oldName)
+		if err != nil {
+			return err
 		}
-		q := s.q.WithTx(tx)
-		var err error
+		newOwner, err := projectOwner(ctx, q, newName)
+		if err != nil {
+			return err
+		}
+		if oldOwner == newOwner {
+			return nil
+		}
+		if oldOwner != oldName {
+			return &protocol.Error{Code: protocol.CodeConflict, Message: "legacy identity already belongs to another project"}
+		}
+		_, err = q.GetProjectByID(ctx, oldName)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.ensureProjectTx(ctx, tx, newOwner); err != nil {
+			return err
+		}
 		result.ObservationsUpdated, err = q.CountObservationProjectRows(ctx, oldName)
 		if err != nil {
-			return fmt.Errorf("count observations: %w", err)
+			return err
 		}
 		result.PromptsUpdated, err = q.CountPromptProjectRows(ctx, oldName)
 		if err != nil {
-			return fmt.Errorf("count prompts: %w", err)
+			return err
 		}
-
-		result.SessionsUpdated, err = q.RenameSessionProject(ctx, dbgen.RenameSessionProjectParams{
-			NewName: newName, OldName: oldName,
-		})
+		result.SessionsUpdated, _, err = consolidateProjectsTx(ctx, q, oldName, newOwner)
 		if err != nil {
-			return fmt.Errorf("migrate sessions: %w", err)
+			return err
 		}
-
-		if _, err = q.DeleteProjectByID(ctx, oldName); err != nil {
-			return fmt.Errorf("migrate project metadata: %w", err)
-		}
-
+		result.Migrated = true
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-
 	return result, nil
 }

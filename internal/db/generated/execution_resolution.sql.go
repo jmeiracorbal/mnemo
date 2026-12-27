@@ -26,18 +26,13 @@ func (q *Queries) DeleteExecutionBinding(ctx context.Context, arg DeleteExecutio
 	return result.RowsAffected()
 }
 
-const ensureExecutionProject = `-- name: EnsureExecutionProject :exec
-INSERT INTO projects (id, name, is_deleted) VALUES (?1, ?1, 0)
-ON CONFLICT(id) DO NOTHING
-`
-
-func (q *Queries) EnsureExecutionProject(ctx context.Context, id string) error {
-	_, err := q.db.ExecContext(ctx, ensureExecutionProject, id)
-	return err
-}
-
 const executionProjectInactive = `-- name: ExecutionProjectInactive :one
-SELECT EXISTS(SELECT 1 FROM projects WHERE id = ? AND is_deleted != 0)
+SELECT EXISTS(
+    SELECT 1 FROM projects p
+    LEFT JOIN project_consolidations c ON c.source_id = p.id
+    JOIN projects owner ON owner.id = COALESCE(c.owner_id, p.id)
+    WHERE p.id = ? AND owner.is_deleted != 0
+)
 `
 
 func (q *Queries) ExecutionProjectInactive(ctx context.Context, id string) (bool, error) {

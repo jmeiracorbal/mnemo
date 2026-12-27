@@ -43,6 +43,20 @@ type ProjectListOutput struct {
 	Projects []ProjectSummary `json:"projects"`
 }
 
+// ProjectOwnershipCheckInput compares explicit namespaces without accepting
+// a path, agent identity, or a guessed association.
+type ProjectOwnershipCheckInput struct {
+	ProjectID string `json:"project_id"`
+	ReferenceProjectID string `json:"reference_project_id"`
+}
+
+func (input ProjectOwnershipCheckInput) Validate() error {
+	if !validResourceToken(input.ProjectID) || !validResourceToken(input.ReferenceProjectID) {
+		return &Error{Code: CodeInvalidRequest, Message: "two explicit project identities are required"}
+	}
+	return nil
+}
+
 type ProjectPairInput struct {
 	From string `json:"from"`
 	To string `json:"to"`

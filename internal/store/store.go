@@ -50,25 +50,33 @@ func DefaultConfig() (Config, error) {
 }
 
 // MaxObservationLength returns the configured maximum content length for observations.
-func (s *Store) MaxObservationLength() int {
+func (s *readStore) MaxObservationLength() int {
 	return s.cfg.MaxObservationLength
 }
 
 // DataDir returns the store-owned data directory. Controllers use it to keep
 // JetStream persistence beside the database without exposing database handles.
-func (s *Store) DataDir() string {
+func (s *readStore) DataDir() string {
 	return s.cfg.DataDir
 }
 
 // ─── Store ───────────────────────────────────────────────────────────────────
 
+// readStore implements the read domain using a restricted query contract.
+type readStore struct {
+	source   readTransactionSource
+	q        readQueries
+	cfg      Config
+	snapshot *readQuerySet
+}
+
 type Store struct {
+	readStore
 	db       *sql.DB
 	q        *dbgen.Queries
-	cfg      Config
 	entropy  io.Reader
 	hooks    storeHooks
-	activeTx *sql.Tx
+	activeTx WriteTransaction
 }
 
 type storeHooks struct {
@@ -135,7 +143,8 @@ func New(cfg Config) (*Store, error) {
 		}
 	}
 
-	s := &Store{db: db, q: dbgen.New(db), cfg: cfg, entropy: rand.Reader, hooks: defaultStoreHooks()}
+	q := dbgen.New(db)
+	s := &Store{readStore: readStore{source: sqliteReadSource{db: db}, q: &readQuerySet{q}, cfg: cfg}, db: db, q: q, entropy: rand.Reader, hooks: defaultStoreHooks()}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("mnemo: migration: %w", err)
@@ -165,7 +174,7 @@ func (s *Store) checkUpgradeWrites() error {
 	return nil
 }
 
-func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+func (s *Store) withWriteTransaction(ctx context.Context, fn func(tx WriteTransaction) error) (outcome error) {
 	if ctx == nil {
 		return errors.New("mnemo: transaction context is required")
 	}
@@ -185,8 +194,9 @@ func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err := fn(tx); err != nil {
+	owner, transaction := newWriteTransaction(tx, s.hooks.commit)
+	defer rollbackTransaction(owner, &outcome)
+	if err := fn(transaction); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -195,7 +205,7 @@ func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if err := s.checkUpgradeWrites(); err != nil {
 		return err
 	}
-	if err := s.hooks.commit(tx); err != nil {
+	if err := owner.commit(); err != nil {
 		return err
 	}
 	// The fence can appear while SQLite commits. Never acknowledge a write

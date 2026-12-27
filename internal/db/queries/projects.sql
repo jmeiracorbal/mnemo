@@ -1,10 +1,10 @@
 -- name: EnsureProject :exec
 INSERT INTO projects (id, name, is_deleted) VALUES (?, ?, 0)
-ON CONFLICT(id) DO UPDATE SET is_deleted = 0;
+ON CONFLICT(id) DO NOTHING;
 
 -- name: UpsertProjectName :exec
 INSERT INTO projects (id, name, is_deleted) VALUES (?, ?, 0)
-ON CONFLICT(id) DO UPDATE SET name = excluded.name, is_deleted = 0;
+ON CONFLICT(id) DO UPDATE SET name = excluded.name WHERE projects.is_deleted = 0;
 
 -- name: GetProjectByID :one
 SELECT id, name, is_deleted, created_at FROM projects WHERE id = ? AND is_deleted = 0;

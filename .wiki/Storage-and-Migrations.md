@@ -57,3 +57,11 @@ mnemo import memories.json
 
 
 Archives are explicit data transfers through Mnemo, not live database copies. A schema must be registered before importing observations that refer to it. For consistent SQLite recovery points during upgrades, see [Recovery and lifecycle](Recovery-and-Lifecycle).
+
+## Project consolidation (migration 0041)
+
+`project_consolidations` stores the explicitly authorized source namespace and current owner. The source project row is retained as a tombstone; foreign keys and historical execution/message identities remain intact. A consolidation updates session ownership, flattens existing relations and retires the source in one transaction. No existing migration is changed. Historical tombstones created before this relation existed cannot prove a destination and are not automatically mapped.
+
+The database recovery snapshot preserves consolidation relations and durable execution state. Portable memory archives remain resource exports, not full controller backups: they export current ownership and do not recreate historical execution/consolidation state in another installation.
+
+Read and write capabilities share the SQLite transaction infrastructure and generated SQL, but neither includes the lifecycle contract. Read views are restricted to query capabilities, including when nested in a command. The manager alone completes or rolls back the transaction. Fixed command and delivery savepoints are managed within that infrastructure; a savepoint-control failure aborts the enclosing transaction rather than recording a definitive domain outcome. No separate connection or persistence path is introduced for nested reads.

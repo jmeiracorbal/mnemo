@@ -401,7 +401,7 @@ func TestMissingStoredProvenanceIsNotAnAbsentSession(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	sessionID := "provenance-owner"
-	if err := s.withTx(ctx, func(tx *sql.Tx) error {
+	if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		return s.createSessionTx(ctx, tx, sessionID, "mnemo", t.TempDir(), ProvenanceInput{
 			AgentID: AgentCLI, SourceKindID: SourceCLI, ToolID: "provenance-test",
 		})

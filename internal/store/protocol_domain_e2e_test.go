@@ -46,10 +46,39 @@ func TestPublicProjectPlanningAndMerge(t *testing.T) {
 	moved := protocol.ResourceRef{ProjectID: pair.To, SyncID: from.SyncID}
 	recovered, err := api.Get(ctx, moved)
 	if err != nil || recovered.Ref != moved { t.Fatalf("memory moved to wrong project: %+v (%v)", recovered, err) }
-	_, err = api.Get(ctx, from)
+	old, err := api.Get(ctx, from)
+	if err != nil || old.Ref != from || old.SessionID != recovered.SessionID {
+		t.Fatalf("original reference lost after consolidation: %+v (%v)", old, err)
+	}
+	if err := api.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: pair.To, ReferenceProjectID: pair.From}); err != nil {
+		t.Fatal(err)
+	}
 	var coded *protocol.Error
-	if !errors.As(err, &coded) || coded.Code != protocol.CodeProjectMismatch {
-		t.Fatalf("outdated source-project reference accepted: %v", err)
+	if err := api.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: pair.To, ReferenceProjectID: "foreign"}); !errors.As(err, &coded) || coded.Code != protocol.CodeProjectMismatch {
+		t.Fatalf("foreign project authorized: %v", err)
+	}
+	page, err := api.ListObservations(ctx, protocol.ObservationListInput{ProjectID: pair.From})
+	if err != nil || page.TotalCount != 2 {
+		t.Fatalf("original namespace cannot list consolidated memory: %+v (%v)", page, err)
+	}
+	for _, obs := range page.Observations {
+		if obs.Ref.ProjectID != pair.From {
+			t.Fatalf("scoped reference escaped requested namespace: %+v", obs.Ref)
+		}
+	}
+	// Two namespaces now refer to one observation. This is a definitive
+	// domain rejection, not a transient failure that should be redelivered.
+	self := protocol.MemorySupersedeInput{OldRef: from, NewRef: moved, Reason: "same observation"}
+	for range 2 {
+		err := api.SupersedeMemory(ctx, "supersede-consolidated-self", self)
+		var rejection *protocol.Error
+		if !errors.As(err, &rejection) || rejection.Code != protocol.CodeInvalidRequest {
+			t.Fatalf("self-supersession was not rejected definitively: %v", err)
+		}
+	}
+	replay, err := api.MergeProjects(ctx, "merge-request-1", pair)
+	if err != nil || !replay.Merged {
+		t.Fatalf("consolidation outcome not replayable: %+v (%v)", replay, err)
 	}
 }
 

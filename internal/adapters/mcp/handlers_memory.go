@@ -142,7 +142,7 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		if err := toolargs.RequireProject(input.Ref, project); err != nil {
+		if err := s.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: project, ReferenceProjectID: input.Ref.ProjectID}); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		writeMode, changes := input.WriteMode, input.Changes
@@ -171,7 +171,7 @@ func handleDelete(s MemoryBackend) server.ToolHandlerFunc {
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		if err := toolargs.RequireProject(ref, project); err != nil {
+		if err := s.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: project, ReferenceProjectID: ref.ProjectID}); err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		if err := s.Delete(ctx, uuid.NewString(), ref); err != nil {

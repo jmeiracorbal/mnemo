@@ -34,7 +34,7 @@ func (q *Queries) DeleteProjectByID(ctx context.Context, id string) (int64, erro
 
 const ensureProject = `-- name: EnsureProject :exec
 INSERT INTO projects (id, name, is_deleted) VALUES (?, ?, 0)
-ON CONFLICT(id) DO UPDATE SET is_deleted = 0
+ON CONFLICT(id) DO NOTHING
 `
 
 type EnsureProjectParams struct {
@@ -172,7 +172,7 @@ func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
 
 const upsertProjectName = `-- name: UpsertProjectName :exec
 INSERT INTO projects (id, name, is_deleted) VALUES (?, ?, 0)
-ON CONFLICT(id) DO UPDATE SET name = excluded.name, is_deleted = 0
+ON CONFLICT(id) DO UPDATE SET name = excluded.name WHERE projects.is_deleted = 0
 `
 
 type UpsertProjectNameParams struct {

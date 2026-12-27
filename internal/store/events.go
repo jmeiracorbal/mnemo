@@ -28,8 +28,8 @@ func (s *Store) BindExecutionSession(ctx context.Context, project string, agent 
 	if strings.TrimSpace(sessionID) == "" {
 		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session id must not be empty"}
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		if err := requireActiveExecution(ctx, q, project, identity.Execution); err != nil {
 			return err
 		}
@@ -49,7 +49,7 @@ func (s *Store) BindExecutionSession(ctx context.Context, project string, agent 
 // executionSessionPayload checks persisted ownership and deletion state at the
 // transaction boundary. Closed sessions may still receive delayed facts, but
 // live session resolution and binding require an open session.
-func executionSessionPayload(ctx context.Context, q *dbgen.Queries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
+func executionSessionPayload(ctx context.Context, q readQueries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
 	session, err := q.GetSessionPayload(ctx, sessionID)
 	if err == sql.ErrNoRows {
 		return session, &protocol.Error{Code: protocol.CodeNotFound, Message: "execution session not found"}
@@ -57,7 +57,11 @@ func executionSessionPayload(ctx context.Context, q *dbgen.Queries, project, ses
 	if err != nil {
 		return session, fmt.Errorf("resolve execution session: %w", err)
 	}
-	if session.Project != project {
+	owner, err := projectOwner(ctx, q, project)
+	if err != nil {
+		return session, err
+	}
+	if session.Project != owner {
 		return session, &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "execution session belongs to another project"}
 	}
 	if session.IsDeleted != 0 {
@@ -107,7 +111,7 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 		})
 		return err
 	}
-	if err := q.EnsureExecutionProject(ctx, event.ProjectID); err != nil {
+	if err := q.EnsureProject(ctx, dbgen.EnsureProjectParams{ID: event.ProjectID, Name: event.ProjectID}); err != nil {
 		return err
 	}
 	changed, err := q.InsertProcessedEvent(ctx, dbgen.InsertProcessedEventParams{
@@ -140,13 +144,14 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 	if err != nil {
 		return err
 	}
-	if _, err := executionSessionPayload(ctx, q, event.ProjectID, sessionID); err != nil {
+	session, err := executionSessionPayload(ctx, q, event.ProjectID, sessionID)
+	if err != nil {
 		return executionDeliveryError(err)
 	}
 	// Each event is a distinct execution fact. Strict creation bypasses
 	// content deduplication; processed_events remains the replay authority.
 	p := AddObservationParams{
-		SessionID: sessionID, Project: event.ProjectID, Scope: "project",
+		SessionID: sessionID, Project: session.Project, Scope: "project",
 		Strict: true, WriteMode: protocol.WriteCapture,
 		Provenance: ProvenanceInput{AgentID: event.AgentID, SourceKindID: SourceDurableEvent},
 	}

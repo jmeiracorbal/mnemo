@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 const (
@@ -71,7 +72,7 @@ type MemoryTopicConsolidationPlan struct {
 	IDs       []int64 `json:"ids"`
 }
 
-func (s *Store) ReviewMemoryConflicts(ctx context.Context, opts MemoryReviewOptions) (*MemoryReviewReport, error) {
+func (s *readStore) ReviewMemoryConflicts(ctx context.Context, opts MemoryReviewOptions) (*MemoryReviewReport, error) {
 	if opts.Limit <= 0 {
 		opts.Limit = 20
 	}
@@ -93,7 +94,7 @@ func (s *Store) MarkMemoryStale(ctx context.Context, id int64, reason string) er
 
 func (s *Store) SupersedeMemory(ctx context.Context, oldID, newID int64, reason string) error {
 	if oldID == newID {
-		return fmt.Errorf("cannot supersede an observation by itself")
+		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "cannot supersede an observation by itself"}
 	}
 	if _, err := s.GetObservation(ctx, newID); err != nil {
 		return fmt.Errorf("superseding observation %d: %w", newID, err)
@@ -101,7 +102,7 @@ func (s *Store) SupersedeMemory(ctx context.Context, oldID, newID int64, reason 
 	return s.setMemoryReviewState(ctx, oldID, MemoryReviewStateSuperseded, reason, &newID)
 }
 
-func (s *Store) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
+func (s *readStore) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
 	fromTopic = normalizeTopicKey(fromTopic)
 	toTopic = normalizeTopicKey(toTopic)
 	if fromTopic == "" {
@@ -129,10 +130,8 @@ func (s *Store) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toT
 
 func (s *Store) ConsolidateMemoryTopic(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
 	var plan *MemoryTopicConsolidationPlan
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		transactional := *s
-		transactional.activeTx = tx
-		transactional.q = s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		transactional := s.transactionStore(tx)
 		var err error
 		plan, err = transactional.PlanMemoryTopicConsolidation(ctx, fromTopic, toTopic, project, scope)
 		if err != nil {
@@ -158,7 +157,7 @@ type memoryReviewCandidate struct {
 	normalizedTitle string
 }
 
-func (s *Store) listMemoryReviewCandidates(ctx context.Context, opts MemoryReviewOptions) ([]memoryReviewCandidate, error) {
+func (s *readStore) listMemoryReviewCandidates(ctx context.Context, opts MemoryReviewOptions) ([]memoryReviewCandidate, error) {
 	project := strings.TrimSpace(opts.Project)
 	scope := normalizeOptionalScope(opts.Scope)
 	topic := normalizeTopicKey(opts.TopicKey)
@@ -232,8 +231,8 @@ func (s *Store) setMemoryReviewState(ctx context.Context, id int64, state, reaso
 		SupersededBy:  sqlNullInt64Ptr(supersededBy),
 		ReviewedAt:    reviewedAt,
 	}
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		if err := q.UpsertMemoryReviewState(ctx, params); err != nil {
 			return fmt.Errorf("set memory review state: %w", err)
 		}
@@ -241,7 +240,7 @@ func (s *Store) setMemoryReviewState(ctx context.Context, id int64, state, reaso
 	})
 }
 
-func (s *Store) listObservationIDsByTopic(ctx context.Context, topic, project, scope string) ([]int64, error) {
+func (s *readStore) listObservationIDsByTopic(ctx context.Context, topic, project, scope string) ([]int64, error) {
 	project = strings.TrimSpace(project)
 	scope = normalizeOptionalScope(scope)
 	ids, err := s.q.ListObservationIDsByTopic(ctx, dbgen.ListObservationIDsByTopicParams{
