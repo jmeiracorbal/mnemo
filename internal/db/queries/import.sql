@@ -1,9 +1,10 @@
 -- name: ImportSession :execrows
-INSERT OR IGNORE INTO sessions (id, project, directory, started_at, ended_at, summary, provenance_id)
+INSERT INTO sessions (id, project, directory, started_at, ended_at, summary, provenance_id)
 VALUES (
   sqlc.arg('id'), sqlc.arg('project'), sqlc.arg('directory'), sqlc.arg('started_at'),
   sqlc.narg('ended_at'), sqlc.narg('summary'), sqlc.narg('provenance_id')
-);
+)
+ON CONFLICT(id) DO NOTHING;
 
 -- name: ImportObservation :one
 INSERT INTO observations (

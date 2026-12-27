@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"unicode"
@@ -137,19 +139,15 @@ func (s *Store) optionalProvenanceTx(ctx context.Context, tx *sql.Tx, input Prov
 	return sqlNullInt64(id), nil
 }
 
-func (s *Store) getProvenance(ctx context.Context, id int64) (*Provenance, error) {
-	row, err := s.q.GetProvenanceContext(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	provenance := provenanceFromDB(row)
-	return &provenance, nil
-}
-
-func getProvenanceTx(ctx context.Context, q *dbgen.Queries, id int64) (*Provenance, error) {
+// readProvenance resolves an explicitly stored foreign identity. A missing
+// associated row is a persistence integrity failure, not an absent owner.
+func readProvenance(ctx context.Context, q *dbgen.Queries, id int64) (*Provenance, error) {
 	row, err := q.GetProvenanceContext(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("stored provenance %d is missing", id)
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read provenance %d: %w", id, err)
 	}
 	provenance := provenanceFromDB(row)
 	return &provenance, nil
@@ -159,7 +157,7 @@ func (s *Store) attachObservationProvenance(ctx context.Context, obs *Observatio
 	if obs == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
+	provenance, err := readProvenance(ctx, s.q, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -168,10 +166,10 @@ func (s *Store) attachObservationProvenance(ctx context.Context, obs *Observatio
 }
 
 func (s *Store) attachObservationsProvenance(ctx context.Context, observations []Observation, provenanceIDs []sql.NullInt64) error {
+	if len(observations) != len(provenanceIDs) {
+		return fmt.Errorf("provenance count does not match stored rows")
+	}
 	for i := range observations {
-		if i >= len(provenanceIDs) {
-			break
-		}
 		if err := s.attachObservationProvenance(ctx, &observations[i], provenanceIDs[i]); err != nil {
 			return err
 		}
@@ -180,10 +178,10 @@ func (s *Store) attachObservationsProvenance(ctx context.Context, observations [
 }
 
 func (s *Store) attachSearchResultsProvenance(ctx context.Context, results []SearchResult, provenanceIDs []sql.NullInt64) error {
+	if len(results) != len(provenanceIDs) {
+		return fmt.Errorf("provenance count does not match stored rows")
+	}
 	for i := range results {
-		if i >= len(provenanceIDs) {
-			break
-		}
 		if err := s.attachObservationProvenance(ctx, &results[i].Observation, provenanceIDs[i]); err != nil {
 			return err
 		}
@@ -195,7 +193,7 @@ func (s *Store) attachPromptProvenance(ctx context.Context, prompt *Prompt, prov
 	if prompt == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
+	provenance, err := readProvenance(ctx, s.q, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -204,10 +202,10 @@ func (s *Store) attachPromptProvenance(ctx context.Context, prompt *Prompt, prov
 }
 
 func (s *Store) attachPromptsProvenance(ctx context.Context, prompts []Prompt, provenanceIDs []sql.NullInt64) error {
+	if len(prompts) != len(provenanceIDs) {
+		return fmt.Errorf("provenance count does not match stored rows")
+	}
 	for i := range prompts {
-		if i >= len(provenanceIDs) {
-			break
-		}
 		if err := s.attachPromptProvenance(ctx, &prompts[i], provenanceIDs[i]); err != nil {
 			return err
 		}
@@ -216,14 +214,14 @@ func (s *Store) attachPromptsProvenance(ctx context.Context, prompts []Prompt, p
 }
 
 func (s *Store) attachSessionSummariesProvenance(ctx context.Context, summaries []SessionSummary, provenanceIDs []sql.NullInt64) error {
+	if len(summaries) != len(provenanceIDs) {
+		return fmt.Errorf("provenance count does not match stored rows")
+	}
 	for i := range summaries {
-		if i >= len(provenanceIDs) {
-			break
-		}
 		if !provenanceIDs[i].Valid {
 			continue
 		}
-		provenance, err := s.getProvenance(ctx, provenanceIDs[i].Int64)
+		provenance, err := readProvenance(ctx, s.q, provenanceIDs[i].Int64)
 		if err != nil {
 			return err
 		}
@@ -236,7 +234,7 @@ func (s *Store) attachTimelineEntryProvenance(ctx context.Context, entry *Timeli
 	if entry == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
+	provenance, err := readProvenance(ctx, s.q, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -248,7 +246,7 @@ func attachObservationProvenanceTx(ctx context.Context, q *dbgen.Queries, obs *O
 	if obs == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := getProvenanceTx(ctx, q, provenanceID.Int64)
+	provenance, err := readProvenance(ctx, q, provenanceID.Int64)
 	if err != nil {
 		return err
 	}

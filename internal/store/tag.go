@@ -105,19 +105,22 @@ func (s *Store) ListTags(ctx context.Context, project string) ([]TagInfo, error)
 	}
 	tags := make([]TagInfo, 0, len(rows))
 	for _, row := range rows {
-		tags = append(tags, TagInfo{Tag: row.Tag, Count: int(row.Count), LastUsedAt: dbString(row.LastUsedAt)})
+		lastUsed := dbString(row.LastUsedAt)
+		if _, err := time.ParseInLocation("2006-01-02 15:04:05", lastUsed, time.UTC); err != nil {
+			return nil, fmt.Errorf("invalid stored tag usage timestamp")
+		}
+		tags = append(tags, TagInfo{Tag: row.Tag, Count: int(row.Count), LastUsedAt: lastUsed})
 	}
 	return tags, nil
 }
 
 func (s *Store) TagStats(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
-	rows, err := s.q.ListTagAggregates(ctx, project)
+	aggregates, err := s.ListTags(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("tag stats: %w", err)
 	}
-	tags := make([]TagInfo, 0, len(rows))
-	for _, row := range rows {
-		tag := TagInfo{Tag: row.Tag, Count: int(row.Count), LastUsedAt: dbString(row.LastUsedAt)}
+	tags := make([]TagInfo, 0, len(aggregates))
+	for _, tag := range aggregates {
 		if opts.MinCount > 0 && tag.Count < opts.MinCount {
 			continue
 		}
@@ -125,8 +128,11 @@ func (s *Store) TagStats(ctx context.Context, project string, opts TagStatsOptio
 			continue
 		}
 		if !opts.UnusedSince.IsZero() {
-			usedAt, parseErr := parseTagTimestamp(tag.LastUsedAt)
-			if parseErr != nil || !usedAt.Before(opts.UnusedSince.UTC()) {
+			usedAt, parseErr := time.ParseInLocation("2006-01-02 15:04:05", tag.LastUsedAt, time.UTC)
+			if parseErr != nil {
+				return nil, fmt.Errorf("invalid stored tag usage timestamp")
+			}
+			if !usedAt.Before(opts.UnusedSince.UTC()) {
 				continue
 			}
 		}
@@ -292,7 +298,10 @@ func (s *Store) MergeTags(ctx context.Context, project, fromTag, toTag string) (
 		obsCount, sessCount = int(observations), int(sessions)
 		return nil
 	})
-	return obsCount, sessCount, err
+	if err != nil {
+		return 0, 0, err
+	}
+	return obsCount, sessCount, nil
 }
 
 func (s *Store) SetSessionTags(ctx context.Context, id string, tags []string) error {

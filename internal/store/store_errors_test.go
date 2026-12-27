@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -393,5 +394,187 @@ func TestTransactionsRejectMissingHooks(t *testing.T) {
 	rows, err := s.SessionObservations(ctx, sessionID, 10)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unconfigured transaction left memory: %d (%v)", len(rows), err)
+	}
+}
+
+func TestMissingStoredProvenanceIsNotAnAbsentSession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := "provenance-owner"
+	if err := s.withTx(ctx, func(tx *sql.Tx) error {
+		return s.createSessionTx(ctx, tx, sessionID, "mnemo", t.TempDir(), ProvenanceInput{
+			AgentID: AgentCLI, SourceKindID: SourceCLI, ToolID: "provenance-test",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	obsID, err := s.AddObservation(ctx, AddObservationParams{
+		SessionID: sessionID, Project: "mnemo", Type: "note",
+		Title: "focus", Content: "an observation without its own provenance",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The catalog row exists but its identity can no longer resolve.
+	// Use a real corrupt database fixture, not a production bypass.
+	s.db.SetMaxOpenConns(1)
+	if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM tools WHERE id = 'provenance-test'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		t.Fatal(err)
+	}
+	if session, err := s.GetSession(ctx, sessionID); session != nil || err == nil || errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing provenance became absent session: %+v (%v)", session, err)
+	}
+	if timeline, err := s.Timeline(ctx, obsID, 1, 1); timeline != nil || err == nil || errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("timeline accepted corrupt provenance: %+v (%v)", timeline, err)
+	}
+	for _, spec := range []struct {
+		operation protocol.Operation
+		id string
+		input any
+	}{
+		{protocol.OperationSessionExists, "", protocol.SessionIDInput{SessionID: sessionID}},
+		{protocol.OperationPromptCreate, "corrupt-prompt", protocol.PromptCreateInput{SessionID: sessionID, ProjectID: "mnemo", Content: "prompt"}},
+		{protocol.OperationCapturePassive, "corrupt-passive", protocol.CapturePassiveInput{SessionID: sessionID, ProjectID: "mnemo", Content: "## Key Learnings\n1. A valid learning must not bypass corrupt ownership metadata"}},
+	} {
+		req, err := protocol.NewRequest(spec.operation, spec.id, spec.input)
+		if err != nil { t.Fatal(err) }
+		raw, err := json.Marshal(req)
+		if err != nil { t.Fatal(err) }
+		response, err := s.ExecuteProtocolRequest(ctx, raw)
+		var coded *protocol.Error
+		if err == nil || errors.As(err, &coded) || errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("%s masked storage corruption: %s (%v)", spec.operation, response, err)
+		}
+	}
+	stats, err := s.Stats(ctx)
+	if err != nil || stats.TotalObservations != 1 || stats.TotalPrompts != 0 {
+		t.Fatalf("corrupt session accepted writes: %+v (%v)", stats, err)
+	}
+}
+
+func TestStoredExtensionErrorsAreNotRequestValidationErrors(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	schema := protocol.ExtensionSchema{
+		Namespace: "inventory", Version: 1,
+		Fields: map[string]protocol.ExtensionField{"serial": {Kind: protocol.FieldString, Indexed: true}},
+	}
+	if err := s.InstallExtensionSchemas(ctx, []protocol.ExtensionSchema{schema}); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := newTestSession(t, s, "extension-corruption", "mnemo")
+	id, err := s.AddObservation(ctx, AddObservationParams{
+		SessionID: sessionID, Project: "mnemo", Type: "note", Title: "asset", Content: "public content",
+		Extensions: protocol.Extensions{"inventory": {Version: 1, Fields: map[string]json.RawMessage{"serial": json.RawMessage(`"ABC"`)}}},
+	})
+	if err != nil { t.Fatal(err) }
+	if _, err := s.db.ExecContext(ctx, "UPDATE observation_extension_fields SET field_value = '123' WHERE observation_id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	var coded *protocol.Error
+	if result, err := s.GetObservation(ctx, id); result != nil || err == nil || errors.As(err, &coded) {
+		t.Fatalf("stored extension corruption was treated as invalid input: %+v (%v)", result, err)
+	}
+	if result, err := s.Search(ctx, "", SearchOptions{Project: "mnemo"}); result != nil || err == nil || errors.As(err, &coded) {
+		t.Fatalf("search masked stored extension corruption: %+v (%v)", result, err)
+	}
+}
+
+func TestTagAggregatesRejectInvalidStoredDates(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "tag-corruption", "mnemo")
+	for _, title := range []string{"valid date", "invalid date"} {
+		id, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: sessionID, Project: "mnemo", Type: "note", Title: title,
+			Content: title, Tags: []string{"auth"}, Strict: true,
+		})
+		if err != nil { t.Fatal(err) }
+		if title == "invalid date" {
+			if _, err := s.db.ExecContext(ctx, "UPDATE observations SET created_at = 'not-a-date' WHERE id = ?", id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if result, err := s.ListTags(ctx, "mnemo"); result != nil || err == nil {
+		t.Fatalf("tag list hid invalid persisted timestamp: %+v (%v)", result, err)
+	}
+	if result, err := s.TagStats(ctx, "mnemo", TagStatsOptions{UnusedSince: time.Now().Add(time.Hour)}); result != nil || err == nil {
+		t.Fatalf("tag stats hid invalid persisted timestamp: %+v (%v)", result, err)
+	}
+}
+
+func TestSessionImportDoesNotIgnoreUnexpectedConstraintFailure(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	// A secondary unique constraint is deliberately not the session identity.
+	if _, err := s.db.ExecContext(ctx, "CREATE UNIQUE INDEX test_unique_session_directory ON sessions(directory)"); err != nil {
+		t.Fatal(err)
+	}
+	archive := &ExportData{Sessions: []Session{
+		{ID: "first-session", Project: "mnemo", Directory: "/same-directory", StartedAt: Now()},
+		{ID: "second-session", Project: "mnemo", Directory: "/same-directory", StartedAt: Now()},
+	}}
+	if result, err := s.Import(ctx, archive); result != nil || err == nil {
+		t.Fatalf("import ignored a non-identity constraint: %+v (%v)", result, err)
+	}
+	count, err := s.q.CountSessions(ctx)
+	if err != nil || count != 0 {
+		t.Fatalf("failed archive left sessions: %d (%v)", count, err)
+	}
+	archive.Sessions = archive.Sessions[:1]
+	if result, err := s.Import(ctx, archive); err != nil || result.SessionsImported != 1 {
+		t.Fatalf("valid import failed: %+v (%v)", result, err)
+	}
+	if result, err := s.Import(ctx, archive); err != nil || result.SessionsImported != 0 {
+		t.Fatalf("identical session was not recognized: %+v (%v)", result, err)
+	}
+	archive.Sessions[0].Project = "other-project"
+	var coded *protocol.Error
+	if result, err := s.Import(ctx, archive); result != nil || !errors.As(err, &coded) || coded.Code != protocol.CodeProjectMismatch {
+		t.Fatalf("conflicting session ownership was ignored: %+v (%v)", result, err)
+	}
+}
+
+func TestTopicConsolidationRollsBackOnLaterWriteFailure(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "consolidation-failure", "mnemo")
+	var ids []int64
+	for _, title := range []string{"first", "second"} {
+		id, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: sessionID, Project: "mnemo", Type: "note", Title: title,
+			Content: title, TopicKey: "source/" + title,
+		})
+		if err != nil { t.Fatal(err) }
+		ids = append(ids, id)
+		source := "source"
+		if _, err := s.UpdateObservation(ctx, id, UpdateObservationParams{TopicKey: &source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TRIGGER fail_second_topic_update
+		BEFORE UPDATE OF topic_key ON observations
+		WHEN NEW.topic_key = 'target' AND (SELECT COUNT(*) FROM observations WHERE topic_key = 'target') > 0
+		BEGIN SELECT RAISE(ABORT, 'forced later topic update failure'); END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.ConsolidateMemoryTopic(ctx, "source", "target", "mnemo", "project")
+	if plan != nil || err == nil {
+		t.Fatalf("failed consolidation returned a plan: %+v (%v)", plan, err)
+	}
+	for _, id := range ids {
+		obs, err := s.GetObservation(ctx, id)
+		if err != nil || obs.TopicKey == nil || *obs.TopicKey != "source" {
+			t.Fatalf("consolidation committed partially: %+v (%v)", obs, err)
+		}
 	}
 }

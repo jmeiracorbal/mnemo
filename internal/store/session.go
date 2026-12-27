@@ -184,7 +184,7 @@ func (s *Store) GetSession(ctx context.Context, id string) (*Session, error) {
 		EndedAt: nullablePtr(row.EndedAt), Summary: nullablePtr(row.Summary),
 	}
 	if row.ProvenanceID.Valid {
-		if provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64); err == nil {
+		if provenance, err := readProvenance(ctx, s.q, row.ProvenanceID.Int64); err == nil {
 			sess.Provenance = provenance
 		} else {
 			return nil, err

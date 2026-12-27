@@ -197,7 +197,7 @@ func (q *Queries) ListRelatedSessionTags(ctx context.Context, arg ListRelatedSes
 }
 
 const listTagAggregates = `-- name: ListTagAggregates :many
-SELECT ot.tag, COUNT(*) AS count, MAX(datetime(o.created_at)) AS last_used_at
+SELECT ot.tag, COUNT(*) AS count, CASE WHEN COUNT(datetime(o.created_at)) = COUNT(*) THEN MAX(datetime(o.created_at)) ELSE NULL END AS last_used_at
 FROM observation_tags ot
 JOIN observations o ON o.id = ot.observation_id
 JOIN sessions s ON s.id = o.session_id

@@ -98,11 +98,12 @@ func (q *Queries) ImportPrompt(ctx context.Context, arg ImportPromptParams) erro
 }
 
 const importSession = `-- name: ImportSession :execrows
-INSERT OR IGNORE INTO sessions (id, project, directory, started_at, ended_at, summary, provenance_id)
+INSERT INTO sessions (id, project, directory, started_at, ended_at, summary, provenance_id)
 VALUES (
   ?1, ?2, ?3, ?4,
   ?5, ?6, ?7
 )
+ON CONFLICT(id) DO NOTHING
 `
 
 type ImportSessionParams struct {

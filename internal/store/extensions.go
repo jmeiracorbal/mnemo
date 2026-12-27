@@ -51,7 +51,7 @@ func listExtensionSchemas(ctx context.Context,q *dbgen.Queries)([]protocol.Exten
 		var schema protocol.ExtensionSchema
 		if err:=json.Unmarshal([]byte(row.Definition),&schema);err!=nil { return nil,err }
 		if schema.Namespace!=row.Namespace||schema.Version!=row.Version { return nil,fmt.Errorf("stored extension schema identity mismatch") }
-		if err:=schema.Validate();err!=nil { return nil,err }
+		if err:=schema.Validate();err!=nil { return nil,fmt.Errorf("stored extension schema is invalid") }
 		result=append(result,schema)
 	}
 	return result,nil
@@ -60,11 +60,11 @@ func listExtensionSchemas(ctx context.Context,q *dbgen.Queries)([]protocol.Exten
 func getExtensionSchema(ctx context.Context,q *dbgen.Queries,namespace string,version int64)(protocol.ExtensionSchema,error){
 	var schema protocol.ExtensionSchema
 	raw,err:=q.GetExtensionSchema(ctx,dbgen.GetExtensionSchemaParams{Namespace:namespace,Version:version})
-	if err==sql.ErrNoRows { return schema,&protocol.Error{Code:protocol.CodeInvalidRequest,Message:"extension schema is not registered"} }
 	if err!=nil { return schema,err }
 	if err:=json.Unmarshal([]byte(raw),&schema);err!=nil { return schema,err }
 	if schema.Namespace!=namespace||schema.Version!=version { return schema,fmt.Errorf("stored extension schema identity mismatch") }
-	return schema,schema.Validate()
+	if err:=schema.Validate();err!=nil { return schema,fmt.Errorf("stored extension schema is invalid") }
+	return schema,nil
 }
 
 // ValidateExtensionSchemas checks startup compatibility without installing
@@ -165,6 +165,7 @@ func replaceExtensions(ctx context.Context,q *dbgen.Queries,id int64,project str
 	for _,namespace:=range namespaces {
 		extension:=extensions[namespace]
 		schema,err:=getExtensionSchema(ctx,q,namespace,extension.Version)
+		if err==sql.ErrNoRows { return &protocol.Error{Code:protocol.CodeInvalidRequest,Message:"extension schema is not registered"} }
 		if err!=nil { return err }
 		normalized,err:=schema.Normalize(extension)
 		if err!=nil { return err }
@@ -202,6 +203,7 @@ func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string
 		schema,ok:=schemas[row.Namespace]
 		if !ok {
 			schema,err=getExtensionSchema(ctx,q,row.Namespace,row.Version)
+			if err==sql.ErrNoRows { return nil,fmt.Errorf("stored extension schema is missing") }
 			if err!=nil { return nil,err }
 			schemas[row.Namespace]=schema
 		}
@@ -214,7 +216,7 @@ func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string
 			var syncID string
 			if err:=json.Unmarshal(raw,&syncID);err!=nil { return nil,err }
 			ref,err:=protocol.NewObservationRef(project,syncID)
-			if err!=nil { return nil,err }
+			if err!=nil { return nil,fmt.Errorf("stored extension reference is invalid") }
 			raw,err=json.Marshal(ref)
 			if err!=nil { return nil,err }
 		}
@@ -225,7 +227,7 @@ func readExtensions(ctx context.Context,q *dbgen.Queries,id int64,project string
 	}
 	for namespace,ext:=range result {
 		normalized,err:=schemas[namespace].Normalize(ext)
-		if err!=nil { return nil,err }
+		if err!=nil { return nil,fmt.Errorf("stored extension values do not match schema") }
 		result[namespace]=normalized
 	}
 	return result,nil

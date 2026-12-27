@@ -38,12 +38,13 @@ ON CONFLICT(id) DO UPDATE SET
   is_deleted = 0;
 
 -- name: InsertProvenanceContext :one
-INSERT OR IGNORE INTO provenance_contexts (
+INSERT INTO provenance_contexts (
   agent_id, source_kind_id, tool_id, model_id, mcp_client_id
 ) VALUES (
   sqlc.arg('agent_id'), sqlc.arg('source_kind_id'), sqlc.arg('tool_id'),
   sqlc.arg('model_id'), sqlc.arg('mcp_client_id')
 )
+ON CONFLICT(agent_id, source_kind_id, tool_id, model_id, mcp_client_id) DO NOTHING
 RETURNING id;
 
 -- name: GetProvenanceContextID :one
