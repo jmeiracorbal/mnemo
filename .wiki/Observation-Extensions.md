@@ -193,7 +193,7 @@ Set `WriteMode: protocol.WriteExact` on `ObservationCreateInput` or `Observation
 
 Exact writes preserve the supplied UTF-8 title and content, including whitespace, line endings and Unicode. The guarantee applies to decoded string values, not the encoding of the surrounding RPC envelope. The existing `limits.get` / `Limits` field `max_observation_length` is measured in UTF-8 **bytes** and applies to content, not the title. No limit is increased. Exact writes reject content larger than that limit rather than appending a truncation marker.
 
-Optional `ContentFormat: protocol.ContentJSON` (wire field `content_format: "json"`) validates the entire supplied content as one JSON value. This is a per-write assertion, not a persisted media type or domain schema. The original JSON text is stored without parsing it into database fields, canonicalizing it or reserializing it. Private markers are rejected in raw title/content and in decoded JSON string values and keys, including escaped markers; exact mode does not disable privacy protections.
+Optional `ContentFormat: protocol.ContentJSON` (wire field `content_format: "json"`) validates the entire supplied content as one JSON value. This is a per-write input assertion, not a persisted media type or domain schema. The original JSON text is stored without parsing it into database fields, canonicalizing it or reserializing it. Private markers are rejected in raw title/content and in decoded JSON string values and keys, including escaped markers; exact mode does not disable privacy protections.
 
 ```go
 input := protocol.ObservationCreateInput{
@@ -211,6 +211,8 @@ ref, err := api.Create(ctx, requestID, input)
 Use strict identity creation when a new identity is required. Exact creation without strict mode may still consolidate an existing topic; it never uses normalized-text deduplication to return content different from what was supplied. Updates can use `ExpectedRevision` with exact mode. A rejected write leaves the observation, revision, tags, extension values and indexes unchanged. The durable ledger records the outcome; retry with the same request ID and payload.
 
 Typed failures: `content_too_large` for the byte limit, `privacy_restricted` for private markers, `invalid_content` for invalid UTF-8 or declared JSON, and `invalid_request` for incompatible write options. Existing identity and revision conflicts retain their conflict reasons. No rejected private value is included in the error message.
+
+Capture writes may also declare JSON input. The same decoded-string privacy policy redacts private values and rejects private keys; capture retains the ordinary content limit and truncation marker, so truncated output is text rather than a complete JSON document. Exact writes continue to preserve the original bytes or reject the operation.
 
 MCP `mem_save` and `mem_update` accept `write_mode`, optional `content_format` and an explicit `request_id` for exact writes. Keep the same request ID and input when retrying.
 

@@ -292,7 +292,7 @@ func TestNewUpgradesPartialDatabaseToCanonicalSchema(t *testing.T) {
 		t.Fatalf("close partial db: %v", err)
 	}
 
-	s, err := New(FallbackConfig(dataDir))
+	s, err := New(testStoreConfig(t, dataDir))
 	if err != nil {
 		t.Fatalf("new store after partial schema: %v", err)
 	}
@@ -344,7 +344,7 @@ func TestMigrationInternalErrorAndNoopBranches(t *testing.T) {
 
 	t.Run("dirty migration blocks store open", func(t *testing.T) {
 		dataDir := t.TempDir()
-		s, err := New(FallbackConfig(dataDir))
+		s, err := New(testStoreConfig(t, dataDir))
 		if err != nil {
 			t.Fatalf("new store: %v", err)
 		}
@@ -354,7 +354,7 @@ func TestMigrationInternalErrorAndNoopBranches(t *testing.T) {
 		}
 		_ = s.Close()
 
-		_, err = New(FallbackConfig(dataDir))
+		_, err = New(testStoreConfig(t, dataDir))
 		if err == nil || !strings.Contains(err.Error(), "dirty migration 0001") {
 			t.Fatalf("expected dirty migration error, got %v", err)
 		}
@@ -363,7 +363,7 @@ func TestMigrationInternalErrorAndNoopBranches(t *testing.T) {
 
 func TestStoreRejectsMigrationChecksumDrift(t *testing.T) {
 	dataDir := t.TempDir()
-	s, err := New(FallbackConfig(dataDir))
+	s, err := New(testStoreConfig(t, dataDir))
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -372,7 +372,7 @@ func TestStoreRejectsMigrationChecksumDrift(t *testing.T) {
 	}
 	_ = s.Close()
 
-	_, err = New(FallbackConfig(dataDir))
+	_, err = New(testStoreConfig(t, dataDir))
 	if err == nil || !strings.Contains(err.Error(), "checksum changed") {
 		t.Fatalf("expected checksum drift error, got %v", err)
 	}

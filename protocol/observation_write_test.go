@@ -19,7 +19,10 @@ func TestValidateObservationWrite(t *testing.T) {
 		{WriteExact, ContentJSON, &invalid, CodeInvalidContent},
 		{WriteExact, "", &invalidUTF8, CodeInvalidContent},
 		{WriteExact, ContentJSON, nil, CodeInvalidRequest},
-		{WriteCapture, ContentJSON, &valid, CodeInvalidRequest},
+		{WriteCapture, ContentJSON, &valid, ""},
+		{WriteCapture, ContentJSON, &invalid, CodeInvalidContent},
+		{WriteCapture, ContentJSON, nil, CodeInvalidRequest},
+		{WriteCapture, ContentJSON, &invalidUTF8, CodeInvalidContent},
 		{"unknown", "", &valid, CodeInvalidRequest},
 		{WriteExact, "yaml", &valid, CodeInvalidRequest},
 	} {

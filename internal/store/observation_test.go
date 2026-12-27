@@ -395,7 +395,7 @@ func TestCapturePrivacyTruncationAndPromptQueries(t *testing.T) {
 		t.Fatalf("expected search results")
 	}
 
-	ctx, err := s.FormatContext(context.Background(), "", "project")
+	ctx, err := s.FormatContext(context.Background(), "", "project", ContextOptions{})
 	if err != nil {
 		t.Fatalf("format context: %v", err)
 	}

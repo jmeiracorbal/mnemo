@@ -25,9 +25,8 @@ const (
 	// SourceAgentAdapter identifies operations sent by an agent-native adapter
 	// directly to the controller rather than through MCP stdio.
 	SourceAgentAdapter   = "agent_adapter"
-	SourceHook           = "hook"
 	SourcePassiveCapture = "passive_capture"
-	SourceImport         = "import"
+	SourceDurableEvent   = "durable_event"
 	SourceSkill          = "skill"
 
 	ToolUnknown           = "unknown"
@@ -37,7 +36,6 @@ const (
 	ToolMemSessionSummary = "mem_session_summary"
 	ToolMemCapturePassive = "mem_capture_passive"
 	ToolMnemoCapture      = "mnemo_capture"
-	ToolMnemoImport       = "mnemo_import"
 
 	ModelUnknown     = "unknown"
 	MCPClientNone    = "none"
@@ -81,10 +79,6 @@ func AgentAdapterProvenance(agent, tool string) ProvenanceInput {
 		SourceKindID: SourceAgentAdapter,
 		ToolID:       tool,
 	}
-}
-
-func HookProvenance(agent, tool string) ProvenanceInput {
-	return ProvenanceInput{AgentID: agent, SourceKindID: SourceHook, ToolID: tool}
 }
 
 func (s *Store) ensureProvenanceTx(ctx context.Context, tx *sql.Tx, input ProvenanceInput) (int64, error) {

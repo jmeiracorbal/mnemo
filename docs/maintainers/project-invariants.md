@@ -36,9 +36,28 @@ those integrations. Do not add a second registration path.
   neither the controller nor persistence depends on tool argument decoding.
 - Domain SQL belongs in `internal/db/queries/` and must use generated sqlc access. Do not construct SQL at runtime. Keep transaction-control statements within the Store's transaction boundary; they are not domain queries.
 - Preserve durable identities, atomic outcomes and acknowledgement ordering. A client timeout is not a rollback of an accepted command.
+- Event observations share the ordinary transactional creation and capture
+  path, including privacy, content limits, project ownership and provenance.
+  Distinct event identities must never be consolidated by content deduplication.
+  Deduplication policies describe domain identity, not individual consumers;
+  structured content preparation depends on its declared format, not origin.
+- Prompt capture shares the observation content preparation policy. Failure
+  to allocate a sync identifier must abort the write, never substitute a
+  timestamp or another identity-generation mechanism.
+- Archives preserve explicit project and sync identities. Missing identities
+  are rejected atomically; content hashes cannot substitute for identity.
+- Passive capture redacts the input before extraction and deduplicates
+  prepared observation content only in the owning project. Transaction
+  configuration is mandatory; missing hooks cannot select an alternate path.
 - Avoid temporal coupling between independent consumers. Distributed cancellation must not depend on which callback runs first or compensate with an expiring map of early cancellations.
 - Do not introduce fallback execution paths, compatibility wrappers, parallel APIs, consumer-specific domain dependencies or unused components. Remove superseded code, tests and configuration.
 - Organize tests by behavior and domain, share fixtures and test each distinct guarantee at its owning boundary. Retire obsolete mocks and duplicate assertions; do not add tests solely to reach a coverage percentage.
+
+- Configuration defaults have a single source. Internal context formatting uses
+  explicit options. Archive replay preserves existing prompt identity, session
+  ownership and original provenance, including its absence.
+- Passive capture consumes the final learning section only; it does not
+  reuse earlier sections when the final section is empty or invalid.
 
 See the [architecture overview](https://github.com/jmeiracorbal/mnemo/wiki/Architecture) and [testing strategy](https://github.com/jmeiracorbal/mnemo/wiki/Testing-Strategy).
 

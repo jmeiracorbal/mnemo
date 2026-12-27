@@ -30,7 +30,7 @@ func newProtocolFixture(t *testing.T) (*store.Store, *client.Client, events.Conf
 func newProtocolFixtureWithConfig(t *testing.T, extensionConfig string) (*store.Store, *client.Client, events.Config) {
 	t.Helper()
 	root := t.TempDir()
-	memory, err := store.New(store.FallbackConfig(root))
+	memory, err := store.New(testStoreConfig(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {
 // while the second JetStream delivery uses a distinct transport message ID.
 func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	root := t.TempDir()
-	memory, err := store.New(store.FallbackConfig(root))
+	memory, err := store.New(testStoreConfig(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	if err := memory.Close(); err != nil {
 		t.Fatal(err)
 	}
-	memory, err = store.New(store.FallbackConfig(root))
+	memory, err = store.New(testStoreConfig(t, root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,7 +427,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			storeConfig := store.FallbackConfig(root)
+			storeConfig := testStoreConfig(t, root)
 			storeConfig.AllowUpgradeMaintenance = true
 			openMemory := func() *store.Store {
 				t.Helper()

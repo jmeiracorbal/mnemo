@@ -15,7 +15,6 @@ import (
 
 	"github.com/jmeiracorbal/mnemo/v2/client"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/native"
-	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -47,7 +46,8 @@ indexed = true
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runControllerLifecycle(ctx, store.FallbackConfig(root)) }()
+	controllerConfig := testStoreConfig(t, root)
+	go func() { done <- runControllerLifecycle(ctx, controllerConfig) }()
 	defer func() {
 		cancel()
 		select {

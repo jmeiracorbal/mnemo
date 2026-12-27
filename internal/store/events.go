@@ -143,41 +143,53 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 	if _, err := executionSessionPayload(ctx, q, event.ProjectID, sessionID); err != nil {
 		return executionDeliveryError(err)
 	}
+	// Each event is a distinct execution fact. Strict creation bypasses
+	// content deduplication; processed_events remains the replay authority.
+	p := AddObservationParams{
+		SessionID: sessionID, Project: event.ProjectID, Scope: "project",
+		Strict: true, WriteMode: protocol.WriteCapture,
+		Provenance: ProvenanceInput{AgentID: event.AgentID, SourceKindID: SourceDurableEvent},
+	}
 	switch event.Type {
 	case protocol.EventExecutionClosed:
 		return q.EndSession(ctx, dbgen.EndSessionParams{ID: sessionID})
 	case protocol.EventSessionCompacted:
 		return q.TouchSessionCompact(ctx, sessionID)
 	case protocol.EventAgentToolResult:
-		p := payload.(protocol.AgentToolResultPayload)
-		_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
-			SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
-			Type: "tool_use", Title: "Tool used: " + p.Tool,
-			Content: string(event.Payload), Scope: "project",
-			NormalizedHash: sqlNullString(hashNormalized(string(event.Payload))),
-		})
-		return err
+		fact := payload.(protocol.AgentToolResultPayload)
+		p.Type, p.Title = "tool_use", "Tool used: "+fact.Tool
+		tool, err := redactCaptureText(fact.Tool)
+		if err != nil {
+			return eventObservationError(err)
+		}
+		p.Provenance.ToolID = tool
 	case protocol.EventWorkspaceFileChanged:
-		p := payload.(protocol.WorkspaceFileChangedPayload)
-		_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
-			SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
-			Type: "file_change", Title: "File " + p.Action + ": " + p.Path,
-			Content: string(event.Payload), Scope: "project",
-			NormalizedHash: sqlNullString(hashNormalized(string(event.Payload))),
-		})
-		return err
+		fact := payload.(protocol.WorkspaceFileChangedPayload)
+		p.Type, p.Title = "file_change", "File "+fact.Action+": "+fact.Path
 	case protocol.EventGitCommitCreated:
-		p := payload.(protocol.GitCommitCreatedPayload)
-		_, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
-			SyncID: sqlNullString(newSyncID("event")), SessionID: sessionID,
-			Type: "decision", Title: "Git commit: " + p.Hash,
-			Content: p.Message, Scope: "project",
-			NormalizedHash: sqlNullString(hashNormalized(p.Message)),
-		})
-		return err
+		fact := payload.(protocol.GitCommitCreatedPayload)
+		p.Type, p.Title, p.Content = "decision", "Git commit: "+fact.Hash, fact.Message
 	default:
 		return fmt.Errorf("validated event has no domain handler")
 	}
+	if event.Type != protocol.EventGitCommitCreated {
+		p.Content, p.ContentFormat = string(event.Payload), protocol.ContentJSON
+	}
+	_, _, err = s.addObservationTx(ctx, s.activeTx, p, preserveDistinct)
+	return eventObservationError(err)
+}
+
+// Invalid observation content is a permanent domain rejection, while
+// association errors and infrastructure failures retain the original delivery.
+func eventObservationError(err error) error {
+	var coded *protocol.Error
+	if errors.As(err, &coded) {
+		switch coded.Code {
+		case protocol.CodePrivacyRestricted, protocol.CodeInvalidContent, protocol.CodeContentTooLarge, protocol.CodeInvalidRequest:
+			return &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonInvalidObservation, Cause: err}
+		}
+	}
+	return executionDeliveryError(err)
 }
 
 // Invalid persisted associations are repairable dependencies, not rejected

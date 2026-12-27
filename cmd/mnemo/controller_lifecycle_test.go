@@ -41,7 +41,8 @@ func TestControllerLifecycleRestartsAndRetainsDurableMemory(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- runControllerLifecycle(ctx, store.FallbackConfig(root)) }()
+	controllerConfig := testStoreConfig(t, root)
+	go func() { done <- runControllerLifecycle(ctx, controllerConfig) }()
 	defer func() {
 		cancel()
 		select {
@@ -116,7 +117,7 @@ func TestControllerGenerationRecoversUnacknowledgedDurableWork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "config.toml"), []byte(fmt.Sprintf("[events]\nport = %d\n", port)), 0600); err != nil { t.Fatal(err) }
 	cfg, err := events.LoadConfig(root)
 	if err != nil { t.Fatal(err) }
-	memory, err := store.New(store.FallbackConfig(root))
+	memory, err := store.New(testStoreConfig(t, root))
 	if err != nil { t.Fatal(err) }
 	seed, err := events.NewController(cfg, memory)
 	if err != nil { _ = memory.Close(); t.Fatal(err) }
@@ -142,7 +143,8 @@ func TestControllerGenerationRecoversUnacknowledgedDurableWork(t *testing.T) {
 	if err := memory.Close(); err != nil { t.Fatal(err) }
 
 	done := make(chan error, 1)
-	go func() { done <- runControllerLifecycle(ctx, store.FallbackConfig(root)) }()
+	controllerConfig := testStoreConfig(t, root)
+	go func() { done <- runControllerLifecycle(ctx, controllerConfig) }()
 	defer func() {
 		cancel()
 		select {
@@ -159,4 +161,14 @@ func TestControllerGenerationRecoversUnacknowledgedDurableWork(t *testing.T) {
 	if err != nil || len(matches) != 1 { t.Fatalf("pending command not recovered exactly once: %+v %v", matches, err) }
 	ref, err := api.Create(ctx, "pending-write", input)
 	if err != nil || ref != matches[0].Observation.Ref { t.Fatalf("durable request identity lost: %v %v", ref, err) }
+}
+
+func testStoreConfig(t testing.TB, dataDir string) store.Config {
+	t.Helper()
+	cfg, err := store.DefaultConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = dataDir
+	return cfg
 }

@@ -14,7 +14,7 @@ func BenchmarkObservationQueries(b *testing.B) {
 	for _, size := range []int{1000, 10000} {
 		b.Run(fmt.Sprintf("records_%d", size), func(b *testing.B) {
 			ctx := context.Background()
-			s, err := New(FallbackConfig(b.TempDir()))
+			s, err := New(testStoreConfig(b, b.TempDir()))
 			if err != nil {
 				b.Fatal(err)
 			}

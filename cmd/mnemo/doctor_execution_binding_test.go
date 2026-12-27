@@ -26,7 +26,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	dataDir := filepath.Join(home, ".mnemo")
-	cfg := store.FallbackConfig(dataDir)
+	cfg := testStoreConfig(t, dataDir)
 	seed, err := store.New(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -15,7 +15,7 @@ const (
 	WriteExact   ObservationWriteMode = "exact"
 )
 
-// ObservationContentFormat optionally validates the supplied exact content.
+// ObservationContentFormat optionally validates the supplied content.
 // This is a per-write assertion, not a stored format or business schema.
 type ObservationContentFormat string
 
@@ -25,21 +25,18 @@ const ContentJSON ObservationContentFormat = "json"
 // Installation-specific size and privacy checks are performed by the store.
 func ValidateObservationWrite(mode ObservationWriteMode, format ObservationContentFormat, title, content *string) error {
 	switch mode {
-	case "", WriteCapture:
-		if format != "" {
-			return &Error{Code: CodeInvalidRequest, Message: "content_format requires exact write mode"}
-		}
-		return nil
-	case WriteExact:
+	case "", WriteCapture, WriteExact:
 	default:
 		return &Error{Code: CodeInvalidRequest, Message: "write_mode must be capture or exact"}
 	}
-	if title == nil && content == nil {
-		return &Error{Code: CodeInvalidRequest, Message: "exact write requires a supplied title or content"}
-	}
-	for _, value := range []*string{title, content} {
-		if value != nil && !utf8.ValidString(*value) {
-			return &Error{Code: CodeInvalidContent, Message: "exact text must be valid UTF-8"}
+	if mode == WriteExact {
+		if title == nil && content == nil {
+			return &Error{Code: CodeInvalidRequest, Message: "exact write requires a supplied title or content"}
+		}
+		for _, value := range []*string{title, content} {
+			if value != nil && !utf8.ValidString(*value) {
+				return &Error{Code: CodeInvalidContent, Message: "exact text must be valid UTF-8"}
+			}
 		}
 	}
 	switch format {
@@ -48,7 +45,7 @@ func ValidateObservationWrite(mode ObservationWriteMode, format ObservationConte
 		if content == nil {
 			return &Error{Code: CodeInvalidRequest, Message: "content_format requires supplied content"}
 		}
-		if !json.Valid([]byte(*content)) {
+		if !utf8.ValidString(*content) || !json.Valid([]byte(*content)) {
 			return &Error{Code: CodeInvalidContent, Message: "content is not valid JSON"}
 		}
 	default:

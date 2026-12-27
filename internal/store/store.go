@@ -7,9 +7,11 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,17 +49,6 @@ func DefaultConfig() (Config, error) {
 	}, nil
 }
 
-// FallbackConfig returns a Config with the given DataDir and default values.
-func FallbackConfig(dataDir string) Config {
-	return Config{
-		DataDir:              dataDir,
-		MaxObservationLength: 50000,
-		MaxContextResults:    20,
-		MaxSearchResults:     20,
-		DedupeWindow:         15 * time.Minute,
-	}
-}
-
 // MaxObservationLength returns the configured maximum content length for observations.
 func (s *Store) MaxObservationLength() int {
 	return s.cfg.MaxObservationLength
@@ -75,6 +66,7 @@ type Store struct {
 	db       *sql.DB
 	q        *dbgen.Queries
 	cfg      Config
+	entropy  io.Reader
 	hooks    storeHooks
 	activeTx *sql.Tx
 }
@@ -93,20 +85,6 @@ func defaultStoreHooks() storeHooks {
 			return tx.Commit()
 		},
 	}
-}
-
-func (s *Store) beginTxHook(ctx context.Context) (*sql.Tx, error) {
-	if s.hooks.beginTx != nil {
-		return s.hooks.beginTx(ctx, s.db)
-	}
-	return s.db.BeginTx(ctx, nil)
-}
-
-func (s *Store) commitHook(tx *sql.Tx) error {
-	if s.hooks.commit != nil {
-		return s.hooks.commit(tx)
-	}
-	return tx.Commit()
 }
 
 func New(cfg Config) (*Store, error) {
@@ -157,7 +135,7 @@ func New(cfg Config) (*Store, error) {
 		}
 	}
 
-	s := &Store{db: db, q: dbgen.New(db), cfg: cfg, hooks: defaultStoreHooks()}
+	s := &Store{db: db, q: dbgen.New(db), cfg: cfg, entropy: rand.Reader, hooks: defaultStoreHooks()}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("mnemo: migration: %w", err)
@@ -200,7 +178,10 @@ func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if s.activeTx != nil {
 		return fn(s.activeTx)
 	}
-	tx, err := s.beginTxHook(ctx)
+	if s.hooks.beginTx == nil || s.hooks.commit == nil {
+		return errors.New("mnemo: transaction hooks are required")
+	}
+	tx, err := s.hooks.beginTx(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -214,7 +195,7 @@ func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	if err := s.checkUpgradeWrites(); err != nil {
 		return err
 	}
-	if err := s.commitHook(tx); err != nil {
+	if err := s.hooks.commit(tx); err != nil {
 		return err
 	}
 	// The fence can appear while SQLite commits. Never acknowledge a write

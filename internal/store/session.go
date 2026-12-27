@@ -293,13 +293,8 @@ func (s *Store) Stats(ctx context.Context) (*Stats, error) {
 	}, nil
 }
 
-// FormatContext returns a formatted context string for agent consumption.
-func (s *Store) FormatContext(ctx context.Context, project, scope string, tags ...string) (string, error) {
-	return s.FormatContextOpts(ctx, project, scope, ContextOptions{Tags: tags})
-}
-
-// FormatContextOpts is like FormatContext but accepts full ContextOptions.
-func (s *Store) FormatContextOpts(ctx context.Context, project, scope string, opts ContextOptions) (string, error) {
+// FormatContext formats memory for agent consumption using explicit context options.
+func (s *Store) FormatContext(ctx context.Context, project, scope string, opts ContextOptions) (string, error) {
 	sessions, err := s.RecentSessions(ctx, project, 5)
 	if err != nil {
 		return "", err

@@ -11,11 +11,25 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
+// observationDeduplication describes the domain identity policy independently
+// of the component that submits a write.
+type observationDeduplication uint8
+
+const (
+	preserveDistinct observationDeduplication = iota + 1
+	deduplicateRecent
+	deduplicateProject
+)
+
 func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int64, error) {
 	var observationID int64
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		observationID, err = s.addObservationTx(ctx, tx, p)
+		policy := deduplicateRecent
+		if p.Strict || p.WriteMode == protocol.WriteExact || len(p.Extensions) != 0 {
+			policy = preserveDistinct
+		}
+		observationID, _, err = s.addObservationTx(ctx, tx, p, policy)
 		return err
 	})
 	if err != nil {
@@ -24,10 +38,13 @@ func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int
 	return observationID, nil
 }
 
-func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservationParams) (int64, error) {
+func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservationParams, policy observationDeduplication) (int64, bool, error) {
+	if policy != preserveDistinct && policy != deduplicateRecent && policy != deduplicateProject {
+		return 0, false, fmt.Errorf("invalid observation deduplication policy")
+	}
 	prepared, err := s.prepareObservationWrite(p.WriteMode, p.ContentFormat, &p.Title, &p.Content)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	title, content := *prepared.title, *prepared.content
 	scope := normalizeScope(p.Scope)
@@ -37,14 +54,26 @@ func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservati
 	q := s.q.WithTx(tx)
 	sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	// Project-wide identity compares prepared content before any mutation.
+	if policy == deduplicateProject {
+		existingID, err := q.FindObservationByHashAndProject(ctx, dbgen.FindObservationByHashAndProjectParams{
+			NormalizedHash: sqlNullString(normHash), Project: sessionProject,
+		})
+		if err == nil {
+			return existingID, true, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, false, fmt.Errorf("project content duplicate lookup: %w", err)
+		}
 	}
 	provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if topicKey != "" {
 		existingID, err := q.FindObservationByTopic(ctx, dbgen.FindObservationByTopicParams{
@@ -52,33 +81,33 @@ func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservati
 		})
 		if err == nil {
 			if p.Strict {
-				return 0, &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
+				return 0, false, &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "observation topic identity already exists"}
 			}
 			if err := q.UpdateObservationByTopic(ctx, dbgen.UpdateObservationByTopicParams{
 				Type: p.Type, Title: title, Content: content, ToolName: sqlNullString(p.ToolName),
 				TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ID: existingID,
 				ProvenanceID: provenanceID,
 			}); err != nil {
-				return 0, err
+				return 0, false, err
 			}
 			if p.Extensions != nil {
 				if err := replaceExtensions(ctx, q, existingID, sessionProject, p.Extensions, false); err != nil {
-					return 0, err
+					return 0, false, err
 				}
 			}
 			if len(p.Tags) > 0 {
 				if err := s.setTagsForObservationTx(ctx, tx, existingID, p.Tags); err != nil {
-					return 0, err
+					return 0, false, err
 				}
 			}
-			return existingID, nil
+			return existingID, false, nil
 		}
 		if err != sql.ErrNoRows {
-			return 0, err
+			return 0, false, err
 		}
 	}
 
-	if !p.Strict && p.WriteMode != protocol.WriteExact && len(p.Extensions) == 0 {
+	if policy == deduplicateRecent {
 		window := dedupeWindowExpression(s.cfg.DedupeWindow)
 		existingID, err := q.FindDuplicateObservation(ctx, dbgen.FindDuplicateObservationParams{
 			NormalizedHash: sqlNullString(normHash), Project: sessionProject, Scope: scope,
@@ -86,34 +115,37 @@ func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservati
 		})
 		if err == nil {
 			if err := q.TouchDuplicateObservation(ctx, existingID); err != nil {
-				return 0, err
+				return 0, false, err
 			}
-			return existingID, nil
+			return existingID, true, nil
 		}
 		if err != sql.ErrNoRows {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	syncID := newSyncID("obs")
+	syncID, err := newSyncID(s.entropy, "obs")
+	if err != nil {
+		return 0, false, err
+	}
 	observationID, err := q.InsertObservation(ctx, dbgen.InsertObservationParams{
 		SyncID: sqlNullString(syncID), SessionID: p.SessionID, Type: p.Type, Title: title, Content: content,
 		ToolName: sqlNullString(p.ToolName), Scope: scope,
 		TopicKey: sqlNullString(topicKey), NormalizedHash: sqlNullString(normHash), ProvenanceID: provenanceID,
 	})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if p.Extensions != nil {
 		if err := replaceExtensions(ctx, q, observationID, sessionProject, p.Extensions, false); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if len(p.Tags) > 0 {
 		if err := s.setTagsForObservationTx(ctx, tx, observationID, p.Tags); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	return observationID, nil
+	return observationID, false, nil
 }
 
 func (s *Store) RecentObservations(ctx context.Context, project, scope string, limit int, tags ...string) ([]Observation, error) {
@@ -427,13 +459,14 @@ func (s *Store) searchFTS(ctx context.Context, query string, opts SearchOptions,
 }
 
 func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error) {
-	content := stripPrivateTags(p.Content)
-	if len(content) > s.cfg.MaxObservationLength {
-		content = content[:s.cfg.MaxObservationLength] + "... [truncated]"
+	prepared, err := s.prepareObservationWrite(protocol.WriteCapture, "", nil, &p.Content)
+	if err != nil {
+		return 0, err
 	}
+	content := *prepared.content
 
 	var promptID int64
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
 			return err
@@ -441,7 +474,10 @@ func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error)
 		if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
 			return err
 		}
-		syncID := newSyncID("prompt")
+		syncID, err := newSyncID(s.entropy, "prompt")
+		if err != nil {
+			return err
+		}
 		provenanceID, err := s.optionalProvenanceTx(ctx, tx, p.Provenance)
 		if err != nil {
 			return err

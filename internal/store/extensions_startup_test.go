@@ -17,7 +17,7 @@ import (
 
 func TestConfiguredExtensionsRequireControllerRestart(t *testing.T) {
 	root:=t.TempDir()
-	memory,err:=store.New(store.FallbackConfig(root))
+	memory,err:=store.New(testStoreConfig(t, root))
 	if err!=nil { t.Fatal(err) }
 	defer func() {
 		if err := memory.Close(); err != nil { t.Errorf("close store: %v", err) }
@@ -80,7 +80,7 @@ func TestConfiguredExtensionsRequireControllerRestart(t *testing.T) {
 }
 
 func TestExtensionSchemaChainValidationAndAtomicInstall(t *testing.T) {
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	memory, err := store.New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

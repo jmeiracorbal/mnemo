@@ -3,12 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
-
-	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
 
 var learningHeaderPattern = regexp.MustCompile(
@@ -27,42 +24,19 @@ func ExtractLearnings(text string) []string {
 		return nil
 	}
 
-	for i := len(matches) - 1; i >= 0; i-- {
-		sectionStart := matches[i][1]
-		sectionText := text[sectionStart:]
-
-		if nextHeader := regexp.MustCompile(`\n#{1,3} `).FindStringIndex(sectionText); nextHeader != nil {
-			sectionText = sectionText[:nextHeader[0]]
-		}
-
-		var learnings []string
-
-		numbered := regexp.MustCompile(`(?m)^\s*\d+[.)]\s+(.+)`).FindAllStringSubmatch(sectionText, -1)
-		if len(numbered) > 0 {
-			for _, m := range numbered {
-				cleaned := cleanMarkdown(m[1])
-				if len(cleaned) >= minLearningLength && len(strings.Fields(cleaned)) >= minLearningWords {
-					learnings = append(learnings, cleaned)
-				}
-			}
-		}
-
-		if len(learnings) == 0 {
-			bullets := regexp.MustCompile(`(?m)^\s*[-*]\s+(.+)`).FindAllStringSubmatch(sectionText, -1)
-			for _, m := range bullets {
-				cleaned := cleanMarkdown(m[1])
-				if len(cleaned) >= minLearningLength && len(strings.Fields(cleaned)) >= minLearningWords {
-					learnings = append(learnings, cleaned)
-				}
-			}
-		}
-
-		if len(learnings) > 0 {
-			return learnings
+	sectionText := text[matches[len(matches)-1][1]:]
+	if nextHeader := regexp.MustCompile(`\n#{1,3} `).FindStringIndex(sectionText); nextHeader != nil {
+		sectionText = sectionText[:nextHeader[0]]
+	}
+	var learnings []string
+	items := regexp.MustCompile(`(?m)^\s*(?:\d+[.)]|[-*])\s+(.+)`).FindAllStringSubmatch(sectionText, -1)
+	for _, item := range items {
+		cleaned := cleanMarkdown(item[1])
+		if len(cleaned) >= minLearningLength && len(strings.Fields(cleaned)) >= minLearningWords {
+			learnings = append(learnings, cleaned)
 		}
 	}
-
-	return nil
+	return learnings
 }
 
 func cleanMarkdown(text string) string {
@@ -79,7 +53,13 @@ func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*Pa
 	}
 	result := &PassiveCaptureResult{}
 
-	learnings := ExtractLearnings(p.Content)
+	// Redact the complete input before parsing so multiline private
+	// regions cannot become individual public learnings or suggested tags.
+	publicContent, err := redactCaptureText(p.Content)
+	if err != nil {
+		return nil, err
+	}
+	learnings := ExtractLearnings(publicContent)
 	result.Extracted = len(learnings)
 
 	if len(learnings) == 0 {
@@ -96,31 +76,14 @@ func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*Pa
 		}
 	}
 
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err = s.withTx(ctx, func(tx *sql.Tx) error {
 		for _, learning := range learnings {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			normHash := hashNormalized(learning)
-			_, err := q.FindObservationByHashAndProject(ctx, dbgen.FindObservationByHashAndProjectParams{
-				NormalizedHash: sqlNullString(normHash), Project: p.Project,
-			})
+			title := truncateUTF8Bytes(learning, 60, "...")
 
-			if err == nil {
-				result.Duplicates++
-				continue
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("passive capture duplicate lookup: %w", err)
-			}
-
-			title := learning
-			if len(title) > 60 {
-				title = title[:60] + "..."
-			}
-
-			_, err = s.addObservationTx(ctx, tx, AddObservationParams{
+			_, duplicate, err := s.addObservationTx(ctx, tx, AddObservationParams{
 				SessionID:  p.SessionID,
 				Type:       "passive",
 				Title:      title,
@@ -129,11 +92,15 @@ func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*Pa
 				Scope:      "project",
 				ToolName:   p.Source,
 				Provenance: p.Provenance,
-			})
+			}, deduplicateProject)
 			if err != nil {
 				return fmt.Errorf("passive capture save: %w", err)
 			}
-			result.Saved++
+			if duplicate {
+				result.Duplicates++
+			} else {
+				result.Saved++
+			}
 		}
 		return nil
 	})

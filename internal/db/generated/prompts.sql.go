@@ -10,15 +10,23 @@ import (
 	"database/sql"
 )
 
-const findPromptBySyncID = `-- name: FindPromptBySyncID :one
-SELECT id FROM user_prompts WHERE sync_id = ? ORDER BY id DESC LIMIT 1
+const getPromptIdentityBySyncID = `-- name: GetPromptIdentityBySyncID :one
+SELECT p.session_id, s.project
+FROM user_prompts p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.sync_id = ?
 `
 
-func (q *Queries) FindPromptBySyncID(ctx context.Context, syncID sql.NullString) (int64, error) {
-	row := q.db.QueryRowContext(ctx, findPromptBySyncID, syncID)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
+type GetPromptIdentityBySyncIDRow struct {
+	SessionID string `json:"session_id"`
+	Project   string `json:"project"`
+}
+
+func (q *Queries) GetPromptIdentityBySyncID(ctx context.Context, syncID sql.NullString) (GetPromptIdentityBySyncIDRow, error) {
+	row := q.db.QueryRowContext(ctx, getPromptIdentityBySyncID, syncID)
+	var i GetPromptIdentityBySyncIDRow
+	err := row.Scan(&i.SessionID, &i.Project)
+	return i, err
 }
 
 const insertPrompt = `-- name: InsertPrompt :one
@@ -49,32 +57,4 @@ func (q *Queries) InsertPrompt(ctx context.Context, arg InsertPromptParams) (int
 	var id int64
 	err := row.Scan(&id)
 	return id, err
-}
-
-const updatePrompt = `-- name: UpdatePrompt :exec
-UPDATE user_prompts SET
-  session_id = ?1,
-  content = ?2,
-  is_deleted = ?3,
-  provenance_id = COALESCE(?4, provenance_id)
-WHERE id = ?5
-`
-
-type UpdatePromptParams struct {
-	SessionID    string        `json:"session_id"`
-	Content      string        `json:"content"`
-	IsDeleted    int64         `json:"is_deleted"`
-	ProvenanceID sql.NullInt64 `json:"provenance_id"`
-	ID           int64         `json:"id"`
-}
-
-func (q *Queries) UpdatePrompt(ctx context.Context, arg UpdatePromptParams) error {
-	_, err := q.db.ExecContext(ctx, updatePrompt,
-		arg.SessionID,
-		arg.Content,
-		arg.IsDeleted,
-		arg.ProvenanceID,
-		arg.ID,
-	)
-	return err
 }

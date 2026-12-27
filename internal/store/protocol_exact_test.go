@@ -11,7 +11,7 @@ import (
 )
 
 func TestExactWritePreservesTextAndRejectsAtomicChanges(t *testing.T) {
-	cfg := FallbackConfig(t.TempDir())
+	cfg := testStoreConfig(t, t.TempDir())
 	cfg.MaxObservationLength = 100
 	s, err := New(cfg)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestExactWritePreservesTextAndRejectsAtomicChanges(t *testing.T) {
 }
 
 func TestExactCreationDoesNotDeduplicateNormalizedText(t *testing.T) {
-	cfg := FallbackConfig(t.TempDir())
+	cfg := testStoreConfig(t, t.TempDir())
 	s, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

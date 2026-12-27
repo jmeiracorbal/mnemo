@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -145,6 +146,9 @@ func TestCallTransportContextHandling(t *testing.T) {
 
 		var resp protocol.Response
 		err = Call(ctx, cfg, req, &resp)
+		if err == nil && resp.Error != nil {
+			err = resp.Error
+		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Call error = %v, want context.DeadlineExceeded", err)
 		}
@@ -207,8 +211,8 @@ func TestCallTransportContextHandling(t *testing.T) {
 		}
 		select {
 		case res := <-callDone:
-			if res.err == nil && res.resp.Error == nil {
-				t.Fatal("Call succeeded after controller shutdown, want transport or protocol error")
+			if res.err == nil && !errors.Is(res.resp.Error, context.Canceled) {
+				t.Fatalf("controller shutdown returned an unexpected protocol result: %+v", res.resp)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("Call did not return after controller shutdown")
@@ -305,5 +309,46 @@ func TestMalformedQueryDeadlineIsRejectedBeforeDispatch(t *testing.T) {
 			t.Fatal("malformed deadline reached the store")
 		default:
 		}
+	}
+}
+
+// A raw query with an already expired deadline has no client-side timer
+// competing with the controller. It must return the explicit protocol code.
+func TestExpiredQueryDeadlineProtocolError(t *testing.T) {
+	store := &rpcContextTestStore{queryStarted: make(chan struct{}, 1)}
+	cfg, _, _ := startContextTestController(t, store)
+	nc, err := nats.Connect(cfg.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	req, err := protocol.NewRequest(protocol.OperationStatsGet, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := nats.NewMsg(rpcSubject)
+	msg.Data = body
+	msg.Header.Set(rpcDeadlineHeader, strconv.FormatInt(time.Now().Add(-time.Second).UnixNano(), 10))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	response, err := nc.RequestMsgWithContext(ctx, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded protocol.Response
+	if err := json.Unmarshal(response.Data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(decoded.Error, context.DeadlineExceeded) {
+		t.Fatalf("unexpected expired query response: %s", response.Data)
+	}
+	select {
+	case <-store.queryStarted:
+		t.Fatal("expired deadline reached the store")
+	default:
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,7 +108,7 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 			acked("MNEMO_EVENTS", "mnemo-controller", badSequence)
 	})
 
-	body := []byte(`{"id":"before-start","type":"workspace.file_changed","project":"project","execution_key":"execution","payload":{"path":"file.go","action":"modified"},"occurred_at":"2026-12-26T00:00:00Z"}`)
+	body := []byte(`{"id":"before-start","type":"workspace.file_changed","project":"project","execution_key":"execution","payload":{"path":"file.go","action":"modified","detail":"\u003cprivate\u003eBROKER_SECRET\u003c/private\u003e"},"occurred_at":"2026-12-26T00:00:00Z"}`)
 	pending, pendingSequence := publish("mnemo.events.project", "before-start", body)
 	wait(func() bool {
 		return recorded(protocol.DeliveryEvent, pending, protocol.DeliveryDependency, protocol.ReasonMissingExecution)
@@ -135,6 +136,14 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 	count, err := memory.q.CountSessionObservations(ctx, canonicalExecutionSessionID("execution"))
 	if err != nil || count != 1 {
 		t.Fatalf("out-of-order event effect = %d (%v)", count, err)
+	}
+	rows, err := memory.SessionObservations(ctx, canonicalExecutionSessionID("execution"), 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read recovered observation: %d (%v)", len(rows), err)
+	}
+	if strings.Contains(rows[0].Content, "BROKER_SECRET") || !strings.Contains(rows[0].Content, "[REDACTED]") ||
+		rows[0].Provenance == nil || rows[0].Provenance.SourceKindID != SourceDurableEvent {
+		t.Fatalf("recovered event bypassed capture or provenance: %+v", rows[0])
 	}
 	_, err = memory.q.GetDeliveryFailure(ctx, dbgen.GetDeliveryFailureParams{
 		Kind: string(protocol.DeliveryEvent), DeliveryID: pending.ID, Fingerprint: pending.Fingerprint,
