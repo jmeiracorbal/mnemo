@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -231,5 +232,122 @@ func TestDeliveryDiagnosticsBoundHistoryAndPrioritizePending(t *testing.T) {
 	again, err := s.checkDeliveryFailures(ctx)
 	if err != nil || again.Details[0] != result.Details[0] {
 		t.Fatalf("read-only diagnostic changed delivery progress: %+v (%v)", again, err)
+	}
+}
+
+func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.cfg.MaxObservationLength = 200
+	identity, err := agents.NewIdentity(agents.AgentPi, "project", "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(kind string, payload any) protocol.Event {
+		t.Helper()
+		event, err := protocol.NewEvent(kind, identity.Project, identity.Execution, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		event.AgentID, event.NativeID = string(identity.Agent), identity.NativeID
+		if err := applyTestEvent(t, s, event); err != nil {
+			t.Fatal(err)
+		}
+		return event
+	}
+	publish(protocol.EventExecutionStarted, protocol.ExecutionStartedPayload{Directory: t.TempDir()})
+	toolPayload := json.RawMessage(`{"tool":"read","output":"public \u003cPRIVATE\u003eHIDDEN_TOOL\u003c/private\u003e","nested":[{"result":"<private>HIDDEN_NESTED</private>"}],"number":9007199254740993}`)
+	tool := publish(protocol.EventAgentToolResult, toolPayload)
+	// Equal content is not equal execution identity.
+	other := publish(protocol.EventAgentToolResult, toolPayload)
+	if tool.ID == other.ID {
+		t.Fatal("distinct facts share an event identity")
+	}
+	file := publish(protocol.EventWorkspaceFileChanged, protocol.WorkspaceFileChangedPayload{
+		Path: "file-<private>HIDDEN_PATH</private>.go", Action: "modified",
+	})
+	commit := publish(protocol.EventGitCommitCreated, protocol.GitCommitCreatedPayload{
+		Hash: "commit", Message: "<private>HIDDEN_COMMIT</private>" + strings.Repeat("x", s.cfg.MaxObservationLength-len("[REDACTED]")-1) + strings.Repeat("é", 10),
+	})
+	for _, fact := range []protocol.Event{tool, other, file, commit} {
+		if err := applyTestEvent(t, s, fact); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	sessionID := canonicalExecutionSessionID(identity.Execution)
+	rows, err := s.SessionObservations(ctx, sessionID, 20)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("distinct facts and replays: %d (%v)", len(rows), err)
+	}
+	ids := map[string]bool{}
+	counts := map[string]int{}
+	for _, row := range rows {
+		if row.Project == nil || *row.Project != identity.Project || row.Scope != "project" ||
+			row.SessionID != sessionID || row.Provenance == nil ||
+			row.Provenance.AgentID != AgentPi || row.Provenance.SourceKindID != SourceDurableEvent {
+			t.Fatalf("event ownership or provenance lost: %+v", row)
+		}
+		if ids[row.SyncID] {
+			t.Fatal("distinct event observations reused a sync identity")
+		}
+		ids[row.SyncID] = true
+		counts[row.Type]++
+		encoded, err := json.Marshal(row)
+		if err != nil || strings.Contains(string(encoded), "HIDDEN_") {
+			t.Fatalf("private content survived event capture (%v)", err)
+		}
+		switch row.Type {
+		case "tool_use":
+			if row.Provenance.ToolID != "read" || !json.Valid([]byte(row.Content)) ||
+				!strings.Contains(row.Content, "9007199254740993") || strings.Count(row.Content, "[REDACTED]") != 2 {
+				t.Fatalf("structured tool observation changed: %+v", row)
+			}
+		case "file_change":
+			if row.Title != "File modified: file-[REDACTED].go" || !json.Valid([]byte(row.Content)) ||
+				!strings.Contains(row.Content, "[REDACTED]") {
+				t.Fatalf("file capture not redacted: %+v", row)
+			}
+		case "decision":
+			want := "[REDACTED]" + strings.Repeat("x", s.cfg.MaxObservationLength-len("[REDACTED]")-1) + "... [truncated]"
+			if row.Content != want {
+				t.Fatalf("commit capture did not use ordinary content limit: %q", row.Content)
+			}
+		default:
+			t.Fatalf("unexpected event observation: %+v", row)
+		}
+	}
+	if counts["tool_use"] != 2 || counts["file_change"] != 1 || counts["decision"] != 1 {
+		t.Fatalf("event types or identity changed: %+v", counts)
+	}
+	results, err := s.Search(ctx, "HIDDEN_TOOL HIDDEN_PATH HIDDEN_COMMIT HIDDEN_NESTED", SearchOptions{Project: identity.Project})
+	if err != nil || len(results) != 0 {
+		t.Fatalf("private event content reached search: %d (%v)", len(results), err)
+	}
+
+	// Ambiguous markers and private JSON keys are permanently rejected, not
+	// replayed indefinitely or marked applied with a partial observation.
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(`{"tool":"read","output":"<private>outer<private>inner</private>HIDDEN_TAIL"}`),
+		json.RawMessage(`{"tool":"read","output":"\u003cprivate\u003eHIDDEN_UNCLOSED"}`),
+		json.RawMessage(`{"tool":"read","<private>HIDDEN_KEY</private>":"value"}`),
+	} {
+		fact := publish(protocol.EventAgentToolResult, raw)
+		record := failureRecord(t, s, protocol.DeliveryEvent, testEventIdentity(t, fact))
+		if record.Classification != string(protocol.DeliveryPermanent) ||
+			record.Reason != string(protocol.ReasonInvalidObservation) || record.ErrorCode != string(protocol.CodePrivacyRestricted) {
+			t.Fatalf("unsafe observation disposition: %+v", record)
+		}
+		if err := applyTestEvent(t, s, fact); err != nil {
+			t.Fatal(err)
+		}
+		var processed int
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM processed_events WHERE id = ?", fact.ID).Scan(&processed); err != nil || processed != 0 {
+			t.Fatalf("rejected observation marked applied: %d (%v)", processed, err)
+		}
+	}
+	rows, err = s.SessionObservations(ctx, sessionID, 20)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("permanent rejection changed observation count: %d (%v)", len(rows), err)
 	}
 }

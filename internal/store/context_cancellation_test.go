@@ -131,8 +131,12 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 			}); err != nil {
 				return err
 			}
+			syncID, err := newSyncID(s.entropy, "obs")
+			if err != nil {
+				return err
+			}
 			obsID, err := q.InsertObservation(txCtx, dbgen.InsertObservationParams{
-				SyncID: sqlNullString(newSyncID("obs")), SessionID: sessionID,
+				SyncID: sqlNullString(syncID), SessionID: sessionID,
 				Type: "manual", Title: "Uncommitted", Content: "Must roll back",
 				Scope: "project", NormalizedHash: sqlNullString(hashNormalized("Must roll back")),
 			})
@@ -220,7 +224,7 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		memory, err := New(FallbackConfig(root))
+		memory, err := New(testStoreConfig(t, root))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,7 +319,7 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		// Generation 1: abort the SQLite commit of the durable command so withTx
 		// rolls back both the observation and the processed_mcp_commands claim,
 		// and JetStream NAKs the delivery for recovery.
-		memory1, err := New(FallbackConfig(root))
+		memory1, err := New(testStoreConfig(t, root))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -396,7 +400,7 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		}
 
 		// Verify generation 1 rolled back both the observation and command claim.
-		memory2, err := New(FallbackConfig(root))
+		memory2, err := New(testStoreConfig(t, root))
 		if err != nil {
 			t.Fatal(err)
 		}

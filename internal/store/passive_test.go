@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestExtractLearningsNumberedList(t *testing.T) {
@@ -106,7 +107,7 @@ Some other text here.
 	}
 }
 
-func TestExtractLearningsFallsBackWhenLastSectionHasNoValidItems(t *testing.T) {
+func TestExtractLearningsDoesNotReuseEarlierSections(t *testing.T) {
 	text := `## Key Learnings:
 
 1. This is long enough and should be captured from the previous section
@@ -117,11 +118,8 @@ func TestExtractLearningsFallsBackWhenLastSectionHasNoValidItems(t *testing.T) {
 2. tiny
 `
 	learnings := ExtractLearnings(text)
-	if len(learnings) != 1 {
-		t.Fatalf("expected fallback to previous valid section, got %d: %v", len(learnings), learnings)
-	}
-	if !strings.Contains(learnings[0], "previous section") {
-		t.Fatalf("expected learning from previous section, got %q", learnings[0])
+	if len(learnings) != 0 {
+		t.Fatalf("older learning section was reused: %v", learnings)
 	}
 }
 
@@ -261,5 +259,51 @@ func TestPassiveCaptureReturnsErrorWhenSessionDoesNotExist(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatalf("expected error when session does not exist")
+	}
+}
+
+func TestPassiveCaptureDedupesPreparedContentWithinProject(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	s.cfg.MaxObservationLength = 72
+	session := newTestSession(t, s, "passive-prepared", "project-a")
+	other := newTestSession(t, s, "passive-other", "project-b")
+	content := strings.Repeat("x", 59) + "é public learning with <private>database secret</private> remaining content"
+	text := "## Key Learnings\n1. " + content
+	capture := func(id, raw string) *PassiveCaptureResult {
+		t.Helper()
+		result, err := s.PassiveCapture(ctx, PassiveCaptureParams{SessionID: id, Content: raw, Source: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := capture(session, text)
+	if first.Saved != 1 || first.Duplicates != 0 {
+		t.Fatalf("first capture: %+v", first)
+	}
+	second := capture(session, strings.ReplaceAll(text, "database secret", "different private value"))
+	if second.Saved != 0 || second.Duplicates != 1 {
+		t.Fatalf("prepared duplicate not recognized: %+v", second)
+	}
+	if result := capture(other, text); result.Saved != 1 || result.Duplicates != 0 {
+		t.Fatalf("another project was incorrectly deduplicated: %+v", result)
+	}
+	rows, err := s.SessionObservations(ctx, session, 10)
+	if err != nil || len(rows) != 1 || !utf8.ValidString(rows[0].Title) || !utf8.ValidString(rows[0].Content) ||
+		strings.Contains(rows[0].Content, "secret") || rows[0].Title != strings.Repeat("x", 59)+"..." {
+		t.Fatalf("invalid prepared capture: %+v (%v)", rows, err)
+	}
+	for _, tag := range first.SuggestedTags {
+		if tag == "database" || tag == "db" {
+			t.Fatal("private content reached suggested tags")
+		}
+	}
+}
+
+func TestExtractLearningsMixedListSyntax(t *testing.T) {
+	text := "## Key Learnings\n1. Numbered items must remain valid in mixed lists\n- Bulleted items must also remain valid in mixed lists\n"
+	if got := ExtractLearnings(text); len(got) != 2 {
+		t.Fatalf("mixed list extraction: %v", got)
 	}
 }

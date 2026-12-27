@@ -10,7 +10,7 @@ import (
 )
 
 func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
-	src, err := New(FallbackConfig(t.TempDir()))
+	src, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = src.Close() })
 	sessionID, err := src.ResolveMCPInstanceSession(context.Background(), "import-project", t.TempDir(), "instance-import", 1)
@@ -26,7 +26,7 @@ func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
 	if exportedResponse.Error != nil { t.Fatal(exportedResponse.Error) }
 	var archive protocol.ArchiveExportOutput
 	if err := json.Unmarshal(exportedResponse.Payload, &archive); err != nil { t.Fatal(err) }
-	dst, err := New(FallbackConfig(t.TempDir()))
+	dst, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = dst.Close() })
 	request := mustPublicRequest(t, protocol.OperationArchiveImport, "import-cmd-1", protocol.ArchiveImportInput{Archive: archive})
@@ -58,7 +58,7 @@ func mustPublicRequest(t *testing.T, operation protocol.Operation, id string, pa
 }
 
 func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T) {
-	memory, err := New(FallbackConfig(t.TempDir()))
+	memory, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 }
 
 func TestNativeSessionResolveUsesCanonicalExecutionIdentity(t *testing.T) {
-	memory, err := New(FallbackConfig(t.TempDir()))
+	memory, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = memory.Close() })
 	const project = "project-pi-tool"
@@ -127,7 +127,7 @@ func TestNativeSessionResolveUsesCanonicalExecutionIdentity(t *testing.T) {
 }
 
 func TestRetiredActionStringIsNotPublicProtocol(t *testing.T) {
-	memory, err := New(FallbackConfig(t.TempDir()))
+	memory, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = memory.Close() })
 	for _, operation := range []protocol.Operation{"add_observation", "get_observation", "agent_tool", "search", "merge_projects"} {

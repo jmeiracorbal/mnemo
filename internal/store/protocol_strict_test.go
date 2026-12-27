@@ -43,7 +43,7 @@ func assertConflictReason(t *testing.T, response protocol.Response, reason proto
 }
 
 func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *testing.T) {
-	cfg := FallbackConfig(t.TempDir())
+	cfg := testStoreConfig(t, t.TempDir())
 	first, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestStrictCreationConcurrentAcrossDatabaseConnectionsAndDurableReplay(t *te
 }
 
 func TestStrictCreationScopeAndConsolidation(t *testing.T) {
-	s, err := New(FallbackConfig(t.TempDir()))
+	s, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

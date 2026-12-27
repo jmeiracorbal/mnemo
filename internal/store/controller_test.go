@@ -16,7 +16,7 @@ import (
 )
 
 func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	memory, err := store.New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 }
 
 func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	memory, err := store.New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
 }
 
 func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	memory, err := store.New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func freePort(t *testing.T) int {
 }
 
 func TestUpgradeVerificationWithRealSQLiteAndDurableStreams(t *testing.T) {
-	memory, err := store.New(store.FallbackConfig(t.TempDir()))
+	memory, err := store.New(testStoreConfig(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,4 +228,14 @@ func TestUpgradeVerificationWithRealSQLiteAndDurableStreams(t *testing.T) {
 	if stats.TotalSessions != 0 || stats.TotalObservations != 0 {
 		t.Fatalf("health verification modified user memory state: %+v", stats)
 	}
+}
+
+func testStoreConfig(t testing.TB, dataDir string) store.Config {
+	t.Helper()
+	cfg, err := store.DefaultConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = dataDir
+	return cfg
 }

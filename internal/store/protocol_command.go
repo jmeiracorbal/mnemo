@@ -106,7 +106,8 @@ func (s *Store) applyCommand(ctx context.Context, request protocol.Request, payl
 			return err
 		}
 		if response.Error != nil {
-			if response.Error.Code == protocol.CodeInternal || response.Error.Code == protocol.CodeUnavailable {
+			if response.Error.Code == protocol.CodeInternal || response.Error.Code == protocol.CodeUnavailable ||
+				errors.Is(response.Error, context.Canceled) || errors.Is(response.Error, context.DeadlineExceeded) {
 				// Infrastructure failures have no definitive mutation outcome.
 				// The outer delivery savepoint rolls back the reservation too.
 				return response.Error

@@ -53,7 +53,7 @@ func TestScopeFiltersSearchAndContext(t *testing.T) {
 		t.Fatalf("expected 1 personal-scope result, got %d", len(personalResults))
 	}
 
-	ctx, err := s.FormatContext(context.Background(), "mnemo", "personal")
+	ctx, err := s.FormatContext(context.Background(), "mnemo", "personal", ContextOptions{})
 	if err != nil {
 		t.Fatalf("format context personal: %v", err)
 	}

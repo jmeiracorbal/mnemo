@@ -76,9 +76,9 @@ func provenanceFromDB(row dbgen.GetProvenanceContextRow) Provenance {
 	}
 }
 
-func provenanceInputFromStored(provenance *Provenance, fallback ProvenanceInput) ProvenanceInput {
+func provenanceInputFromStored(provenance *Provenance) ProvenanceInput {
 	if provenance == nil {
-		return fallback
+		return ProvenanceInput{}
 	}
 	return ProvenanceInput{
 		AgentID:          provenance.AgentID,

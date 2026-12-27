@@ -38,7 +38,9 @@ The existing explicit binding operation is not part of routine MCP resolution.
 
 ## Requests and errors
 
-Requests carry a protocol version, operation, request ID where required, and typed payload. A response carries its version, correlation identity and either payload or a typed error. Strict creation, stale revisions and incompatible request-ID reuse produce machine-readable conflict reasons. Exact content writes reject incompatible input rather than silently transform it.
+Requests carry a protocol version, operation, request ID where required, and typed payload. A response carries its version, correlation identity and either payload or a typed error. Strict creation, stale revisions and incompatible request-ID reuse produce machine-readable conflict reasons. Exact content writes reject incompatible input rather than silently transform it. Query expiration and cancellation use the explicit `deadline_exceeded` and `canceled` error codes; Go callers can match `context.DeadlineExceeded` and `context.Canceled` with `errors.Is`. A deadline is not an internal error. These query semantics do not turn an accepted durable command into a canceled mutation.
+
+Archive imports require the original project and stable sync identities for observations and prompts. Missing identities are rejected atomically; importing by content hash or synthesizing a replacement identity is not supported. Reimporting an existing prompt with the same project and session leaves it unchanged; conflicting project or session ownership is rejected. Missing original provenance remains absent.
 
 For all durable mutations, preserve the original request ID and payload across retries. The request outcome is recorded inside the same transaction. Read-only calls do not use the durable mutation ledger.
 

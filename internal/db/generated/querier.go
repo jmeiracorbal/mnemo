@@ -23,7 +23,6 @@ type Querier interface {
 	CountLiveObservations(ctx context.Context) (int64, error)
 	CountObservationProjectRows(ctx context.Context, projectName string) (int64, error)
 	CountObservationsByAgent(ctx context.Context) ([]CountObservationsByAgentRow, error)
-	CountObservationsByHash(ctx context.Context, normalizedHash sql.NullString) (int64, error)
 	CountObservationsForSessionProject(ctx context.Context, sessionID string) (int64, error)
 	CountProjectRows(ctx context.Context, id string) (int64, error)
 	CountPromptProjectRows(ctx context.Context, projectName string) (int64, error)
@@ -52,7 +51,6 @@ type Querier interface {
 	FindDuplicateObservation(ctx context.Context, arg FindDuplicateObservationParams) (int64, error)
 	FindObservationByHashAndProject(ctx context.Context, arg FindObservationByHashAndProjectParams) (int64, error)
 	FindObservationByTopic(ctx context.Context, arg FindObservationByTopicParams) (int64, error)
-	FindPromptBySyncID(ctx context.Context, syncID sql.NullString) (int64, error)
 	FindUniqueExtensionField(ctx context.Context, arg FindUniqueExtensionFieldParams) (int64, error)
 	GetDeliveryFailure(ctx context.Context, arg GetDeliveryFailureParams) (DurableDeliveryFailure, error)
 	GetExecutionSessionEndedAt(ctx context.Context, arg GetExecutionSessionEndedAtParams) (sql.NullString, error)
@@ -65,6 +63,7 @@ type Querier interface {
 	GetOpenSessionByMCPInstance(ctx context.Context, arg GetOpenSessionByMCPInstanceParams) (string, error)
 	GetProcessedMCPCommandResult(ctx context.Context, id string) (GetProcessedMCPCommandResultRow, error)
 	GetProjectByID(ctx context.Context, id string) (Project, error)
+	GetPromptIdentityBySyncID(ctx context.Context, syncID sql.NullString) (GetPromptIdentityBySyncIDRow, error)
 	GetProvenanceContext(ctx context.Context, id int64) (GetProvenanceContextRow, error)
 	GetProvenanceContextID(ctx context.Context, arg GetProvenanceContextIDParams) (int64, error)
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)
@@ -126,7 +125,6 @@ type Querier interface {
 	TouchSessionCompact(ctx context.Context, id string) error
 	UpdateObservationByTopic(ctx context.Context, arg UpdateObservationByTopicParams) error
 	UpdateObservationFields(ctx context.Context, arg UpdateObservationFieldsParams) error
-	UpdatePrompt(ctx context.Context, arg UpdatePromptParams) error
 	UpsertAgent(ctx context.Context, arg UpsertAgentParams) error
 	UpsertMCPClient(ctx context.Context, arg UpsertMCPClientParams) error
 	UpsertMemoryReviewState(ctx context.Context, arg UpsertMemoryReviewStateParams) error

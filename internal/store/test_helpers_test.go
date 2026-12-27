@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func mustDefaultConfig(t *testing.T) Config {
+func mustDefaultConfig(t testing.TB) Config {
 	t.Helper()
 	cfg, err := DefaultConfig()
 	if err != nil {
@@ -38,4 +38,11 @@ func newTestSession(t *testing.T, s *Store, instanceID, project string) string {
 		t.Fatalf("ResolveMCPInstanceSession(%q): %v", instanceID, err)
 	}
 	return id
+}
+
+func testStoreConfig(t testing.TB, dataDir string) Config {
+	t.Helper()
+	cfg := mustDefaultConfig(t)
+	cfg.DataDir = dataDir
+	return cfg
 }

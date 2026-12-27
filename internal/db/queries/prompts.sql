@@ -6,13 +6,8 @@ VALUES (
 )
 RETURNING id;
 
--- name: FindPromptBySyncID :one
-SELECT id FROM user_prompts WHERE sync_id = ? ORDER BY id DESC LIMIT 1;
-
--- name: UpdatePrompt :exec
-UPDATE user_prompts SET
-  session_id = sqlc.arg('session_id'),
-  content = sqlc.arg('content'),
-  is_deleted = sqlc.arg('is_deleted'),
-  provenance_id = COALESCE(sqlc.narg('provenance_id'), provenance_id)
-WHERE id = sqlc.arg('id');
+-- name: GetPromptIdentityBySyncID :one
+SELECT p.session_id, s.project
+FROM user_prompts p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.sync_id = ?;

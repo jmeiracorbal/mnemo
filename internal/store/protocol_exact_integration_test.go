@@ -76,3 +76,25 @@ func TestPublicExactWritePreservesContentAndIndexes(t *testing.T) {
 		t.Fatalf("public get differs after exact update: %+v %v", read, err)
 	}
 }
+
+func TestPublicCaptureJSONUsesFormatPrivacyPolicy(t *testing.T) {
+	_, api, _ := newProtocolFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw := `{"value":"before\u003cprivate\u003eHIDDEN\u003c/private\u003eafter","number":9007199254740993}`
+	ref, err := api.Create(ctx, "capture-json", protocol.ObservationCreateInput{
+		ProjectID: "capture-json-project", Type: "note",
+		Title: "structured capture", Content: raw, Mode: protocol.CreateStrict,
+		WriteMode: protocol.WriteCapture, ContentFormat: protocol.ContentJSON,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := api.Get(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obs.Content != `{"value":"before[REDACTED]after","number":9007199254740993}` {
+		t.Fatalf("JSON capture changed public values: %q", obs.Content)
+	}
+}

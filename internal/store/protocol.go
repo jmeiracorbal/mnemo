@@ -191,7 +191,7 @@ func (s *Store) ExecuteProtocolRequest(ctx context.Context, payload json.RawMess
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid context.build input"}
 			break
 		}
-		value, err := s.FormatContextOpts(ctx, input.ProjectID, input.Scope, ContextOptions{
+		value, err := s.FormatContext(ctx, input.ProjectID, input.Scope, ContextOptions{
 			Limit: input.Limit, TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
 		})
 		if err != nil { return nil, err }

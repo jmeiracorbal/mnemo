@@ -11,18 +11,6 @@ import (
 	"strings"
 )
 
-const countObservationsByHash = `-- name: CountObservationsByHash :one
-SELECT COUNT(*) FROM observations
-WHERE normalized_hash = ? AND is_deleted = 0
-`
-
-func (q *Queries) CountObservationsByHash(ctx context.Context, normalizedHash sql.NullString) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countObservationsByHash, normalizedHash)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteObservationTags = `-- name: DeleteObservationTags :exec
 UPDATE observation_tags SET is_deleted = 1 WHERE observation_id = ?
 `
@@ -75,14 +63,14 @@ SELECT o.id
 FROM observations o
 JOIN sessions s ON s.id = o.session_id
 WHERE o.normalized_hash = ?1
-  AND (?2 = '' OR s.project = ?2)
+  AND s.project = ?2
   AND o.is_deleted = 0
 LIMIT 1
 `
 
 type FindObservationByHashAndProjectParams struct {
 	NormalizedHash sql.NullString `json:"normalized_hash"`
-	Project        interface{}    `json:"project"`
+	Project        string         `json:"project"`
 }
 
 func (q *Queries) FindObservationByHashAndProject(ctx context.Context, arg FindObservationByHashAndProjectParams) (int64, error) {

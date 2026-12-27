@@ -1,10 +1,10 @@
 package store
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -111,19 +111,12 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func newSyncID(prefix string) string {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return fmt.Sprintf("%s-%d", prefix, time.Now().UTC().UnixNano())
+func newSyncID(entropy io.Reader, prefix string) (string, error) {
+	var b [8]byte
+	if _, err := io.ReadFull(entropy, b[:]); err != nil {
+		return "", fmt.Errorf("generate sync ID: %w", err)
 	}
-	return prefix + "-" + hex.EncodeToString(b)
-}
-
-func normalizeExistingSyncID(existing, prefix string) string {
-	if strings.TrimSpace(existing) != "" {
-		return existing
-	}
-	return newSyncID(prefix)
+	return prefix + "-" + hex.EncodeToString(b[:]), nil
 }
 
 func hasAny(text string, words ...string) bool {

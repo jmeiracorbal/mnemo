@@ -6,6 +6,7 @@
 package protocol
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -91,6 +92,8 @@ const (
 	CodeConflict           ErrorCode = "conflict"
 	CodeUnavailable        ErrorCode = "unavailable"
 	CodeInternal           ErrorCode = "internal"
+	CodeCanceled           ErrorCode = "canceled"
+	CodeDeadlineExceeded   ErrorCode = "deadline_exceeded"
 	CodeContentTooLarge    ErrorCode = "content_too_large"
 	CodePrivacyRestricted  ErrorCode = "privacy_restricted"
 	CodeInvalidContent     ErrorCode = "invalid_content"
@@ -121,6 +124,12 @@ func (e *Error) Error() string {
 		return string(e.Code) + " (" + string(e.Reason) + "): " + e.Message
 	}
 	return string(e.Code) + ": " + e.Message
+}
+
+// Is preserves cancellation semantics across the protocol boundary.
+func (e *Error) Is(target error) bool {
+	return e != nil && ((e.Code == CodeCanceled && target == context.Canceled) ||
+		(e.Code == CodeDeadlineExceeded && target == context.DeadlineExceeded))
 }
 
 // HealthOutput reports the controller's readiness without exposing transport.

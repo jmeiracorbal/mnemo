@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
@@ -112,10 +114,7 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 			if err := s.ensureProjectTx(ctx, tx, sess.Project); err != nil {
 				return fmt.Errorf("import session %s project: %w", sess.ID, err)
 			}
-			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(
-				sess.Provenance,
-				ProvenanceInput{AgentID: AgentCLI, SourceKindID: SourceImport, ToolID: ToolMnemoImport},
-			))
+			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(sess.Provenance))
 			if err != nil {
 				return fmt.Errorf("import session %s provenance: %w", sess.ID, err)
 			}
@@ -135,49 +134,36 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 		}
 
 		for _, obs := range data.Observations {
-			if obs.SyncID != "" {
-				existing, err := q.GetObservationBySyncIDIncludingDeleted(ctx, sqlNullString(obs.SyncID))
-				if err == nil {
-					if existing.Project!=derefString(obs.Project) {
-						return &protocol.Error{Code:protocol.CodeProjectMismatch,Message:"archive observation project mismatch"}
-					}
-					stored,err:=readExtensions(ctx,q,existing.ID,existing.Project)
-					if err!=nil { return err }
-					if len(stored)!=0||len(obs.Extensions)!=0 {
-						left,err:=json.Marshal(stored);if err!=nil { return err }
-						right,err:=json.Marshal(obs.Extensions);if err!=nil { return err }
-						if string(left)!=string(right) { return extensionConflict("archive extension values conflict with existing observation") }
-					}
-					continue
+			if _, err := protocol.NewObservationRef(derefString(obs.Project), obs.SyncID); err != nil {
+				return fmt.Errorf("import observation %d: %w", obs.ID, err)
+			}
+			existing, err := q.GetObservationBySyncIDIncludingDeleted(ctx, sqlNullString(obs.SyncID))
+			if err == nil {
+				if existing.Project!=derefString(obs.Project) {
+					return &protocol.Error{Code:protocol.CodeProjectMismatch,Message:"archive observation project mismatch"}
 				}
-				if err != sql.ErrNoRows {
-					return fmt.Errorf("import observation check %d: %w", obs.ID, err)
+				stored,err:=readExtensions(ctx,q,existing.ID,existing.Project)
+				if err!=nil { return err }
+				if len(stored)!=0||len(obs.Extensions)!=0 {
+					left,err:=json.Marshal(stored);if err!=nil { return err }
+					right,err:=json.Marshal(obs.Extensions);if err!=nil { return err }
+					if string(left)!=string(right) { return extensionConflict("archive extension values conflict with existing observation") }
 				}
-			} else {
-				if len(obs.Extensions)!=0 {
-					return &protocol.Error{Code:protocol.CodeInvalidReference,Message:"archive extended observation requires a stable reference"}
-				}
-				count, err := q.CountObservationsByHash(ctx, sqlNullString(hashNormalized(obs.Content)))
-				if err != nil {
-					return fmt.Errorf("import observation check %d: %w", obs.ID, err)
-				}
-				if count > 0 {
-					continue
-				}
+				continue
+			}
+			if err != sql.ErrNoRows {
+				return fmt.Errorf("import observation check %d: %w", obs.ID, err)
 			}
 			if err := s.validateImportedSessionProjectTx(ctx, tx, obs.SessionID, obs.Project); err != nil {
 				return fmt.Errorf("import observation %d project: %w", obs.ID, err)
 			}
 			hash := hashNormalized(obs.Content)
-			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(
-				obs.Provenance,
-				ProvenanceInput{AgentID: AgentCLI, SourceKindID: SourceImport, ToolID: ToolMnemoImport},
-			))
+			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(obs.Provenance))
 			if err != nil {
 				return fmt.Errorf("import observation %d provenance: %w", obs.ID, err)
 			}
 			newID, err := q.ImportObservation(ctx, dbgen.ImportObservationParams{
-				SyncID:    sqlNullString(normalizeExistingSyncID(obs.SyncID, "obs")),
+				SyncID:    sqlNullString(obs.SyncID),
 				SessionID: obs.SessionID, Type: obs.Type, Title: obs.Title, Content: obs.Content,
 				ToolName: sqlNullStringPtr(obs.ToolName),
 				Scope:    normalizeScope(obs.Scope), TopicKey: sqlNullString(normalizeTopicKey(derefString(obs.TopicKey))),
@@ -207,18 +193,31 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 		}
 
 		for _, p := range data.Prompts {
+			if strings.TrimSpace(p.SyncID) == "" || strings.TrimSpace(p.Project) == "" {
+				return &protocol.Error{Code: protocol.CodeInvalidReference, Message: "archive prompt requires a stable sync ID and project"}
+			}
 			if err := s.validateImportedSessionProjectTx(ctx, tx, p.SessionID, nullableString(p.Project)); err != nil {
 				return fmt.Errorf("import prompt %d project: %w", p.ID, err)
 			}
-			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(
-				p.Provenance,
-				ProvenanceInput{AgentID: AgentCLI, SourceKindID: SourceImport, ToolID: ToolMnemoImport},
-			))
+			existing, err := q.GetPromptIdentityBySyncID(ctx, sqlNullString(p.SyncID))
+			if err == nil {
+				if existing.Project != p.Project {
+					return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "archive prompt project mismatch"}
+				}
+				if existing.SessionID != p.SessionID {
+					return &protocol.Error{Code: protocol.CodeConflict, Reason: protocol.ConflictIdentityExists, Message: "archive prompt session mismatch"}
+				}
+				continue
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("import prompt %d check: %w", p.ID, err)
+			}
+			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(p.Provenance))
 			if err != nil {
 				return fmt.Errorf("import prompt %d provenance: %w", p.ID, err)
 			}
 			err = q.ImportPrompt(ctx, dbgen.ImportPromptParams{
-				SyncID:    sqlNullString(normalizeExistingSyncID(p.SyncID, "prompt")),
+				SyncID:    sqlNullString(p.SyncID),
 				SessionID: p.SessionID, Content: p.Content, CreatedAt: p.CreatedAt,
 				IsDeleted: boolToInt64(p.IsDeleted), ProvenanceID: provenanceID,
 			})

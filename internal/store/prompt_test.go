@@ -1,7 +1,14 @@
 package store
 
-import "context"
-import "testing"
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
 
 func TestPromptProjectNullScan(t *testing.T) {
 	s := newTestStore(t)
@@ -54,5 +61,50 @@ func TestPromptProjectNullScan(t *testing.T) {
 	}
 	if !found {
 		t.Error("exported prompts missing the test prompt")
+	}
+}
+
+func TestPromptUsesSharedCapturePolicy(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "prompt-capture", "mnemo")
+	s.cfg.MaxObservationLength = 12
+
+	raw := "<PRIVATE>HIDDEN_PROMPT</private>x" + strings.Repeat("é", 10)
+	want := "[REDACTED]x... [truncated]"
+	id, err := s.AddObservation(ctx, AddObservationParams{
+		SessionID: sessionID, Project: "mnemo", Type: "note",
+		Title: "capture", Content: raw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs, err := s.GetObservation(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddPrompt(ctx, AddPromptParams{SessionID: sessionID, Project: "mnemo", Content: raw}); err != nil {
+		t.Fatal(err)
+	}
+	prompts, err := s.RecentPrompts(ctx, "mnemo", 10)
+	if err != nil || len(prompts) != 1 {
+		t.Fatalf("read captured prompt: %d (%v)", len(prompts), err)
+	}
+	if prompts[0].Content != obs.Content || prompts[0].Content != want || !utf8.ValidString(prompts[0].Content) {
+		t.Fatalf("prompt and observation capture diverged: %q, %q", prompts[0].Content, obs.Content)
+	}
+	for _, content := range []string{
+		"<private>HIDDEN_UNCLOSED",
+		"<private>outer<private>inner</private>tail</private>",
+	} {
+		_, err := s.AddPrompt(ctx, AddPromptParams{SessionID: sessionID, Project: "mnemo", Content: content})
+		var coded *protocol.Error
+		if !errors.As(err, &coded) || coded.Code != protocol.CodePrivacyRestricted {
+			t.Fatalf("expected private content rejection, got %v", err)
+		}
+	}
+	prompts, err = s.RecentPrompts(ctx, "mnemo", 10)
+	if err != nil || len(prompts) != 1 {
+		t.Fatalf("rejected prompts changed persisted state: %d (%v)", len(prompts), err)
 	}
 }

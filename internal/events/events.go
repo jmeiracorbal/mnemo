@@ -543,15 +543,29 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 	}
 	defer cancel()
 	if err := reqCtx.Err(); err != nil {
-		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
+		c.replyQueryError(message.Reply, err)
 		return
 	}
 	payload, err := c.store.ExecuteProtocolRequest(reqCtx, message.Data)
+	if contextErr := reqCtx.Err(); contextErr != nil {
+		err = contextErr
+	}
 	if err != nil {
-		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
+		c.replyQueryError(message.Reply, err)
 		return
 	}
 	c.replyTo(message.Reply, payload)
+}
+
+func (c *Controller) replyQueryError(subject string, err error) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		c.replyProtocolError(subject, protocol.CodeDeadlineExceeded, context.DeadlineExceeded.Error())
+	case errors.Is(err, context.Canceled):
+		c.replyProtocolError(subject, protocol.CodeCanceled, context.Canceled.Error())
+	default:
+		c.replyProtocolError(subject, protocol.CodeInternal, err.Error())
+	}
 }
 
 func (c *Controller) replyProtocolError(subject string, code protocol.ErrorCode, message string) {

@@ -40,6 +40,7 @@ const (
 	ReasonIdentityMismatch       DeliveryReason = "identity_mismatch"
 	ReasonInvalidEvent           DeliveryReason = "invalid_event"
 	ReasonInvalidEventPayload    DeliveryReason = "invalid_event_payload"
+	ReasonInvalidObservation     DeliveryReason = "invalid_observation"
 	ReasonUnsupportedEvent       DeliveryReason = "unsupported_event_type"
 	ReasonInvalidCommand         DeliveryReason = "invalid_command"
 	ReasonMissingExecution       DeliveryReason = "missing_execution_binding"

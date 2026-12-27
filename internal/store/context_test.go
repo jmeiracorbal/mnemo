@@ -137,7 +137,7 @@ func TestFormatContextQueryErrors(t *testing.T) {
 	t.Run("recent sessions error", func(t *testing.T) {
 		s := newTestStore(t)
 		_ = s.Close()
-		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", "", ContextOptions{}); err == nil {
 			t.Fatalf("expected format context to fail from recent sessions")
 		}
 	})
@@ -150,7 +150,7 @@ func TestFormatContextQueryErrors(t *testing.T) {
 		if _, err := s.db.Exec("DROP TABLE observations"); err != nil {
 			t.Fatalf("drop observations: %v", err)
 		}
-		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", "", ContextOptions{}); err == nil {
 			t.Fatalf("expected format context to fail from recent observations")
 		}
 	})
@@ -163,7 +163,7 @@ func TestFormatContextQueryErrors(t *testing.T) {
 		if _, err := s.db.Exec("DROP TABLE user_prompts"); err != nil {
 			t.Fatalf("drop prompts: %v", err)
 		}
-		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", "", ContextOptions{}); err == nil {
 			t.Fatalf("expected format context to fail from recent prompts")
 		}
 	})
@@ -182,7 +182,7 @@ func TestFormatContextIncludesSessionSummary(t *testing.T) {
 	if err := s.EndSession(context.Background(), sC, "has summary"); err != nil {
 		t.Fatalf("end session: %v", err)
 	}
-	ctx, err := s.FormatContext(context.Background(), "mnemo", "project")
+	ctx, err := s.FormatContext(context.Background(), "mnemo", "project", ContextOptions{})
 	if err != nil {
 		t.Fatalf("format context with summary: %v", err)
 	}

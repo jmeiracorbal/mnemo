@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -136,5 +137,31 @@ func TestCreateInputValidation(t *testing.T) {
 	input.Content = ""
 	if err := input.Validate(); err == nil {
 		t.Fatal("accepted empty content")
+	}
+}
+
+func TestContextErrorSemanticsSurviveProtocolEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		code ErrorCode
+		want error
+	}{
+		{CodeCanceled, context.Canceled},
+		{CodeDeadlineExceeded, context.DeadlineExceeded},
+	} {
+		body, err := json.Marshal(Response{Version: Version, Error: &Error{Code: tc.code, Message: tc.want.Error()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result Response
+		if err := json.Unmarshal(body, &result); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(result.Error, tc.want) {
+			t.Fatalf("protocol error lost context semantics: %+v", result.Error)
+		}
+	}
+	internal := &Error{Code: CodeInternal, Message: context.DeadlineExceeded.Error()}
+	if errors.Is(internal, context.DeadlineExceeded) || errors.Is(internal, context.Canceled) {
+		t.Fatal("internal error must not masquerade as cancellation")
 	}
 }

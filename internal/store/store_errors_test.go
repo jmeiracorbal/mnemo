@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -305,4 +306,92 @@ func TestPersistenceErrorPropagation(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSyncIDFailureAbortsMemoryWrites(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "sync-id-failure", "mnemo")
+	event, err := protocol.NewEvent(protocol.EventExecutionStarted, "mnemo", "sync-id-execution", protocol.ExecutionStartedPayload{Directory: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTestEvent(t, s, event); err != nil {
+		t.Fatal(err)
+	}
+	fact, err := protocol.NewEvent(protocol.EventGitCommitCreated, "mnemo", "sync-id-execution", protocol.GitCommitCreatedPayload{Hash: "commit", Message: "durable fact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := testEventIdentity(t, fact)
+
+	// Fault injection is isolated to this Store instance.
+	original := s.entropy
+	entropyErr := errors.New("entropy unavailable")
+	s.entropy = iotest.ErrReader(entropyErr)
+
+	// A second independent store still allocates identifiers normally.
+	other := newTestStore(t)
+	otherSession := newTestSession(t, other, "independent-entropy", "mnemo")
+	if _, err := other.AddPrompt(ctx, AddPromptParams{SessionID: otherSession, Project: "mnemo", Content: "independent prompt"}); err != nil {
+		t.Fatalf("entropy failure escaped its store: %v", err)
+	}
+
+	if id, err := newSyncID(s.entropy, "obs"); id != "" || !errors.Is(err, entropyErr) {
+		t.Fatalf("identifier generation returned %q (%v)", id, err)
+	}
+	if id, err := s.AddObservation(ctx, AddObservationParams{
+		SessionID: sessionID, Project: "mnemo", Type: "note", Title: "new", Content: "new content",
+		Provenance: ProvenanceInput{AgentID: AgentCLI, SourceKindID: SourceCLI},
+	}); id != 0 || !errors.Is(err, entropyErr) {
+		t.Fatalf("observation write returned %d (%v)", id, err)
+	}
+	if id, err := s.AddPrompt(ctx, AddPromptParams{SessionID: sessionID, Project: "mnemo", Content: "new prompt"}); id != 0 || !errors.Is(err, entropyErr) {
+		t.Fatalf("prompt write returned %d (%v)", id, err)
+	}
+	err = s.ApplyDurableEvent(ctx, identity, fact)
+	var fault *protocol.DeliveryFault
+	if !errors.As(err, &fault) || fault.Class != protocol.DeliveryTransient || !errors.Is(err, entropyErr) {
+		t.Fatalf("event generation failure was not retained: %v", err)
+	}
+	stats, err := s.Stats(ctx)
+	if err != nil || stats.TotalObservations != 0 || stats.TotalPrompts != 0 {
+		t.Fatalf("failed writes left partial memory: %+v (%v)", stats, err)
+	}
+	// The original delivery can complete once the source of entropy recovers.
+	s.entropy = original
+	if err := s.ApplyDurableEvent(ctx, identity, fact); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ApplyDurableEvent(ctx, identity, fact); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = s.Stats(ctx)
+	if err != nil || stats.TotalObservations != 1 || stats.TotalPrompts != 0 {
+		t.Fatalf("redelivery did not commit exactly once: %+v (%v)", stats, err)
+	}
+}
+
+func TestTransactionsRejectMissingHooks(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "tx-hooks", "project")
+	hooks := s.hooks
+	for _, missing := range []storeHooks{
+		{commit: hooks.commit},
+		{beginTx: hooks.beginTx},
+	} {
+		s.hooks = missing
+		if id, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: sessionID, Project: "project", Type: "note",
+			Title: "unconfigured transaction", Content: "must not persist",
+		}); id != 0 || err == nil || !strings.Contains(err.Error(), "transaction hooks are required") {
+			t.Fatalf("missing hooks returned %d (%v)", id, err)
+		}
+	}
+	s.hooks = hooks
+	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unconfigured transaction left memory: %d (%v)", len(rows), err)
+	}
 }

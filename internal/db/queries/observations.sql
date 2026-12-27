@@ -124,15 +124,11 @@ WHERE observation_id IN (sqlc.slice('observation_ids'))
   AND is_deleted = 0
 ORDER BY observation_id, tag;
 
--- name: CountObservationsByHash :one
-SELECT COUNT(*) FROM observations
-WHERE normalized_hash = ? AND is_deleted = 0;
-
 -- name: FindObservationByHashAndProject :one
 SELECT o.id
 FROM observations o
 JOIN sessions s ON s.id = o.session_id
 WHERE o.normalized_hash = sqlc.narg('normalized_hash')
-  AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
+  AND s.project = sqlc.arg('project')
   AND o.is_deleted = 0
 LIMIT 1;

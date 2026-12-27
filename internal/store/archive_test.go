@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func TestExportImportEdgeBranches(t *testing.T) {
@@ -63,6 +65,8 @@ func TestExportImportEdgeBranches(t *testing.T) {
 		_, err := s.Import(context.Background(), &ExportData{
 			Observations: []Observation{{
 				ID:        1,
+				SyncID:    "obs-missing-session",
+				Project:   nullableString("mnemo"),
 				SessionID: "missing-session",
 				Type:      "bugfix",
 				Title:     "x",
@@ -82,6 +86,7 @@ func TestExportImportEdgeBranches(t *testing.T) {
 		_, err := s.Import(context.Background(), &ExportData{
 			Prompts: []Prompt{{
 				ID:        1,
+				SyncID:    "prompt-missing-session",
 				SessionID: "missing-session",
 				Content:   "prompt",
 				Project:   "mnemo",
@@ -269,5 +274,97 @@ func TestSessionTagsExportImportRoundTrip(t *testing.T) {
 	}
 	if !tagSet2["feature"] || !tagSet2["sync"] {
 		t.Errorf("expected tags [feature, sync] after import, got: %v", sess.Tags)
+	}
+}
+
+func TestImportRequiresStableIdentityAndRollsBack(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	project := "archive-project"
+	for _, data := range []*ExportData{
+		{Observations: []Observation{{SessionID: "archive-session", Project: &project, Content: "missing identity"}}},
+		{Prompts: []Prompt{{SessionID: "archive-session", Project: project, Content: "missing identity"}}},
+	} {
+		data.Sessions = []Session{{ID: "archive-session", Project: project, Directory: t.TempDir(), StartedAt: Now()}}
+		result, err := s.Import(ctx, data)
+		var coded *protocol.Error
+		if result != nil || !errors.As(err, &coded) || coded.Code != protocol.CodeInvalidReference {
+			t.Fatalf("invalid archive identity was accepted: %+v (%v)", result, err)
+		}
+		if _, err := s.GetSession(ctx, "archive-session"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("rejected archive left a session: %v", err)
+		}
+	}
+}
+
+func TestImportUsesIdentityInsteadOfContent(t *testing.T) {
+	src := newTestStore(t)
+	ctx := context.Background()
+	for _, project := range []string{"project-a", "project-b"} {
+		id := newTestSession(t, src, project, project)
+		if _, err := src.AddObservation(ctx, AddObservationParams{
+			SessionID: id, Project: project, Type: "note", Title: "same", Content: "same content",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := src.Export(ctx)
+	if err != nil || len(data.Observations) != 2 {
+		t.Fatalf("export observations: %+v (%v)", data, err)
+	}
+	dst := newTestStore(t)
+	first, err := dst.Import(ctx, data)
+	if err != nil || first.ObservationsImported != 2 {
+		t.Fatalf("distinct archive identities were consolidated: %+v (%v)", first, err)
+	}
+	replay, err := dst.Import(ctx, data)
+	if err != nil || replay.ObservationsImported != 0 {
+		t.Fatalf("archive identity replay changed state: %+v (%v)", replay, err)
+	}
+}
+
+func TestArchivePromptReplayPreservesIdentityAndMissingProvenance(t *testing.T) {
+	ctx := context.Background()
+	src := newTestStore(t)
+	sessionID := newTestSession(t, src, "archive-prompt", "project-a")
+	if _, err := src.AddPrompt(ctx, AddPromptParams{
+		SessionID: sessionID, Project: "project-a", Content: "original prompt",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := src.Export(ctx)
+	if err != nil || len(data.Prompts) != 1 {
+		t.Fatalf("export: %+v (%v)", data, err)
+	}
+	dst := newTestStore(t)
+	first, err := dst.Import(ctx, data)
+	if err != nil || first.PromptsImported != 1 {
+		t.Fatalf("first import: %+v (%v)", first, err)
+	}
+	replay, err := dst.Import(ctx, data)
+	if err != nil || replay.PromptsImported != 0 {
+		t.Fatalf("replayed import: %+v (%v)", replay, err)
+	}
+	prompts, err := dst.RecentPrompts(ctx, "project-a", 10)
+	if err != nil || len(prompts) != 1 || prompts[0].SyncID != data.Prompts[0].SyncID ||
+		prompts[0].Provenance != nil {
+		t.Fatalf("prompt identity or provenance changed: %+v (%v)", prompts, err)
+	}
+	anotherSession := newTestSession(t, dst, "archive-other-session", "project-a")
+	data.Sessions = nil
+	data.Prompts[0].SessionID = anotherSession
+	conflict, err := dst.Import(ctx, data)
+	var sessionError *protocol.Error
+	if conflict != nil || !errors.As(err, &sessionError) || sessionError.Code != protocol.CodeConflict ||
+		sessionError.Reason != protocol.ConflictIdentityExists {
+		t.Fatalf("same-project session mismatch accepted: %+v (%v)", conflict, err)
+	}
+	foreign := newTestSession(t, dst, "archive-foreign", "project-b")
+	data.Prompts[0].SessionID = foreign
+	data.Prompts[0].Project = "project-b"
+	result, err := dst.Import(ctx, data)
+	var coded *protocol.Error
+	if result != nil || !errors.As(err, &coded) || coded.Code != protocol.CodeProjectMismatch {
+		t.Fatalf("foreign identity accepted: %+v (%v)", result, err)
 	}
 }
