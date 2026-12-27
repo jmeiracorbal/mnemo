@@ -256,7 +256,9 @@ func TestMCPControllerBackendPropagatesDeadlineEndToEnd(t *testing.T) {
 	go func() { runDone <- controller.Run(runCtx) }()
 	t.Cleanup(func() {
 		stopRun()
-		<-runDone
+		if runErr := <-runDone; runErr != nil {
+			t.Errorf("controller Run error = %v", runErr)
+		}
 		controller.Close()
 	})
 	select {

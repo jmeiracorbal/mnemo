@@ -95,7 +95,9 @@ func startContextTestController(t *testing.T, store ControllerStore) (Config, co
 	go func() { runDone <- controller.Run(runCtx) }()
 	t.Cleanup(func() {
 		stopRun()
-		<-runDone
+		if runErr := <-runDone; runErr != nil {
+			t.Errorf("controller Run error = %v", runErr)
+		}
 		controller.Close()
 	})
 	select {
@@ -115,7 +117,7 @@ func TestCallTransportContextHandling(t *testing.T) {
 		}
 
 		var resp protocol.Response
-		if err := Call(nil, cfg, req, &resp); err == nil {
+		if err := Call(nil, cfg, req, &resp); err == nil { //nolint:staticcheck // intentionally testing nil context rejection
 			t.Fatal("Call with nil context succeeded, want error")
 		}
 
@@ -176,10 +178,15 @@ func TestCallTransportContextHandling(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		callDone := make(chan error, 1)
+		type callResult struct {
+			resp protocol.Response
+			err  error
+		}
+		callDone := make(chan callResult, 1)
 		go func() {
 			var resp protocol.Response
-			callDone <- Call(context.Background(), cfg, req, &resp)
+			err := Call(context.Background(), cfg, req, &resp)
+			callDone <- callResult{resp: resp, err: err}
 		}()
 
 		select {
@@ -199,7 +206,10 @@ func TestCallTransportContextHandling(t *testing.T) {
 			t.Fatal("controller store did not observe controller shutdown")
 		}
 		select {
-		case <-callDone:
+		case res := <-callDone:
+			if res.err == nil && res.resp.Error == nil {
+				t.Fatal("Call succeeded after controller shutdown, want transport or protocol error")
+			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("Call did not return after controller shutdown")
 		}

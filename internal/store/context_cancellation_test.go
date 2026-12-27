@@ -176,7 +176,7 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ExecuteProtocolRequest(nil, rawSearch); err == nil {
+		if _, err := s.ExecuteProtocolRequest(nil, rawSearch); err == nil { //nolint:staticcheck // intentionally testing nil context rejection
 			t.Fatal("ExecuteProtocolRequest(nil) succeeded, want error")
 		}
 		if _, err := s.ExecuteProtocolRequest(canceled, rawSearch); !errors.Is(err, context.Canceled) {
@@ -193,7 +193,7 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ApplyCommand(nil, protocol.NewDeliveryIdentity("cmd-nil", rawCmd), rawCmd); err == nil {
+		if _, err := s.ApplyCommand(nil, protocol.NewDeliveryIdentity("cmd-nil", rawCmd), rawCmd); err == nil { //nolint:staticcheck // intentionally testing nil context rejection
 			t.Fatal("ApplyCommand(nil) succeeded, want error")
 		}
 		if _, err := s.ApplyCommand(canceled, protocol.NewDeliveryIdentity("cmd-pre-cancel", rawCmd), rawCmd); !errors.Is(err, context.Canceled) {
@@ -235,7 +235,9 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		go func() { runDone <- controller.Run(runCtx) }()
 		defer func() {
 			stopRun()
-			<-runDone
+			if runErr := <-runDone; runErr != nil {
+				t.Errorf("controller Run error = %v", runErr)
+			}
 			controller.Close()
 		}()
 		select {
@@ -338,7 +340,9 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		case <-controller1.Ready():
 		case <-time.After(5 * time.Second):
 			stopRun1()
-			<-runDone1
+			if runErr := <-runDone1; runErr != nil {
+				t.Errorf("controller 1 Run error = %v", runErr)
+			}
 			controller1.Close()
 			_ = memory1.Close()
 			t.Fatal("controller 1 did not become ready")
@@ -358,7 +362,9 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		err = events.Call(callerCtx, cfg, createReq, &resp)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			stopRun1()
-			<-runDone1
+			if runErr := <-runDone1; runErr != nil {
+				t.Errorf("controller 1 Run error = %v", runErr)
+			}
 			controller1.Close()
 			_ = memory1.Close()
 			t.Fatalf("events.Call error = %v, want context.DeadlineExceeded", err)
@@ -368,7 +374,9 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		case <-commitAborted:
 		case <-time.After(3 * time.Second):
 			stopRun1()
-			<-runDone1
+			if runErr := <-runDone1; runErr != nil {
+				t.Errorf("controller 1 Run error = %v", runErr)
+			}
 			controller1.Close()
 			_ = memory1.Close()
 			t.Fatal("controller 1 never attempted to commit durable command")
@@ -414,7 +422,9 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 		go func() { runDone2 <- controller2.Run(runCtx2) }()
 		defer func() {
 			stopRun2()
-			<-runDone2
+			if runErr := <-runDone2; runErr != nil {
+				t.Errorf("controller 2 Run error = %v", runErr)
+			}
 			controller2.Close()
 		}()
 		select {
