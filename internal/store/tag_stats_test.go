@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ func TestTagStatsMinCount(t *testing.T) {
 
 	add := func(title string, tags []string) {
 		t.Helper()
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsMin,
 			Type:      "decision",
 			Title:     title,
@@ -31,7 +32,7 @@ func TestTagStatsMinCount(t *testing.T) {
 	add("obs4", []string{"common", "rare"})
 
 	// min_count=3 must return only "common".
-	tags, err := s.TagStats("proj-min", TagStatsOptions{MinCount: 3})
+	tags, err := s.TagStats(context.Background(), "proj-min", TagStatsOptions{MinCount: 3})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestTagStatsMaxCount(t *testing.T) {
 
 	add := func(title string, tags []string) {
 		t.Helper()
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsMax,
 			Type:      "decision",
 			Title:     title,
@@ -72,7 +73,7 @@ func TestTagStatsMaxCount(t *testing.T) {
 	add("obs5", []string{"noisy", "low"})
 
 	// max_count=2 must return only "low".
-	tags, err := s.TagStats("proj-max", TagStatsOptions{MaxCount: 2})
+	tags, err := s.TagStats(context.Background(), "proj-max", TagStatsOptions{MaxCount: 2})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -90,7 +91,7 @@ func TestTagStatsUnusedSince(t *testing.T) {
 
 	add := func(title string, tags []string) int64 {
 		t.Helper()
-		id, err := s.AddObservation(AddObservationParams{
+		id, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsStale,
 			Type:      "decision",
 			Title:     title,
@@ -126,7 +127,7 @@ func TestTagStatsUnusedSince(t *testing.T) {
 		t.Fatalf("backdate observation: %v", err)
 	}
 
-	tags, err := s.TagStats("proj-stale", TagStatsOptions{UnusedSince: cutoff})
+	tags, err := s.TagStats(context.Background(), "proj-stale", TagStatsOptions{UnusedSince: cutoff})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -153,7 +154,7 @@ func TestTagStatsSortByStale(t *testing.T) {
 		{"tag-gamma", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, // oldest
 	}
 	for i, e := range entries {
-		id, err := s.AddObservation(AddObservationParams{
+		id, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsSort,
 			Type:      "decision",
 			Title:     fmt.Sprintf("obs%d", i),
@@ -172,7 +173,7 @@ func TestTagStatsSortByStale(t *testing.T) {
 		}
 	}
 
-	tags, err := s.TagStats("proj-sort", TagStatsOptions{SortBy: "stale"})
+	tags, err := s.TagStats(context.Background(), "proj-sort", TagStatsOptions{SortBy: "stale"})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -194,7 +195,7 @@ func TestTagStatsLimit(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		tag := fmt.Sprintf("tag%d", i)
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsLimit,
 			Type:      "decision",
 			Title:     tag,
@@ -206,7 +207,7 @@ func TestTagStatsLimit(t *testing.T) {
 		}
 	}
 
-	tags, err := s.TagStats("proj-limit", TagStatsOptions{Limit: 3})
+	tags, err := s.TagStats(context.Background(), "proj-limit", TagStatsOptions{Limit: 3})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -221,7 +222,7 @@ func TestTagStatsDoesNotBreakListTags(t *testing.T) {
 
 	add := func(title string, tags []string) {
 		t.Helper()
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsCompat,
 			Type:      "decision",
 			Title:     title,
@@ -236,11 +237,11 @@ func TestTagStatsDoesNotBreakListTags(t *testing.T) {
 	add("obs1", []string{"auth", "backend"})
 	add("obs2", []string{"auth"})
 
-	listResult, err := s.ListTags("proj-compat")
+	listResult, err := s.ListTags(context.Background(), "proj-compat")
 	if err != nil {
 		t.Fatalf("ListTags: %v", err)
 	}
-	statsResult, err := s.TagStats("proj-compat", TagStatsOptions{})
+	statsResult, err := s.TagStats(context.Background(), "proj-compat", TagStatsOptions{})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}
@@ -307,7 +308,7 @@ func TestTagStatsSortByAlpha(t *testing.T) {
 	sessTsAlpha := newTestSession(t, s, "sess-ts-alpha", "proj-alpha")
 
 	for _, tag := range []string{"zeta", "alpha", "mango"} {
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTsAlpha,
 			Type:      "decision",
 			Title:     tag,
@@ -319,7 +320,7 @@ func TestTagStatsSortByAlpha(t *testing.T) {
 		}
 	}
 
-	tags, err := s.TagStats("proj-alpha", TagStatsOptions{SortBy: "alpha"})
+	tags, err := s.TagStats(context.Background(), "proj-alpha", TagStatsOptions{SortBy: "alpha"})
 	if err != nil {
 		t.Fatalf("TagStats: %v", err)
 	}

@@ -44,7 +44,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := seed.ApplyCommand(protocol.NewDeliveryIdentity("seed-delivery", payload), payload)
+	raw, err := seed.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("seed-delivery", payload), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,15 +56,15 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	if err := json.Unmarshal(response.Payload, &resolved); err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := seed.ResolveMCPInstanceSession("foreign-project", home, "foreign-instance", os.Getpid())
+	foreign, err := seed.ResolveMCPInstanceSession(context.Background(), "foreign-project", home, "foreign-instance", os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign2, err := seed.ResolveMCPInstanceSession("foreign-project", home, "foreign-instance-2", os.Getpid())
+	foreign2, err := seed.ResolveMCPInstanceSession(context.Background(), "foreign-project", home, "foreign-instance-2", os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := seed.AddObservation(store.AddObservationParams{
+	if _, err := seed.AddObservation(context.Background(), store.AddObservationParams{
 		SessionID: foreign2, Project: "foreign-project", Type: "manual", Title: "Valid foreign memory", Content: "preserve",
 	}); err != nil {
 		t.Fatal(err)

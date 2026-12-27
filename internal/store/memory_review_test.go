@@ -1,15 +1,16 @@
 package store
 
+import "context"
 import "testing"
 
 func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 	s := newTestStore(t)
 	provenance := ProvenanceInput{AgentID: AgentCursor, SourceKindID: SourceMCP, ToolID: ToolMemSave}
-	sessID, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-review", 0)
+	sessID, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-review", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sessID,
 		Type:       "decision",
 		Title:      "Cache strategy",
@@ -21,7 +22,7 @@ func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add first: %v", err)
 	}
-	secondID, err := s.AddObservation(AddObservationParams{
+	secondID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sessID,
 		Type:       "decision",
 		Title:      "Cache   strategy",
@@ -34,7 +35,7 @@ func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 		t.Fatalf("add second: %v", err)
 	}
 
-	report, err := s.ReviewMemoryConflicts(MemoryReviewOptions{Project: "alpha"})
+	report, err := s.ReviewMemoryConflicts(context.Background(), MemoryReviewOptions{Project: "alpha"})
 	if err != nil {
 		t.Fatalf("review conflicts: %v", err)
 	}
@@ -51,10 +52,10 @@ func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 		t.Fatalf("review observation missing provenance: %+v", report.Groups[0].Observations[0])
 	}
 
-	if err := s.SupersedeMemory(firstID, secondID, "newer decision is canonical"); err != nil {
+	if err := s.SupersedeMemory(context.Background(), firstID, secondID, "newer decision is canonical"); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
-	report, err = s.ReviewMemoryConflicts(MemoryReviewOptions{Project: "alpha"})
+	report, err = s.ReviewMemoryConflicts(context.Background(), MemoryReviewOptions{Project: "alpha"})
 	if err != nil {
 		t.Fatalf("review after supersede: %v", err)
 	}
@@ -65,11 +66,11 @@ func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 
 func TestReviewMemoryConflictsDetectsTopicConflictAndConsolidatesTopic(t *testing.T) {
 	s := newTestStore(t)
-	sTopic, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s-topic", 0)
+	sTopic, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-topic", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sTopic,
 		Type:      "decision",
 		Title:     "Use REST",
@@ -80,7 +81,7 @@ func TestReviewMemoryConflictsDetectsTopicConflictAndConsolidatesTopic(t *testin
 	if err != nil {
 		t.Fatalf("add topic observation: %v", err)
 	}
-	otherTopicID, err := s.AddObservation(AddObservationParams{
+	otherTopicID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sTopic,
 		Type:      "decision",
 		Title:     "Use GraphQL",
@@ -92,28 +93,28 @@ func TestReviewMemoryConflictsDetectsTopicConflictAndConsolidatesTopic(t *testin
 		t.Fatalf("add other topic observation: %v", err)
 	}
 
-	plan, err := s.PlanMemoryTopicConsolidation("architecture/graphql", "architecture/api", "alpha", "")
+	plan, err := s.PlanMemoryTopicConsolidation(context.Background(), "architecture/graphql", "architecture/api", "alpha", "")
 	if err != nil {
 		t.Fatalf("plan consolidation: %v", err)
 	}
 	if plan.Total != 1 || len(plan.IDs) != 1 || plan.IDs[0] != otherTopicID {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
-	if _, err := s.ConsolidateMemoryTopic("architecture/graphql", "architecture/api", "alpha", ""); err != nil {
+	if _, err := s.ConsolidateMemoryTopic(context.Background(), "architecture/graphql", "architecture/api", "alpha", ""); err != nil {
 		t.Fatalf("consolidate topic: %v", err)
 	}
 
-	report, err := s.ReviewMemoryConflicts(MemoryReviewOptions{Project: "alpha", TopicKey: "architecture/api"})
+	report, err := s.ReviewMemoryConflicts(context.Background(), MemoryReviewOptions{Project: "alpha", TopicKey: "architecture/api"})
 	if err != nil {
 		t.Fatalf("review topic conflicts: %v", err)
 	}
 	if report.Total != 1 || report.Groups[0].Kind != "topic-conflict" {
 		t.Fatalf("unexpected topic conflict report: %+v", report)
 	}
-	if err := s.MarkMemoryStale(firstID, "GraphQL decision superseded REST"); err != nil {
+	if err := s.MarkMemoryStale(context.Background(), firstID, "GraphQL decision superseded REST"); err != nil {
 		t.Fatalf("mark stale: %v", err)
 	}
-	report, err = s.ReviewMemoryConflicts(MemoryReviewOptions{Project: "alpha", TopicKey: "architecture/api"})
+	report, err = s.ReviewMemoryConflicts(context.Background(), MemoryReviewOptions{Project: "alpha", TopicKey: "architecture/api"})
 	if err != nil {
 		t.Fatalf("review after stale: %v", err)
 	}

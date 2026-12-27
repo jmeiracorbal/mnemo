@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,12 +10,12 @@ import (
 func TestScopeFiltersSearchAndContext(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "decision",
 		Title:     "Project auth",
@@ -25,7 +26,7 @@ func TestScopeFiltersSearchAndContext(t *testing.T) {
 		t.Fatalf("add project observation: %v", err)
 	}
 
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: s1,
 		Type:      "decision",
 		Title:     "Personal note",
@@ -36,7 +37,7 @@ func TestScopeFiltersSearchAndContext(t *testing.T) {
 		t.Fatalf("add personal observation: %v", err)
 	}
 
-	projectResults, err := s.Search("regex", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
+	projectResults, err := s.Search(context.Background(), "regex", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
 	if err != nil {
 		t.Fatalf("search project scope: %v", err)
 	}
@@ -44,7 +45,7 @@ func TestScopeFiltersSearchAndContext(t *testing.T) {
 		t.Fatalf("expected no project-scope regex results, got %d", len(projectResults))
 	}
 
-	personalResults, err := s.Search("regex", SearchOptions{Project: "mnemo", Scope: "personal", Limit: 10})
+	personalResults, err := s.Search(context.Background(), "regex", SearchOptions{Project: "mnemo", Scope: "personal", Limit: 10})
 	if err != nil {
 		t.Fatalf("search personal scope: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestScopeFiltersSearchAndContext(t *testing.T) {
 		t.Fatalf("expected 1 personal-scope result, got %d", len(personalResults))
 	}
 
-	ctx, err := s.FormatContext("mnemo", "personal")
+	ctx, err := s.FormatContext(context.Background(), "mnemo", "personal")
 	if err != nil {
 		t.Fatalf("format context personal: %v", err)
 	}
@@ -68,7 +69,7 @@ func TestSearchFilterByTags(t *testing.T) {
 	s := newTestStore(t)
 	sessID := newTestSession(t, s, "sess-search-tags", "mnemo")
 
-	_, err := s.AddObservation(AddObservationParams{
+	_, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessID,
 		Type:      "decision",
 		Title:     "jwt authentication middleware",
@@ -79,7 +80,7 @@ func TestSearchFilterByTags(t *testing.T) {
 		t.Fatalf("AddObservation auth: %v", err)
 	}
 
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessID,
 		Type:      "decision",
 		Title:     "sqlite schema migrations",
@@ -91,7 +92,7 @@ func TestSearchFilterByTags(t *testing.T) {
 	}
 
 	// "auth" tag present only in first observation
-	results, err := s.Search("jwt", SearchOptions{Tags: []string{"auth"}})
+	results, err := s.Search(context.Background(), "jwt", SearchOptions{Tags: []string{"auth"}})
 	if err != nil {
 		t.Fatalf("Search with auth tag: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestSearchFilterByTags(t *testing.T) {
 	}
 
 	// "backend" tag present in both
-	results, err = s.Search("decision", SearchOptions{Tags: []string{"backend"}})
+	results, err = s.Search(context.Background(), "decision", SearchOptions{Tags: []string{"backend"}})
 	if err != nil {
 		t.Fatalf("Search with backend tag: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestSearchResultsHaveTags(t *testing.T) {
 	s := newTestStore(t)
 	sessID := newTestSession(t, s, "sess-search-tags-load", "mnemo")
 
-	_, err := s.AddObservation(AddObservationParams{
+	_, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessID,
 		Type:      "decision",
 		Title:     "tagged memory observation",
@@ -127,7 +128,7 @@ func TestSearchResultsHaveTags(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	results, err := s.Search("tagged memory", SearchOptions{})
+	results, err := s.Search(context.Background(), "tagged memory", SearchOptions{})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestSearchEmptyQueryByTag(t *testing.T) {
 
 	addObs := func(title, content string, tags []string) {
 		t.Helper()
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessBrowse,
 			Type:      "decision",
 			Title:     title,
@@ -162,7 +163,7 @@ func TestSearchEmptyQueryByTag(t *testing.T) {
 	addObs("cache layer", "Redis setup", []string{"cache", "backend"})
 	addObs("database schema", "migrations", []string{"database"})
 
-	results, err := s.Search("", SearchOptions{Project: "mnemo", Tags: []string{"backend"}})
+	results, err := s.Search(context.Background(), "", SearchOptions{Project: "mnemo", Tags: []string{"backend"}})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -195,7 +196,7 @@ func TestSearchEmptyQueryByTopicKey(t *testing.T) {
 
 	// Note: AddObservation upserts by topic_key — each unique key gets one observation.
 	for i, tk := range []string{"auth/jwt", "auth/session", "cache/redis"} {
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessTopickey,
 			Type:      "decision",
 			Title:     fmt.Sprintf("obs %d", i),
@@ -208,7 +209,7 @@ func TestSearchEmptyQueryByTopicKey(t *testing.T) {
 	}
 
 	// Filter by exact topic_key — should return exactly 1
-	results, err := s.Search("", SearchOptions{Project: "mnemo", TopicKey: "auth/jwt"})
+	results, err := s.Search(context.Background(), "", SearchOptions{Project: "mnemo", TopicKey: "auth/jwt"})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -220,7 +221,7 @@ func TestSearchEmptyQueryByTopicKey(t *testing.T) {
 	}
 
 	// Non-matching topic_key — should return 0
-	results2, err := s.Search("", SearchOptions{Project: "mnemo", TopicKey: "auth"})
+	results2, err := s.Search(context.Background(), "", SearchOptions{Project: "mnemo", TopicKey: "auth"})
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
@@ -235,7 +236,7 @@ func TestSearchPreferTagsRankFirst(t *testing.T) {
 
 	// Tagged obs is inserted first (lower id = older). Without boost it would appear
 	// last (id DESC tiebreaker). With boost it must appear first.
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessBoost,
 		Type:      "decision",
 		Title:     "auth decision",
@@ -244,7 +245,7 @@ func TestSearchPreferTagsRankFirst(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessBoost,
 		Type:      "decision",
 		Title:     "general decision",
@@ -254,7 +255,7 @@ func TestSearchPreferTagsRankFirst(t *testing.T) {
 	}
 
 	// Baseline: without boost, untagged (newer) should appear first.
-	baseline, err := s.Search("architecture note", SearchOptions{Project: "mnemo"})
+	baseline, err := s.Search(context.Background(), "architecture note", SearchOptions{Project: "mnemo"})
 	if err != nil {
 		t.Fatalf("Search (baseline): %v", err)
 	}
@@ -266,7 +267,7 @@ func TestSearchPreferTagsRankFirst(t *testing.T) {
 	}
 
 	// With boost: tagged (older) must appear first.
-	results, err := s.Search("architecture note", SearchOptions{
+	results, err := s.Search(context.Background(), "architecture note", SearchOptions{
 		Project:    "mnemo",
 		PreferTags: []string{"auth"},
 	})
@@ -283,20 +284,20 @@ func TestSearchPreferTagsRankFirst(t *testing.T) {
 
 func TestSearchTypeFilterAndTimelineAfter(t *testing.T) {
 	s := newTestStore(t)
-	sT2, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-t2", 0)
+	sT2, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-t2", 0)
 if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	first, _ := s.AddObservation(AddObservationParams{SessionID: sT2, Type: "decision", Title: "a", Content: "a", Project: "mnemo"})
-	_, _ = s.AddObservation(AddObservationParams{SessionID: sT2, Type: "decision", Title: "aa", Content: "aa", Project: "mnemo"})
-	_, _ = s.AddObservation(AddObservationParams{SessionID: sT2, Type: "decision", Title: "b", Content: "b", Project: "mnemo"})
-	_, _ = s.AddObservation(AddObservationParams{SessionID: sT2, Type: "decision", Title: "c", Content: "c", Project: "mnemo"})
+	first, _ := s.AddObservation(context.Background(), AddObservationParams{SessionID: sT2, Type: "decision", Title: "a", Content: "a", Project: "mnemo"})
+	_, _ = s.AddObservation(context.Background(), AddObservationParams{SessionID: sT2, Type: "decision", Title: "aa", Content: "aa", Project: "mnemo"})
+	_, _ = s.AddObservation(context.Background(), AddObservationParams{SessionID: sT2, Type: "decision", Title: "b", Content: "b", Project: "mnemo"})
+	_, _ = s.AddObservation(context.Background(), AddObservationParams{SessionID: sT2, Type: "decision", Title: "c", Content: "c", Project: "mnemo"})
 
-	if _, err := s.Search("b", SearchOptions{Type: "decision", Project: "mnemo", Scope: "project", Limit: 5}); err != nil {
+	if _, err := s.Search(context.Background(), "b", SearchOptions{Type: "decision", Project: "mnemo", Scope: "project", Limit: 5}); err != nil {
 		t.Fatalf("search with type filter: %v", err)
 	}
 
-	tl, err := s.Timeline(first, 5, 5)
+	tl, err := s.Timeline(context.Background(), first, 5, 5)
 	if err != nil {
 		t.Fatalf("timeline reverse branch run: %v", err)
 	}
@@ -310,11 +311,11 @@ func TestSQLCQueriesTreatInjectionPayloadsAsData(t *testing.T) {
 	project := `mnemo'; DROP TABLE sessions; --`
 	tag := `db'); DROP TABLE observations; --`
 
-	sqlcInjection, err := s.ResolveMCPInstanceSession(project, "/tmp/mnemo", "sqlc-injection", 0)
+	sqlcInjection, err := s.ResolveMCPInstanceSession(context.Background(), project, "/tmp/mnemo", "sqlc-injection", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sqlcInjection,
 		Type:      "security",
 		Title:     "parameterized",
@@ -326,11 +327,11 @@ func TestSQLCQueriesTreatInjectionPayloadsAsData(t *testing.T) {
 	}
 
 	// Control row: different project and tag; must not appear in filtered results.
-	sqlcControl, err := s.ResolveMCPInstanceSession("safe-project", "/tmp/safe", "sqlc-control", 0)
+	sqlcControl, err := s.ResolveMCPInstanceSession(context.Background(), "safe-project", "/tmp/safe", "sqlc-control", 0)
 	if err != nil {
 		t.Fatalf("create control session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sqlcControl,
 		Type:      "security",
 		Title:     "control row",
@@ -341,7 +342,7 @@ func TestSQLCQueriesTreatInjectionPayloadsAsData(t *testing.T) {
 		t.Fatalf("add control observation: %v", err)
 	}
 
-	searchResults, err := s.Search(`" OR 1=1 --`, SearchOptions{Project: project, Tags: []string{tag}})
+	searchResults, err := s.Search(context.Background(), `" OR 1=1 --`, SearchOptions{Project: project, Tags: []string{tag}})
 	if err != nil {
 		t.Fatalf("search injection payload: %v", err)
 	}
@@ -351,7 +352,7 @@ func TestSQLCQueriesTreatInjectionPayloadsAsData(t *testing.T) {
 		}
 	}
 
-	allResults, err := s.RecentObservations(project, "project", 10, tag)
+	allResults, err := s.RecentObservations(context.Background(), project, "project", 10, tag)
 	if err != nil {
 		t.Fatalf("filter injection payload: %v", err)
 	}

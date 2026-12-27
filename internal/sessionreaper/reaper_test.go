@@ -17,7 +17,7 @@ type fakeStore struct {
 	err    error
 }
 
-func (f *fakeStore) CloseOrphanedMCPSessions(alive func(pid int) bool) (int, error) {
+func (f *fakeStore) CloseOrphanedMCPSessions(_ context.Context, alive func(pid int) bool) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweeps++
@@ -61,11 +61,11 @@ func TestReaperSweepsAtStartAndPeriodicallyUntilCancelled(t *testing.T) {
 
 func TestReaperReportsErrorsAndStaysSilentWithoutWork(t *testing.T) {
 	var log bytes.Buffer
-	Reaper{Store: &fakeStore{}, Log: &log}.sweep()
+	Reaper{Store: &fakeStore{}, Log: &log}.sweep(context.Background())
 	if log.Len() != 0 {
 		t.Fatalf("sweep without work logged %q", log.String())
 	}
-	Reaper{Store: &fakeStore{err: errors.New("db locked")}, Log: &log}.sweep()
+	Reaper{Store: &fakeStore{err: errors.New("db locked")}, Log: &log}.sweep(context.Background())
 	if !strings.Contains(log.String(), "db locked") {
 		t.Fatalf("log = %q, want error", log.String())
 	}

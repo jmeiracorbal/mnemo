@@ -1,15 +1,16 @@
 package store
 
+import "context"
 import "testing"
 
 func TestStatsProjectsOrderedByMostRecentObservation(t *testing.T) {
 	s := newTestStore(t)
 
-	s1, err := s.ResolveMCPInstanceSession("alpha", "/tmp/alpha", "s1", 0)
+	s1, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s1", 0)
 	if err != nil {
 		t.Fatalf("create session s1: %v", err)
 	}
-	s2, err := s.ResolveMCPInstanceSession("beta", "/tmp/beta", "s2", 0)
+	s2, err := s.ResolveMCPInstanceSession(context.Background(), "beta", "/tmp/beta", "s2", 0)
 	if err != nil {
 		t.Fatalf("create session s2: %v", err)
 	}
@@ -25,7 +26,7 @@ func TestStatsProjectsOrderedByMostRecentObservation(t *testing.T) {
 		t.Fatalf("insert observations: %v", err)
 	}
 
-	stats, err := s.Stats()
+	stats, err := s.Stats(context.Background())
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
@@ -40,7 +41,7 @@ func TestStatsProjectsOrderedByMostRecentObservation(t *testing.T) {
 
 func TestSessionsOrderedByMostRecentActivity(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.EnsureProject("mnemo", "mnemo"); err != nil {
+	if err := s.EnsureProject(context.Background(), "mnemo", "mnemo"); err != nil {
 		t.Fatalf("ensure project: %v", err)
 	}
 
@@ -64,7 +65,7 @@ func TestSessionsOrderedByMostRecentActivity(t *testing.T) {
 		t.Fatalf("insert latest observation: %v", err)
 	}
 
-	all, err := s.RecentSessions("", 10)
+	all, err := s.RecentSessions(context.Background(), "", 10)
 	if err != nil {
 		t.Fatalf("all sessions: %v", err)
 	}
@@ -75,7 +76,7 @@ func TestSessionsOrderedByMostRecentActivity(t *testing.T) {
 		t.Fatalf("expected s-older first in all sessions, got %s", all[0].ID)
 	}
 
-	recent, err := s.RecentSessions("", 10)
+	recent, err := s.RecentSessions(context.Background(), "", 10)
 	if err != nil {
 		t.Fatalf("recent sessions: %v", err)
 	}
@@ -90,12 +91,12 @@ func TestSessionsOrderedByMostRecentActivity(t *testing.T) {
 func TestEndSessionAndTimelineDefaults(t *testing.T) {
 	s := newTestStore(t)
 
-	sEnd, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-end", 0)
+	sEnd, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-end", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	firstID, err := s.AddObservation(AddObservationParams{
+	firstID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sEnd,
 		Type:      "note",
 		Title:     "first",
@@ -104,7 +105,7 @@ func TestEndSessionAndTimelineDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add first observation: %v", err)
 	}
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sEnd,
 		Type:      "note",
 		Title:     "second",
@@ -114,11 +115,11 @@ func TestEndSessionAndTimelineDefaults(t *testing.T) {
 		t.Fatalf("add second observation: %v", err)
 	}
 
-	if err := s.EndSession(sEnd, "finished session"); err != nil {
+	if err := s.EndSession(context.Background(), sEnd, "finished session"); err != nil {
 		t.Fatalf("end session: %v", err)
 	}
 
-	sess, err := s.GetSession(sEnd)
+	sess, err := s.GetSession(context.Background(), sEnd)
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
@@ -129,7 +130,7 @@ func TestEndSessionAndTimelineDefaults(t *testing.T) {
 		t.Fatalf("expected summary to be stored, got %+v", sess.Summary)
 	}
 
-	timeline, err := s.Timeline(firstID, 0, -1)
+	timeline, err := s.Timeline(context.Background(), firstID, 0, -1)
 	if err != nil {
 		t.Fatalf("timeline with default before/after: %v", err)
 	}
@@ -144,20 +145,20 @@ func TestEndSessionAndTimelineDefaults(t *testing.T) {
 func TestEndSessionEdgeCases(t *testing.T) {
 	s := newTestStore(t)
 
-	sEdge, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-edge", 0)
+	sEdge, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-edge", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 
-	if err := s.EndSession("missing", "ignored"); err != nil {
+	if err := s.EndSession(context.Background(), "missing", "ignored"); err != nil {
 		t.Fatalf("end missing session should be no-op: %v", err)
 	}
 
-	if err := s.EndSession(sEdge, ""); err != nil {
+	if err := s.EndSession(context.Background(), sEdge, ""); err != nil {
 		t.Fatalf("end session with empty summary: %v", err)
 	}
 
-	sess, err := s.GetSession(sEdge)
+	sess, err := s.GetSession(context.Background(), sEdge)
 	if err != nil {
 		t.Fatalf("get session: %v", err)
 	}
@@ -172,11 +173,11 @@ func TestEndSessionEdgeCases(t *testing.T) {
 func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 	s := newTestStore(t)
 
-	first, err := s.ResolveMCPInstanceSession("projectA", "/tmp/a", "instance-a", 1001)
+	first, err := s.ResolveMCPInstanceSession(context.Background(), "projectA", "/tmp/a", "instance-a", 1001)
 	if err != nil {
 		t.Fatalf("first resolve: %v", err)
 	}
-	second, err := s.ResolveMCPInstanceSession("projectA", "/different", "instance-a", 1001)
+	second, err := s.ResolveMCPInstanceSession(context.Background(), "projectA", "/different", "instance-a", 1001)
 	if err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
@@ -184,7 +185,7 @@ func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 		t.Fatalf("same MCP instance got %q then %q", first, second)
 	}
 
-	other, err := s.ResolveMCPInstanceSession("projectA", "/tmp/a", "instance-b", 1002)
+	other, err := s.ResolveMCPInstanceSession(context.Background(), "projectA", "/tmp/a", "instance-b", 1002)
 	if err != nil {
 		t.Fatalf("other instance resolve: %v", err)
 	}
@@ -192,10 +193,10 @@ func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 		t.Fatal("different MCP instances must not share a session")
 	}
 
-	if err := s.CloseMCPInstanceSessions("instance-a"); err != nil {
+	if err := s.CloseMCPInstanceSessions(context.Background(), "instance-a"); err != nil {
 		t.Fatalf("close instance sessions: %v", err)
 	}
-	closed, err := s.GetSession(first)
+	closed, err := s.GetSession(context.Background(), first)
 	if err != nil {
 		t.Fatalf("get closed session: %v", err)
 	}
@@ -203,7 +204,7 @@ func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 		t.Fatal("MCP session was not closed")
 	}
 
-	reopened, err := s.ResolveMCPInstanceSession("projectA", "/tmp/a", "instance-a", 1001)
+	reopened, err := s.ResolveMCPInstanceSession(context.Background(), "projectA", "/tmp/a", "instance-a", 1001)
 	if err != nil {
 		t.Fatalf("resolve after close: %v", err)
 	}
@@ -214,22 +215,22 @@ func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 
 func TestRecentQueriesUseDefaultLimitsAndProjectFilters(t *testing.T) {
 	s := newTestStore(t)
-	sP, err := s.ResolveMCPInstanceSession("proj-a", "/tmp/proj-a", "s-p", 0)
+	sP, err := s.ResolveMCPInstanceSession(context.Background(), "proj-a", "/tmp/proj-a", "s-p", 0)
 if err != nil {
 		t.Fatalf("create session proj-a: %v", err)
 	}
-	sQ, err := s.ResolveMCPInstanceSession("proj-b", "/tmp/proj-b", "s-q", 0)
+	sQ, err := s.ResolveMCPInstanceSession(context.Background(), "proj-b", "/tmp/proj-b", "s-q", 0)
 if err != nil {
 		t.Fatalf("create session proj-b: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{SessionID: sP, Type: "note", Title: "a", Content: "a", Project: "proj-a", Scope: "project"}); err != nil {
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sP, Type: "note", Title: "a", Content: "a", Project: "proj-a", Scope: "project"}); err != nil {
 		t.Fatalf("add observation proj-a: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{SessionID: sQ, Type: "note", Title: "b", Content: "b", Project: "proj-b", Scope: "project"}); err != nil {
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sQ, Type: "note", Title: "b", Content: "b", Project: "proj-b", Scope: "project"}); err != nil {
 		t.Fatalf("add observation proj-b: %v", err)
 	}
 
-	recent, err := s.RecentSessions("proj-a", 0)
+	recent, err := s.RecentSessions(context.Background(), "proj-a", 0)
 	if err != nil {
 		t.Fatalf("recent sessions filtered: %v", err)
 	}
@@ -237,7 +238,7 @@ if err != nil {
 		t.Fatalf("expected one proj-a recent session, got %+v", recent)
 	}
 
-	all, err := s.RecentSessions("proj-b", -1)
+	all, err := s.RecentSessions(context.Background(), "proj-b", -1)
 	if err != nil {
 		t.Fatalf("all sessions filtered: %v", err)
 	}
@@ -245,7 +246,7 @@ if err != nil {
 		t.Fatalf("expected one proj-b session, got %+v", all)
 	}
 
-	obs, err := s.RecentObservations("proj-a", "project", 0)
+	obs, err := s.RecentObservations(context.Background(), "proj-a", "project", 0)
 	if err != nil {
 		t.Fatalf("all observations defaults: %v", err)
 	}
@@ -253,7 +254,7 @@ if err != nil {
 		t.Fatalf("expected one proj-a observation, got %+v", obs)
 	}
 
-	sessionObs, err := s.SessionObservations(sP, 0)
+	sessionObs, err := s.SessionObservations(context.Background(), sP, 0)
 	if err != nil {
 		t.Fatalf("session observations default limit: %v", err)
 	}
@@ -261,7 +262,7 @@ if err != nil {
 		t.Fatalf("expected one session observation, got %d", len(sessionObs))
 	}
 
-	recentPrompts, err := s.RecentPrompts("", 0)
+	recentPrompts, err := s.RecentPrompts(context.Background(), "", 0)
 	if err != nil {
 		t.Fatalf("recent prompts default limit: %v", err)
 	}
@@ -275,12 +276,11 @@ func TestStatsWithClosedDatabase(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	stats, err := s.Stats()
-	if err != nil {
-		t.Fatal(err)
+	stats, err := s.Stats(context.Background())
+	if err == nil {
+		t.Fatalf("expected error from Stats on closed database, got stats=%+v", stats)
 	}
-	if stats == nil || stats.TotalSessions != 0 || stats.TotalObservations != 0 ||
-		stats.TotalPrompts != 0 || len(stats.Projects) != 0 {
-		t.Fatalf("unexpected statistics after database close: %+v", stats)
+	if stats != nil {
+		t.Fatalf("expected nil stats on error, got %+v", stats)
 	}
 }

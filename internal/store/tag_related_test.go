@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ func TestRelatedTagsFromObservations(t *testing.T) {
 	add := func(tags []string) {
 		t.Helper()
 		n++
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessRtObs,
 			Type:      "decision",
 			Title:     fmt.Sprintf("obs %d", n),
@@ -30,7 +31,7 @@ func TestRelatedTagsFromObservations(t *testing.T) {
 	add([]string{"auth", "backend"})
 	add([]string{"auth", "frontend"})
 
-	related, err := s.RelatedTags("proj-rt", "auth", RelatedTagsOptions{IncludeObservations: true})
+	related, err := s.RelatedTags(context.Background(), "proj-rt", "auth", RelatedTagsOptions{IncludeObservations: true})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -60,17 +61,17 @@ func TestRelatedTagsFromSessions(t *testing.T) {
 	sessRtS2 := newTestSession(t, s, "sess-rt-s2", "proj-rts")
 	sessRtS3 := newTestSession(t, s, "sess-rt-s3", "proj-rts")
 
-	if err := s.SetSessionTags(sessRtS1, []string{"api", "backend"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessRtS1, []string{"api", "backend"}); err != nil {
 		t.Fatalf("SetSessionTags s1: %v", err)
 	}
-	if err := s.SetSessionTags(sessRtS2, []string{"api", "backend"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessRtS2, []string{"api", "backend"}); err != nil {
 		t.Fatalf("SetSessionTags s2: %v", err)
 	}
-	if err := s.SetSessionTags(sessRtS3, []string{"api", "frontend"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessRtS3, []string{"api", "frontend"}); err != nil {
 		t.Fatalf("SetSessionTags s3: %v", err)
 	}
 
-	related, err := s.RelatedTags("proj-rts", "api", RelatedTagsOptions{IncludeSessions: true})
+	related, err := s.RelatedTags(context.Background(), "proj-rts", "api", RelatedTagsOptions{IncludeSessions: true})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -93,7 +94,7 @@ func TestRelatedTagsBothSources(t *testing.T) {
 	sessRtBoth := newTestSession(t, s, "sess-rt-both", "proj-both")
 
 	// obs: auth + backend (1 co-occurrence from observations)
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtBoth,
 		Type:      "decision",
 		Title:     "obs",
@@ -104,12 +105,12 @@ func TestRelatedTagsBothSources(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 	// session: auth + backend (1 co-occurrence from sessions)
-	if err := s.SetSessionTags(sessRtBoth, []string{"auth", "backend"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessRtBoth, []string{"auth", "backend"}); err != nil {
 		t.Fatalf("SetSessionTags: %v", err)
 	}
 
 	// Both sources enabled (default).
-	related, err := s.RelatedTags("proj-both", "auth", RelatedTagsOptions{})
+	related, err := s.RelatedTags(context.Background(), "proj-both", "auth", RelatedTagsOptions{})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -129,7 +130,7 @@ func TestRelatedTagsProjectFilter(t *testing.T) {
 	sessRtPa := newTestSession(t, s, "sess-rt-pa", "proj-a")
 	sessRtPb := newTestSession(t, s, "sess-rt-pb", "proj-b")
 
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtPa,
 		Type:      "decision",
 		Title:     "obs-a",
@@ -139,7 +140,7 @@ func TestRelatedTagsProjectFilter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation proj-a: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtPb,
 		Type:      "decision",
 		Title:     "obs-b",
@@ -150,7 +151,7 @@ func TestRelatedTagsProjectFilter(t *testing.T) {
 		t.Fatalf("AddObservation proj-b: %v", err)
 	}
 
-	related, err := s.RelatedTags("proj-a", "auth", RelatedTagsOptions{IncludeObservations: true})
+	related, err := s.RelatedTags(context.Background(), "proj-a", "auth", RelatedTagsOptions{IncludeObservations: true})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -173,7 +174,7 @@ func TestRelatedTagsSinceFilter(t *testing.T) {
 	sessRtSince := newTestSession(t, s, "sess-rt-since", "proj-since")
 
 	// Add two observations with different tags co-occurring with auth.
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtSince,
 		Type:      "decision",
 		Title:     "obs legacy",
@@ -183,7 +184,7 @@ func TestRelatedTagsSinceFilter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation legacy: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtSince,
 		Type:      "decision",
 		Title:     "obs modern",
@@ -195,7 +196,7 @@ func TestRelatedTagsSinceFilter(t *testing.T) {
 	}
 
 	// With no Since filter both should appear.
-	all, err := s.RelatedTags("proj-since", "auth", RelatedTagsOptions{IncludeObservations: true})
+	all, err := s.RelatedTags(context.Background(), "proj-since", "auth", RelatedTagsOptions{IncludeObservations: true})
 	if err != nil {
 		t.Fatalf("RelatedTags (no filter): %v", err)
 	}
@@ -212,7 +213,7 @@ func TestRelatedTagsSinceFilter(t *testing.T) {
 
 	// With Since = future, nothing should appear.
 	future := time.Now().UTC().Add(time.Hour)
-	none, err := s.RelatedTags("proj-since", "auth", RelatedTagsOptions{
+	none, err := s.RelatedTags(context.Background(), "proj-since", "auth", RelatedTagsOptions{
 		IncludeObservations: true,
 		Since:               future,
 	})
@@ -228,7 +229,7 @@ func TestRelatedTagsExcludesSelf(t *testing.T) {
 	s := newTestStore(t)
 	sessRtSelf := newTestSession(t, s, "sess-rt-self", "proj-self")
 
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtSelf,
 		Type:      "decision",
 		Title:     "obs",
@@ -239,7 +240,7 @@ func TestRelatedTagsExcludesSelf(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	related, err := s.RelatedTags("proj-self", "auth", RelatedTagsOptions{IncludeObservations: true})
+	related, err := s.RelatedTags(context.Background(), "proj-self", "auth", RelatedTagsOptions{IncludeObservations: true})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -259,7 +260,7 @@ func TestRelatedTagsOrderByScore(t *testing.T) {
 	add := func(tags []string) {
 		t.Helper()
 		n++
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessRtOrder,
 			Type:      "decision",
 			Title:     fmt.Sprintf("obs %d", n),
@@ -279,7 +280,7 @@ func TestRelatedTagsOrderByScore(t *testing.T) {
 	add([]string{"auth", "security"})
 	add([]string{"auth", "frontend"})
 
-	related, err := s.RelatedTags("proj-order", "auth", RelatedTagsOptions{IncludeObservations: true})
+	related, err := s.RelatedTags(context.Background(), "proj-order", "auth", RelatedTagsOptions{IncludeObservations: true})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}
@@ -306,7 +307,7 @@ func TestRelatedTagsMinCooccurrence(t *testing.T) {
 	add := func(tags []string) {
 		t.Helper()
 		n++
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessRtMinc,
 			Type:      "decision",
 			Title:     fmt.Sprintf("obs %d", n),
@@ -322,7 +323,7 @@ func TestRelatedTagsMinCooccurrence(t *testing.T) {
 	add([]string{"auth", "backend"})
 	add([]string{"auth", "rare"})
 
-	related, err := s.RelatedTags("proj-minc", "auth", RelatedTagsOptions{
+	related, err := s.RelatedTags(context.Background(), "proj-minc", "auth", RelatedTagsOptions{
 		IncludeObservations: true,
 		MinCooccurrence:     2,
 	})
@@ -342,7 +343,7 @@ func TestRelatedTagsMinCooccurrence(t *testing.T) {
 
 func TestRelatedTagsEmptyTagError(t *testing.T) {
 	s := newTestStore(t)
-	_, err := s.RelatedTags("", "", RelatedTagsOptions{})
+	_, err := s.RelatedTags(context.Background(), "", "", RelatedTagsOptions{})
 	if err == nil {
 		t.Error("expected error for empty tag")
 	}
@@ -353,7 +354,7 @@ func TestRelatedTagsIncludeFlags(t *testing.T) {
 	sessRtFlags := newTestSession(t, s, "sess-rt-flags", "proj-flags")
 
 	// obs: auth + obs-only
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessRtFlags,
 		Type:      "decision",
 		Title:     "obs",
@@ -364,12 +365,12 @@ func TestRelatedTagsIncludeFlags(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 	// session: auth + sess-only
-	if err := s.SetSessionTags(sessRtFlags, []string{"auth", "sess-only"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessRtFlags, []string{"auth", "sess-only"}); err != nil {
 		t.Fatalf("SetSessionTags: %v", err)
 	}
 
 	// IncludeObservations=true, IncludeSessions=false → only obs-only should appear.
-	related, err := s.RelatedTags("proj-flags", "auth", RelatedTagsOptions{IncludeObservations: true, IncludeSessions: false})
+	related, err := s.RelatedTags(context.Background(), "proj-flags", "auth", RelatedTagsOptions{IncludeObservations: true, IncludeSessions: false})
 	if err != nil {
 		t.Fatalf("RelatedTags: %v", err)
 	}

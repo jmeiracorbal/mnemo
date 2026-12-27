@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -21,7 +22,7 @@ func TestExportImportEdgeBranches(t *testing.T) {
 			t.Fatalf("drop observations: %v", err)
 		}
 
-		_, err := s.Export()
+		_, err := s.Export(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "export observations") {
 			t.Fatalf("expected observations export error, got %v", err)
 		}
@@ -40,7 +41,7 @@ func TestExportImportEdgeBranches(t *testing.T) {
 			t.Fatalf("drop prompts: %v", err)
 		}
 
-		_, err := s.Export()
+		_, err := s.Export(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "export prompts") {
 			t.Fatalf("expected prompts export error, got %v", err)
 		}
@@ -52,14 +53,14 @@ func TestExportImportEdgeBranches(t *testing.T) {
 			t.Fatalf("close store: %v", err)
 		}
 
-		if _, err := s.Import(&ExportData{}); err == nil {
+		if _, err := s.Import(context.Background(), &ExportData{}); err == nil {
 			t.Fatal("expected error importing with closed db, got nil")
 		}
 	})
 
 	t.Run("import fails on observation fk error", func(t *testing.T) {
 		s := newTestStore(t)
-		_, err := s.Import(&ExportData{
+		_, err := s.Import(context.Background(), &ExportData{
 			Observations: []Observation{{
 				ID:        1,
 				SessionID: "missing-session",
@@ -78,7 +79,7 @@ func TestExportImportEdgeBranches(t *testing.T) {
 
 	t.Run("import fails on prompt fk error", func(t *testing.T) {
 		s := newTestStore(t)
-		_, err := s.Import(&ExportData{
+		_, err := s.Import(context.Background(), &ExportData{
 			Prompts: []Prompt{{
 				ID:        1,
 				SessionID: "missing-session",
@@ -99,7 +100,7 @@ func TestImportExportSeamErrors(t *testing.T) {
 		if err := s.Close(); err != nil {
 			t.Fatalf("close store: %v", err)
 		}
-		if _, err := s.Export(); err == nil || !strings.Contains(err.Error(), "export sessions") {
+		if _, err := s.Export(context.Background()); err == nil || !strings.Contains(err.Error(), "export sessions") {
 			t.Fatalf("expected sessions export error, got %v", err)
 		}
 	})
@@ -107,10 +108,10 @@ func TestImportExportSeamErrors(t *testing.T) {
 	t.Run("import tx and exec hooks", func(t *testing.T) {
 		s := newTestStore(t)
 
-		s.hooks.beginTx = func(_ *sql.DB) (*sql.Tx, error) {
+		s.hooks.beginTx = func(_ context.Context, _ *sql.DB) (*sql.Tx, error) {
 			return nil, errors.New("forced import begin failure")
 		}
-		if _, err := s.Import(&ExportData{}); err == nil || !strings.Contains(err.Error(), "forced import begin failure") {
+		if _, err := s.Import(context.Background(), &ExportData{}); err == nil || !strings.Contains(err.Error(), "forced import begin failure") {
 			t.Fatalf("expected begin hook error, got %v", err)
 		}
 
@@ -118,7 +119,7 @@ func TestImportExportSeamErrors(t *testing.T) {
 		s.hooks.commit = func(_ *sql.Tx) error {
 			return errors.New("forced import commit failure")
 		}
-		if _, err := s.Import(&ExportData{}); err == nil || !strings.Contains(err.Error(), "forced import commit failure") {
+		if _, err := s.Import(context.Background(), &ExportData{}); err == nil || !strings.Contains(err.Error(), "forced import commit failure") {
 			t.Fatalf("expected commit hook error, got %v", err)
 		}
 	})
@@ -128,7 +129,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 	src := newTestStore(t)
 	sessExportTags := newTestSession(t, src, "sess-export-tags", "mnemo")
 
-	id1, err := src.AddObservation(AddObservationParams{
+	id1, err := src.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessExportTags,
 		Type:      "decision",
 		Title:     "exported with tags",
@@ -139,7 +140,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	_, err = src.AddObservation(AddObservationParams{
+	_, err = src.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessExportTags,
 		Type:      "decision",
 		Title:     "exported without tags",
@@ -150,7 +151,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 	}
 
 	// Verify tags exist before export
-	orig, err := src.GetObservation(id1)
+	orig, err := src.GetObservation(context.Background(), id1)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 		t.Fatalf("pre-export: expected 3 tags, got %d: %v", len(orig.Tags), orig.Tags)
 	}
 
-	data, err := src.Export()
+	data, err := src.Export(context.Background())
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
@@ -179,7 +180,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 
 	// Import into a clean store
 	dst := newTestStore(t)
-	result, err := dst.Import(data)
+	result, err := dst.Import(context.Background(), data)
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
@@ -188,7 +189,7 @@ func TestExportImportRoundTripPreservesTags(t *testing.T) {
 	}
 
 	// Verify tags survived in the destination store
-	imported, err := dst.RecentObservations("mnemo", "project", 10)
+	imported, err := dst.RecentObservations(context.Background(), "mnemo", "project", 10)
 	if err != nil {
 		t.Fatalf("AllObservations: %v", err)
 	}
@@ -226,11 +227,11 @@ func TestSessionTagsExportImportRoundTrip(t *testing.T) {
 	src := newTestStore(t)
 	sessExportTags := newTestSession(t, src, "sess-export-tags", "mnemo")
 
-	if err := src.SetSessionTags(sessExportTags, []string{"feature", "sync"}); err != nil {
+	if err := src.SetSessionTags(context.Background(), sessExportTags, []string{"feature", "sync"}); err != nil {
 		t.Fatalf("SetSessionTags: %v", err)
 	}
 
-	data, err := src.Export()
+	data, err := src.Export(context.Background())
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
@@ -254,11 +255,11 @@ func TestSessionTagsExportImportRoundTrip(t *testing.T) {
 	}
 
 	dst := newTestStore(t)
-	if _, err := dst.Import(data); err != nil {
+	if _, err := dst.Import(context.Background(), data); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 
-	sess, err := dst.GetSession(sessExportTags)
+	sess, err := dst.GetSession(context.Background(), sessExportTags)
 	if err != nil {
 		t.Fatalf("GetSession after import: %v", err)
 	}

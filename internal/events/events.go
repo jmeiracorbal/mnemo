@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"strings"
 	"time"
@@ -36,9 +37,9 @@ const (
 // domain work, not broker messages, subjects or acknowledgments.
 type ControllerStore interface {
 	InstallExtensionSchemas(context.Context, []protocol.ExtensionSchema) error
-	ApplyDurableEvent(protocol.DeliveryIdentity, protocol.Event) error
-	ApplyCommand(protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error)
-	RecordRejectedDelivery(protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error)
+	ApplyDurableEvent(context.Context, protocol.DeliveryIdentity, protocol.Event) error
+	ApplyCommand(context.Context, protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error)
+	RecordRejectedDelivery(context.Context, protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error)
 	ExecuteProtocolRequest(ctx context.Context, payload json.RawMessage) (json.RawMessage, error)
 }
 
@@ -308,6 +309,9 @@ func validateTransportIdentities(ctx context.Context, js nats.JetStreamContext, 
 }
 
 func (c *Controller) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("controller context is required")
+	}
 	if err := c.validatePendingTransportIdentities(); err != nil {
 		return err
 	}
@@ -357,7 +361,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	// Public health is available only after both durable subscriptions and
 	// lifecycle handling are installed, even while backlog recovery is fenced.
-	if _, err := c.nc.Subscribe(rpcSubject, c.handleRPC); err != nil {
+	if _, err := c.nc.Subscribe(rpcSubject, func(msg *nats.Msg) { c.handleRPC(ctx, msg) }); err != nil {
 		return fmt.Errorf("subscribe controller RPC: %w", err)
 	}
 	if err := c.nc.Flush(); err != nil { return err }
@@ -402,8 +406,8 @@ func retryDelivery(err error) error {
 
 // Reject malformed envelopes through the same durable outcome path used by
 // the Store. A command reply, when available, comes from the committed record.
-func (c *Controller) rejectDelivery(kind protocol.DeliveryKind, identity protocol.DeliveryIdentity, reason protocol.DeliveryReason, reply string) error {
-	raw, err := c.store.RecordRejectedDelivery(kind, identity, reason)
+func (c *Controller) rejectDelivery(ctx context.Context, kind protocol.DeliveryKind, identity protocol.DeliveryIdentity, reason protocol.DeliveryReason, reply string) error {
+	raw, err := c.store.RecordRejectedDelivery(ctx, kind, identity, reason)
 	if err != nil {
 		return retryDelivery(err)
 	}
@@ -413,7 +417,7 @@ func (c *Controller) rejectDelivery(kind protocol.DeliveryKind, identity protoco
 	return nil
 }
 
-func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) error {
+func (c *Controller) handleEvent(ctx context.Context, delivery goevents.Event) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
 	if c.closed {
@@ -426,35 +430,35 @@ func (c *Controller) handleEvent(_ context.Context, delivery goevents.Event) err
 		return fmt.Errorf("%w: database recovery window is active", errRetryableDelivery)
 	}
 	if decodeErr != nil {
-		return c.rejectDelivery(protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
 	}
 	event := protocol.Event{
 		ID: wire.ID, Type: wire.Type, ProjectID: wire.Project, ExecutionKey: wire.ExecutionKey,
 		AgentID: wire.Agent, NativeID: wire.NativeID, Payload: wire.Payload, OccurredAt: wire.OccurredAt,
 	}
 	if err := event.Validate(); err != nil {
-		return c.rejectDelivery(protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
 	}
 	if event.ID != delivery.ID || delivery.Topic != c.cfg.publishSubject(event.ProjectID) {
-		return c.rejectDelivery(protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
+		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
 	}
 	if event.AgentID != "" || event.NativeID != "" {
 		identity, err := agents.NewIdentity(agents.Agent(event.AgentID), event.ProjectID, event.NativeID)
 		if err != nil {
-			return c.rejectDelivery(protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
+			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
 		}
 		if event.ExecutionKey != "" && event.ExecutionKey != identity.Execution {
-			return c.rejectDelivery(protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
+			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
 		}
 		event.ExecutionKey = identity.Execution
 	}
 	if event.Type == protocol.EventHealthProbe {
 		return nil // Probe verifies the broker acknowledgment without writing memory.
 	}
-	return retryDelivery(c.store.ApplyDurableEvent(deliveryIdentity, event))
+	return retryDelivery(c.store.ApplyDurableEvent(ctx, deliveryIdentity, event))
 }
 
-func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) error {
+func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event) error {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
 	if c.closed {
@@ -466,7 +470,7 @@ func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) e
 	deliveryIdentity := protocol.NewDeliveryIdentity(delivery.ID, delivery.Data)
 	var command Command
 	if err := json.Unmarshal(delivery.Data, &command); err != nil {
-		return c.rejectDelivery(protocol.DeliveryCommand, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
+		return c.rejectDelivery(ctx, protocol.DeliveryCommand, deliveryIdentity, protocol.ReasonMalformedEnvelope, "")
 	}
 	reason := protocol.DeliveryReason("")
 	if err := command.Validate(); err != nil {
@@ -475,9 +479,9 @@ func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) e
 		reason = protocol.ReasonIdentityMismatch
 	}
 	if reason != "" {
-		return c.rejectDelivery(protocol.DeliveryCommand, deliveryIdentity, reason, command.Reply)
+		return c.rejectDelivery(ctx, protocol.DeliveryCommand, deliveryIdentity, reason, command.Reply)
 	}
-	raw, err := c.store.ApplyCommand(deliveryIdentity, command.Payload)
+	raw, err := c.store.ApplyCommand(ctx, deliveryIdentity, command.Payload)
 	if err != nil {
 		return retryDelivery(err)
 	}
@@ -485,7 +489,32 @@ func (c *Controller) handleCommand(_ context.Context, delivery goevents.Event) e
 	return nil
 }
 
-func (c *Controller) handleRPC(message *nats.Msg) {
+// A missing deadline is valid; a supplied malformed or repeated value is not.
+func rpcRequestContext(parent context.Context, message *nats.Msg) (context.Context, context.CancelFunc, error) {
+	var values []string
+	present := false
+	for name, headerValues := range message.Header {
+		if strings.EqualFold(name, rpcDeadlineHeader) {
+			present = true
+			values = append(values, headerValues...)
+		}
+	}
+	if !present {
+		ctx, cancel := context.WithCancel(parent)
+		return ctx, cancel, nil
+	}
+	if len(values) != 1 {
+		return nil, nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid query deadline header"}
+	}
+	nanos, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil {
+		return nil, nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid query deadline header"}
+	}
+	ctx, cancel := context.WithDeadline(parent, time.Unix(0, nanos))
+	return ctx, cancel, nil
+}
+
+func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 	c.gate.RLock()
 	defer c.gate.RUnlock()
 	if c.closed { return }
@@ -507,7 +536,17 @@ func (c *Controller) handleRPC(message *nats.Msg) {
 		c.replyProtocolError(message.Reply, protocol.CodeUnavailable, "Mnemo upgrade in progress")
 		return
 	}
-	payload, err := c.store.ExecuteProtocolRequest(context.Background(), message.Data)
+	reqCtx, cancel, err := rpcRequestContext(parent, message)
+	if err != nil {
+		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, err.Error())
+		return
+	}
+	defer cancel()
+	if err := reqCtx.Err(); err != nil {
+		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
+		return
+	}
+	payload, err := c.store.ExecuteProtocolRequest(reqCtx, message.Data)
 	if err != nil {
 		c.replyProtocolError(message.Reply, protocol.CodeInternal, err.Error())
 		return

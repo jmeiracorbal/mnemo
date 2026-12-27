@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"testing"
 )
@@ -9,7 +10,7 @@ func TestAddObservationWithTags(t *testing.T) {
 	s := newTestStore(t)
 	sessTags1 := newTestSession(t, s, "sess-tags-1", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTags1,
 		Type:      "decision",
 		Title:     "use sqlite for storage",
@@ -20,7 +21,7 @@ func TestAddObservationWithTags(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -44,7 +45,7 @@ func TestAddObservationTagNormalization(t *testing.T) {
 	s := newTestStore(t)
 	sessNorm := newTestSession(t, s, "sess-norm", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessNorm,
 		Type:      "decision",
 		Title:     "normalization test",
@@ -55,7 +56,7 @@ func TestAddObservationTagNormalization(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestUpdateObservationReplaceTags(t *testing.T) {
 	s := newTestStore(t)
 	sessUpdateTags := newTestSession(t, s, "sess-update-tags", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessUpdateTags,
 		Type:      "decision",
 		Title:     "original tags",
@@ -91,14 +92,14 @@ func TestUpdateObservationReplaceTags(t *testing.T) {
 	}
 
 	newTags := []string{"gamma", "delta"}
-	_, err = s.UpdateObservation(id, UpdateObservationParams{
+	_, err = s.UpdateObservation(context.Background(), id, UpdateObservationParams{
 		Tags: &newTags,
 	})
 	if err != nil {
 		t.Fatalf("UpdateObservation: %v", err)
 	}
 
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestUpdateObservationClearTags(t *testing.T) {
 	s := newTestStore(t)
 	sessClearTags := newTestSession(t, s, "sess-clear-tags", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessClearTags,
 		Type:      "decision",
 		Title:     "tags to be cleared",
@@ -134,14 +135,14 @@ func TestUpdateObservationClearTags(t *testing.T) {
 	}
 
 	empty := []string{}
-	_, err = s.UpdateObservation(id, UpdateObservationParams{
+	_, err = s.UpdateObservation(context.Background(), id, UpdateObservationParams{
 		Tags: &empty,
 	})
 	if err != nil {
 		t.Fatalf("UpdateObservation: %v", err)
 	}
 
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -155,7 +156,7 @@ func TestUpdateObservationOmittedTagsPreserved(t *testing.T) {
 	s := newTestStore(t)
 	sessPreserveTags := newTestSession(t, s, "sess-preserve-tags", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessPreserveTags,
 		Type:      "decision",
 		Title:     "preserve tags",
@@ -167,7 +168,7 @@ func TestUpdateObservationOmittedTagsPreserved(t *testing.T) {
 	}
 
 	newTitle := "updated title"
-	_, err = s.UpdateObservation(id, UpdateObservationParams{
+	_, err = s.UpdateObservation(context.Background(), id, UpdateObservationParams{
 		Title: &newTitle,
 		// Tags is nil — should not touch tags
 	})
@@ -175,7 +176,7 @@ func TestUpdateObservationOmittedTagsPreserved(t *testing.T) {
 		t.Fatalf("UpdateObservation: %v", err)
 	}
 
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -267,7 +268,7 @@ func TestObservationTagLimit(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprintf("tag%02d", i)
 	}
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTagLimit,
 		Type:      "decision",
 		Title:     "tag limit test",
@@ -277,7 +278,7 @@ func TestObservationTagLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -294,10 +295,10 @@ func TestSessionTagLimit(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprintf("stag%02d", i)
 	}
-	if err := s.SetSessionTags(sessStagLimit, many); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessStagLimit, many); err != nil {
 		t.Fatalf("SetSessionTags: %v", err)
 	}
-	sess, err := s.GetSession(sessStagLimit)
+	sess, err := s.GetSession(context.Background(), sessStagLimit)
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
@@ -310,7 +311,7 @@ func TestBlockedTagsNotStored(t *testing.T) {
 	s := newTestStore(t)
 	sessBlocked := newTestSession(t, s, "sess-blocked", "mnemo")
 
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessBlocked,
 		Type:      "decision",
 		Title:     "blocked tag test",
@@ -320,7 +321,7 @@ func TestBlockedTagsNotStored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	obs, err := s.GetObservation(id)
+	obs, err := s.GetObservation(context.Background(), id)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -347,7 +348,7 @@ func TestMergeTags(t *testing.T) {
 	sessMerge := newTestSession(t, s, "sess-merge", "mnemo")
 	provenance := ProvenanceInput{AgentID: AgentCursor, SourceKindID: SourceMCP, ToolID: ToolMemSave}
 
-	id1, _ := s.AddObservation(AddObservationParams{
+	id1, _ := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sessMerge,
 		Type:       "decision",
 		Title:      "obs with authentication tag",
@@ -356,7 +357,7 @@ func TestMergeTags(t *testing.T) {
 		Tags:       []string{"backend", "auth"},
 		Provenance: provenance,
 	})
-	id2, _ := s.AddObservation(AddObservationParams{
+	id2, _ := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sessMerge,
 		Type:       "decision",
 		Title:      "obs with backend tag only",
@@ -366,7 +367,7 @@ func TestMergeTags(t *testing.T) {
 		Provenance: provenance,
 	})
 
-	obsCount, sessCount, err := s.MergeTags("mnemo", "backend", "infra")
+	obsCount, sessCount, err := s.MergeTags(context.Background(), "mnemo", "backend", "infra")
 	if err != nil {
 		t.Fatalf("MergeTags: %v", err)
 	}
@@ -377,8 +378,8 @@ func TestMergeTags(t *testing.T) {
 		t.Errorf("MergeTags sessCount = %d, want 0", sessCount)
 	}
 
-	obs1, _ := s.GetObservation(id1)
-	obs2, _ := s.GetObservation(id2)
+	obs1, _ := s.GetObservation(context.Background(), id1)
+	obs2, _ := s.GetObservation(context.Background(), id2)
 
 	for _, obs := range []*Observation{obs1, obs2} {
 		tagSet := make(map[string]bool)
@@ -397,7 +398,7 @@ func TestMergeTags(t *testing.T) {
 
 func TestMergeTagsBlockedTarget(t *testing.T) {
 	s := newTestStore(t)
-	_, _, err := s.MergeTags("mnemo", "auth", "topic")
+	_, _, err := s.MergeTags(context.Background(), "mnemo", "auth", "topic")
 	if err == nil {
 		t.Error("expected error merging into blocked tag 'topic', got nil")
 	}
@@ -409,7 +410,7 @@ func TestMergeTagsLegacyAlias(t *testing.T) {
 	sessLegacy := newTestSession(t, s, "sess-legacy", "mnemo")
 
 	// Insert directly with raw tag to simulate pre-alias data.
-	id, err := s.AddObservation(AddObservationParams{
+	id, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessLegacy,
 		Type:      "decision",
 		Title:     "legacy db obs",
@@ -425,7 +426,7 @@ func TestMergeTagsLegacyAlias(t *testing.T) {
 		t.Fatalf("seed legacy tag: %v", err)
 	}
 
-	obsCount, _, err := s.MergeTags("mnemo", "database", "db")
+	obsCount, _, err := s.MergeTags(context.Background(), "mnemo", "database", "db")
 	if err != nil {
 		t.Fatalf("MergeTags: %v", err)
 	}
@@ -433,7 +434,7 @@ func TestMergeTagsLegacyAlias(t *testing.T) {
 		t.Errorf("MergeTags obsCount = %d, want 1", obsCount)
 	}
 
-	obs, _ := s.GetObservation(id)
+	obs, _ := s.GetObservation(context.Background(), id)
 	tagSet := make(map[string]bool)
 	for _, tag := range obs.Tags {
 		tagSet[tag] = true
@@ -451,7 +452,7 @@ func TestTopicKeyUpsertPreservesTags(t *testing.T) {
 	sessTopicTags := newTestSession(t, s, "sess-topic-tags", "mnemo")
 
 	// First save with topic key and tags
-	_, err := s.AddObservation(AddObservationParams{
+	_, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTopicTags,
 		Type:      "architecture",
 		Title:     "auth model",
@@ -464,7 +465,7 @@ func TestTopicKeyUpsertPreservesTags(t *testing.T) {
 	}
 
 	// Upsert via topic key with different tags
-	id2, err := s.AddObservation(AddObservationParams{
+	id2, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTopicTags,
 		Type:      "architecture",
 		Title:     "auth model updated",
@@ -476,7 +477,7 @@ func TestTopicKeyUpsertPreservesTags(t *testing.T) {
 		t.Fatalf("AddObservation upsert: %v", err)
 	}
 
-	obs, err := s.GetObservation(id2)
+	obs, err := s.GetObservation(context.Background(), id2)
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
@@ -494,11 +495,11 @@ func TestSetSessionTagsPersistsAndLoads(t *testing.T) {
 	s := newTestStore(t)
 	sessTagSession := newTestSession(t, s, "sess-tag-session", "mnemo")
 
-	if err := s.SetSessionTags(sessTagSession, []string{"backend", "AUTH", "back-end"}); err != nil {
+	if err := s.SetSessionTags(context.Background(), sessTagSession, []string{"backend", "AUTH", "back-end"}); err != nil {
 		t.Fatalf("SetSessionTags: %v", err)
 	}
 
-	sess, err := s.GetSession(sessTagSession)
+	sess, err := s.GetSession(context.Background(), sessTagSession)
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
@@ -546,7 +547,7 @@ func TestListTagsReturnsFrequency(t *testing.T) {
 
 	add := func(title string, tags []string) {
 		t.Helper()
-		if _, err := s.AddObservation(AddObservationParams{
+		if _, err := s.AddObservation(context.Background(), AddObservationParams{
 			SessionID: sessListtags,
 			Type:      "decision",
 			Title:     title,
@@ -563,7 +564,7 @@ func TestListTagsReturnsFrequency(t *testing.T) {
 	add("obs 2", []string{"auth", "database"})
 	add("obs 3", []string{"auth"})
 
-	tags, err := s.ListTags("mnemo")
+	tags, err := s.ListTags(context.Background(), "mnemo")
 	if err != nil {
 		t.Fatalf("ListTags: %v", err)
 	}
@@ -595,7 +596,7 @@ func TestListTagsFiltersByProject(t *testing.T) {
 	sessLtProj := newTestSession(t, s, "sess-lt-proj", "proj-a")
 	sessLtOther := newTestSession(t, s, "sess-lt-other", "proj-b")
 
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessLtProj,
 		Type:      "decision",
 		Title:     "proj-a obs",
@@ -605,7 +606,7 @@ func TestListTagsFiltersByProject(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessLtOther,
 		Type:      "decision",
 		Title:     "proj-b obs",
@@ -616,7 +617,7 @@ func TestListTagsFiltersByProject(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	tags, err := s.ListTags("proj-a")
+	tags, err := s.ListTags(context.Background(), "proj-a")
 	if err != nil {
 		t.Fatalf("ListTags: %v", err)
 	}

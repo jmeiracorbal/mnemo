@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -61,12 +62,12 @@ func TestNewMigratesLegacyObservationIDSchema(t *testing.T) {
 
 	// Observation ID schema migration and orphan project repair run automatically
 	// in New(). The legacy project key is replaced by a UUID aggregate root.
-	session, err := s.GetSession("s1")
+	session, err := s.GetSession(context.Background(), "s1")
 	if err != nil {
 		t.Fatalf("get migrated session: %v", err)
 	}
 	projectID := session.Project
-	obs, err := s.RecentObservations(projectID, "", 20)
+	obs, err := s.RecentObservations(context.Background(), projectID, "", 20)
 	if err != nil {
 		t.Fatalf("all observations after open: %v", err)
 	}
@@ -87,7 +88,7 @@ func TestNewMigratesLegacyObservationIDSchema(t *testing.T) {
 
 	// Explicit migration remains idempotent for an already repaired project.
 	newUUID := "11111111-2222-3333-4444-555555555555"
-	result, err := s.MigrateProject(projectID, newUUID)
+	result, err := s.MigrateProject(context.Background(), projectID, newUUID)
 	if err != nil {
 		t.Fatalf("MigrateProject: %v", err)
 	}
@@ -95,7 +96,7 @@ func TestNewMigratesLegacyObservationIDSchema(t *testing.T) {
 		t.Fatal("expected MigrateProject to report migration occurred")
 	}
 
-	obs, err = s.RecentObservations(newUUID, "", 20)
+	obs, err = s.RecentObservations(context.Background(), newUUID, "", 20)
 	if err != nil {
 		t.Fatalf("all observations after MigrateProject: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestNewMigratesLegacyObservationIDSchema(t *testing.T) {
 		t.Fatalf("expected 3 observations after rekey, got %d", len(obs))
 	}
 
-	results, err := s.Search("legacy", SearchOptions{Project: newUUID, Limit: 10})
+	results, err := s.Search(context.Background(), "legacy", SearchOptions{Project: newUUID, Limit: 10})
 	if err != nil {
 		t.Fatalf("search after migration: %v", err)
 	}
@@ -111,7 +112,7 @@ func TestNewMigratesLegacyObservationIDSchema(t *testing.T) {
 		t.Fatalf("expected search results after migration")
 	}
 
-	newID, err := s.AddObservation(AddObservationParams{
+	newID, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: "s1",
 		Type:      "bugfix",
 		Title:     "post migration",

@@ -50,7 +50,7 @@ func TestContextObservationLimit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			direct, err := memory.FormatContextOpts(project, "", store.ContextOptions{
+			direct, err := memory.FormatContextOpts(ctx, project, "", store.ContextOptions{
 				Limit: tc.limit, Tags: input.Tags,
 			})
 			if err != nil {

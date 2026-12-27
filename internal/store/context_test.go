@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -9,7 +10,7 @@ func TestRecentObservationsFilterByTags(t *testing.T) {
 	s := newTestStore(t)
 	sessID := newTestSession(t, s, "sess-recent-tags", "mnemo")
 
-	_, err := s.AddObservation(AddObservationParams{
+	_, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessID,
 		Type:      "decision",
 		Title:     "auth decision",
@@ -20,7 +21,7 @@ func TestRecentObservationsFilterByTags(t *testing.T) {
 		t.Fatalf("AddObservation auth: %v", err)
 	}
 
-	_, err = s.AddObservation(AddObservationParams{
+	_, err = s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessID,
 		Type:      "decision",
 		Title:     "perf decision",
@@ -31,7 +32,7 @@ func TestRecentObservationsFilterByTags(t *testing.T) {
 		t.Fatalf("AddObservation perf: %v", err)
 	}
 
-	obs, err := s.RecentObservations("mnemo", "project", 10, "auth")
+	obs, err := s.RecentObservations(context.Background(), "mnemo", "project", 10, "auth")
 	if err != nil {
 		t.Fatalf("RecentObservations: %v", err)
 	}
@@ -48,7 +49,7 @@ func TestRecentObservationsPreferTagsRankFirst(t *testing.T) {
 	sessCtxBoost := newTestSession(t, s, "sess-ctx-boost", "mnemo")
 
 	// Tagged obs inserted first (lower id = older). Without boost it appears last.
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessCtxBoost,
 		Type:      "decision",
 		Title:     "tagged older",
@@ -57,7 +58,7 @@ func TestRecentObservationsPreferTagsRankFirst(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessCtxBoost,
 		Type:      "decision",
 		Title:     "untagged newer",
@@ -67,7 +68,7 @@ func TestRecentObservationsPreferTagsRankFirst(t *testing.T) {
 	}
 
 	// Baseline: without boost, untagged (newer) appears first.
-	baseline, err := s.RecentObservationsOpts("mnemo", "project", 10, ContextOptions{})
+	baseline, err := s.RecentObservationsOpts(context.Background(), "mnemo", "project", 10, ContextOptions{})
 	if err != nil {
 		t.Fatalf("RecentObservationsOpts (baseline): %v", err)
 	}
@@ -79,7 +80,7 @@ func TestRecentObservationsPreferTagsRankFirst(t *testing.T) {
 	}
 
 	// With boost: tagged (older) must appear first.
-	obs, err := s.RecentObservationsOpts("mnemo", "project", 10, ContextOptions{
+	obs, err := s.RecentObservationsOpts(context.Background(), "mnemo", "project", 10, ContextOptions{
 		PreferTags: []string{"auth"},
 	})
 	if err != nil {
@@ -97,7 +98,7 @@ func TestRecentObservationsTopicKeyBoost(t *testing.T) {
 	s := newTestStore(t)
 	sessTkBoost := newTestSession(t, s, "sess-tk-boost", "mnemo")
 
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTkBoost,
 		Type:      "decision",
 		Title:     "unrelated",
@@ -105,7 +106,7 @@ func TestRecentObservationsTopicKeyBoost(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AddObservation: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessTkBoost,
 		Type:      "decision",
 		Title:     "auth jwt observation",
@@ -115,7 +116,7 @@ func TestRecentObservationsTopicKeyBoost(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	obs, err := s.RecentObservationsOpts("mnemo", "project", 10, ContextOptions{
+	obs, err := s.RecentObservationsOpts(context.Background(), "mnemo", "project", 10, ContextOptions{
 		TopicKey: "auth/jwt",
 	})
 	if err != nil {
@@ -136,33 +137,33 @@ func TestFormatContextQueryErrors(t *testing.T) {
 	t.Run("recent sessions error", func(t *testing.T) {
 		s := newTestStore(t)
 		_ = s.Close()
-		if _, err := s.FormatContext("", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
 			t.Fatalf("expected format context to fail from recent sessions")
 		}
 	})
 
 	t.Run("recent observations error", func(t *testing.T) {
 		s := newTestStore(t)
-		if _, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-ctx", 0); err != nil {
+		if _, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-ctx", 0); err != nil {
 			t.Fatalf("create session: %v", err)
 		}
 		if _, err := s.db.Exec("DROP TABLE observations"); err != nil {
 			t.Fatalf("drop observations: %v", err)
 		}
-		if _, err := s.FormatContext("", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
 			t.Fatalf("expected format context to fail from recent observations")
 		}
 	})
 
 	t.Run("recent prompts error", func(t *testing.T) {
 		s := newTestStore(t)
-		if _, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-ctx2", 0); err != nil {
+		if _, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-ctx2", 0); err != nil {
 			t.Fatalf("create session: %v", err)
 		}
 		if _, err := s.db.Exec("DROP TABLE user_prompts"); err != nil {
 			t.Fatalf("drop prompts: %v", err)
 		}
-		if _, err := s.FormatContext("", ""); err == nil {
+		if _, err := s.FormatContext(context.Background(), "", ""); err == nil {
 			t.Fatalf("expected format context to fail from recent prompts")
 		}
 	})
@@ -170,18 +171,18 @@ func TestFormatContextQueryErrors(t *testing.T) {
 
 func TestFormatContextIncludesSessionSummary(t *testing.T) {
 	s := newTestStore(t)
-	sC, err := s.ResolveMCPInstanceSession("mnemo", "/tmp/mnemo", "s-c", 0)
+	sC, err := s.ResolveMCPInstanceSession(context.Background(), "mnemo", "/tmp/mnemo", "s-c", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if _, err := s.AddObservation(AddObservationParams{SessionID: sC, Type: "note", Title: "n", Content: "n", Project: "mnemo"}); err != nil {
+	if _, err := s.AddObservation(context.Background(), AddObservationParams{SessionID: sC, Type: "note", Title: "n", Content: "n", Project: "mnemo"}); err != nil {
 		t.Fatalf("add obs: %v", err)
 	}
 
-	if err := s.EndSession(sC, "has summary"); err != nil {
+	if err := s.EndSession(context.Background(), sC, "has summary"); err != nil {
 		t.Fatalf("end session: %v", err)
 	}
-	ctx, err := s.FormatContext("mnemo", "project")
+	ctx, err := s.FormatContext(context.Background(), "mnemo", "project")
 	if err != nil {
 		t.Fatalf("format context with summary: %v", err)
 	}

@@ -29,11 +29,11 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive execution identity: %v", err)
 	}
-	sessionID, err := memory.ResolveMCPInstanceSession(project, t.TempDir(), "mcp-instance", 1)
+	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), project, t.TempDir(), "mcp-instance", 1)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	if err := memory.BindExecutionSession(project, agent, nativeID, sessionID); err != nil {
+	if err := memory.BindExecutionSession(context.Background(), project, agent, nativeID, sessionID); err != nil {
 		t.Fatalf("bind execution session: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		observations, err := memory.SessionObservations(sessionID, 10)
+		observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 		if err != nil {
 			t.Fatalf("list session observations: %v", err)
 		}
@@ -101,7 +101,7 @@ func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := memory.GetSession("execution-" + mustExecution(t, event)); err == nil {
+		if _, err := memory.GetSession(context.Background(), "execution-" + mustExecution(t, event)); err == nil {
 			return
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -149,7 +149,7 @@ func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
 	if response.Error != nil { t.Fatal(response.Error) }
 	var created protocol.ObservationCreateOutput
 	if err := json.Unmarshal(response.Payload, &created); err != nil { t.Fatal(err) }
-	observations, err := memory.SessionObservations(sessionID, 10)
+	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil || len(observations) != 1 || observations[0].SyncID != created.Ref.SyncID {
 		t.Fatalf("controller did not persist observation in the resolved session: %+v, %v", observations, err)
 	}
@@ -221,7 +221,7 @@ func TestUpgradeVerificationWithRealSQLiteAndDurableStreams(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	stats, err := memory.Stats()
+	stats, err := memory.Stats(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

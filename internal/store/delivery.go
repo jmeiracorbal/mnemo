@@ -50,8 +50,8 @@ func newDeliveryMetadata(kind protocol.DeliveryKind, identity protocol.DeliveryI
 // RecordRejectedDelivery records an invalid outer envelope even when there is
 // no valid project or logical request ID. The original delivery stays in the
 // broker's history. A successful return authorizes its acknowledgment.
-func (s *Store) RecordRejectedDelivery(kind protocol.DeliveryKind, identity protocol.DeliveryIdentity, reason protocol.DeliveryReason) (json.RawMessage, error) {
-	return s.applyDelivery(newDeliveryMetadata(kind, identity), func(_ *Store) (json.RawMessage, error) {
+func (s *Store) RecordRejectedDelivery(ctx context.Context, kind protocol.DeliveryKind, identity protocol.DeliveryIdentity, reason protocol.DeliveryReason) (json.RawMessage, error) {
+	return s.applyDelivery(ctx, newDeliveryMetadata(kind, identity), func(_ *Store) (json.RawMessage, error) {
 		return nil, &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: reason,
 			Cause: &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid durable envelope"}}
 	})
@@ -69,14 +69,13 @@ func rejectedDeliveryResponse(kind protocol.DeliveryKind, code, reason string) j
 // permanent rejection is committed before returning nil to the subscriber;
 // dependencies and infrastructure failures remain unacknowledged. If even
 // the diagnostic cannot commit, the original message must be redelivered.
-func (s *Store) applyDelivery(meta deliveryMetadata, apply func(*Store) (json.RawMessage, error)) (json.RawMessage, error) {
+func (s *Store) applyDelivery(ctx context.Context, meta deliveryMetadata, apply func(*Store) (json.RawMessage, error)) (json.RawMessage, error) {
 	if meta.id == "" || len(meta.fingerprint) != 64 {
 		return nil, fmt.Errorf("invalid durable delivery identity")
 	}
-	ctx := context.Background()
 	var result json.RawMessage
 	var retry error
-	err := s.withTx(func(tx *sql.Tx) error {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
 		q := s.q.WithTx(tx)
 		claimed, err := q.ClaimDeliveryFailure(ctx, dbgen.ClaimDeliveryFailureParams{
 			Kind: string(meta.kind), DeliveryID: meta.id, Fingerprint: meta.fingerprint,

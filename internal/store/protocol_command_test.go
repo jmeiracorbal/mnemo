@@ -13,9 +13,9 @@ func TestPublicArchiveImportIsAtomicAndIdempotent(t *testing.T) {
 	src, err := New(FallbackConfig(t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = src.Close() })
-	sessionID, err := src.ResolveMCPInstanceSession("import-project", t.TempDir(), "instance-import", 1)
+	sessionID, err := src.ResolveMCPInstanceSession(context.Background(), "import-project", t.TempDir(), "instance-import", 1)
 	if err != nil { t.Fatal(err) }
-	if _, err := src.AddObservation(AddObservationParams{
+	if _, err := src.AddObservation(context.Background(), AddObservationParams{
 		SessionID: sessionID, Project: "import-project", Type: "manual",
 		Title: "imported obs", Content: "content for import test",
 	}); err != nil { t.Fatal(err) }
@@ -63,7 +63,7 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = memory.Close() })
-	sessionID, err := memory.ResolveMCPInstanceSession("project-command", t.TempDir(), "instance-command", 1)
+	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), "project-command", t.TempDir(), "instance-command", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 	if string(first) != string(second) {
 		t.Fatalf("replayed result = %s, want %s", second, first)
 	}
-	observations, err := memory.SessionObservations(sessionID, 10)
+	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

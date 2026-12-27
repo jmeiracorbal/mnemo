@@ -87,10 +87,9 @@ func HookProvenance(agent, tool string) ProvenanceInput {
 	return ProvenanceInput{AgentID: agent, SourceKindID: SourceHook, ToolID: tool}
 }
 
-func (s *Store) ensureProvenanceTx(tx *sql.Tx, input ProvenanceInput) (int64, error) {
+func (s *Store) ensureProvenanceTx(ctx context.Context, tx *sql.Tx, input ProvenanceInput) (int64, error) {
 	q := s.q.WithTx(tx)
 	normalized := normalizeProvenance(input)
-	ctx := context.Background()
 
 	if err := q.UpsertAgent(ctx, dbgen.UpsertAgentParams{
 		ID: normalized.AgentID, DisplayName: displayName(normalized.AgentID), Kind: agentKind(normalized.AgentID),
@@ -133,19 +132,19 @@ func (s *Store) ensureProvenanceTx(tx *sql.Tx, input ProvenanceInput) (int64, er
 	return q.GetProvenanceContextID(ctx, dbgen.GetProvenanceContextIDParams(params))
 }
 
-func (s *Store) optionalProvenanceTx(tx *sql.Tx, input ProvenanceInput) (sql.NullInt64, error) {
+func (s *Store) optionalProvenanceTx(ctx context.Context, tx *sql.Tx, input ProvenanceInput) (sql.NullInt64, error) {
 	if !hasProvenanceInput(input) {
 		return sql.NullInt64{}, nil
 	}
-	id, err := s.ensureProvenanceTx(tx, input)
+	id, err := s.ensureProvenanceTx(ctx, tx, input)
 	if err != nil {
 		return sql.NullInt64{}, err
 	}
 	return sqlNullInt64(id), nil
 }
 
-func (s *Store) getProvenance(id int64) (*Provenance, error) {
-	row, err := s.q.GetProvenanceContext(context.Background(), id)
+func (s *Store) getProvenance(ctx context.Context, id int64) (*Provenance, error) {
+	row, err := s.q.GetProvenanceContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +152,8 @@ func (s *Store) getProvenance(id int64) (*Provenance, error) {
 	return &provenance, nil
 }
 
-func getProvenanceTx(q *dbgen.Queries, id int64) (*Provenance, error) {
-	row, err := q.GetProvenanceContext(context.Background(), id)
+func getProvenanceTx(ctx context.Context, q *dbgen.Queries, id int64) (*Provenance, error) {
+	row, err := q.GetProvenanceContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -162,11 +161,11 @@ func getProvenanceTx(q *dbgen.Queries, id int64) (*Provenance, error) {
 	return &provenance, nil
 }
 
-func (s *Store) attachObservationProvenance(obs *Observation, provenanceID sql.NullInt64) error {
+func (s *Store) attachObservationProvenance(ctx context.Context, obs *Observation, provenanceID sql.NullInt64) error {
 	if obs == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(provenanceID.Int64)
+	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -174,35 +173,35 @@ func (s *Store) attachObservationProvenance(obs *Observation, provenanceID sql.N
 	return nil
 }
 
-func (s *Store) attachObservationsProvenance(observations []Observation, provenanceIDs []sql.NullInt64) error {
+func (s *Store) attachObservationsProvenance(ctx context.Context, observations []Observation, provenanceIDs []sql.NullInt64) error {
 	for i := range observations {
 		if i >= len(provenanceIDs) {
 			break
 		}
-		if err := s.attachObservationProvenance(&observations[i], provenanceIDs[i]); err != nil {
+		if err := s.attachObservationProvenance(ctx, &observations[i], provenanceIDs[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) attachSearchResultsProvenance(results []SearchResult, provenanceIDs []sql.NullInt64) error {
+func (s *Store) attachSearchResultsProvenance(ctx context.Context, results []SearchResult, provenanceIDs []sql.NullInt64) error {
 	for i := range results {
 		if i >= len(provenanceIDs) {
 			break
 		}
-		if err := s.attachObservationProvenance(&results[i].Observation, provenanceIDs[i]); err != nil {
+		if err := s.attachObservationProvenance(ctx, &results[i].Observation, provenanceIDs[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) attachPromptProvenance(prompt *Prompt, provenanceID sql.NullInt64) error {
+func (s *Store) attachPromptProvenance(ctx context.Context, prompt *Prompt, provenanceID sql.NullInt64) error {
 	if prompt == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(provenanceID.Int64)
+	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -210,19 +209,19 @@ func (s *Store) attachPromptProvenance(prompt *Prompt, provenanceID sql.NullInt6
 	return nil
 }
 
-func (s *Store) attachPromptsProvenance(prompts []Prompt, provenanceIDs []sql.NullInt64) error {
+func (s *Store) attachPromptsProvenance(ctx context.Context, prompts []Prompt, provenanceIDs []sql.NullInt64) error {
 	for i := range prompts {
 		if i >= len(provenanceIDs) {
 			break
 		}
-		if err := s.attachPromptProvenance(&prompts[i], provenanceIDs[i]); err != nil {
+		if err := s.attachPromptProvenance(ctx, &prompts[i], provenanceIDs[i]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) attachSessionSummariesProvenance(summaries []SessionSummary, provenanceIDs []sql.NullInt64) error {
+func (s *Store) attachSessionSummariesProvenance(ctx context.Context, summaries []SessionSummary, provenanceIDs []sql.NullInt64) error {
 	for i := range summaries {
 		if i >= len(provenanceIDs) {
 			break
@@ -230,7 +229,7 @@ func (s *Store) attachSessionSummariesProvenance(summaries []SessionSummary, pro
 		if !provenanceIDs[i].Valid {
 			continue
 		}
-		provenance, err := s.getProvenance(provenanceIDs[i].Int64)
+		provenance, err := s.getProvenance(ctx, provenanceIDs[i].Int64)
 		if err != nil {
 			return err
 		}
@@ -239,11 +238,11 @@ func (s *Store) attachSessionSummariesProvenance(summaries []SessionSummary, pro
 	return nil
 }
 
-func (s *Store) attachTimelineEntryProvenance(entry *TimelineEntry, provenanceID sql.NullInt64) error {
+func (s *Store) attachTimelineEntryProvenance(ctx context.Context, entry *TimelineEntry, provenanceID sql.NullInt64) error {
 	if entry == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := s.getProvenance(provenanceID.Int64)
+	provenance, err := s.getProvenance(ctx, provenanceID.Int64)
 	if err != nil {
 		return err
 	}
@@ -251,11 +250,11 @@ func (s *Store) attachTimelineEntryProvenance(entry *TimelineEntry, provenanceID
 	return nil
 }
 
-func attachObservationProvenanceTx(q *dbgen.Queries, obs *Observation, provenanceID sql.NullInt64) error {
+func attachObservationProvenanceTx(ctx context.Context, q *dbgen.Queries, obs *Observation, provenanceID sql.NullInt64) error {
 	if obs == nil || !provenanceID.Valid {
 		return nil
 	}
-	provenance, err := getProvenanceTx(q, provenanceID.Int64)
+	provenance, err := getProvenanceTx(ctx, q, provenanceID.Int64)
 	if err != nil {
 		return err
 	}

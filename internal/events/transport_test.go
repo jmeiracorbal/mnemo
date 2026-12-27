@@ -24,16 +24,16 @@ func (*transportTestStore) InstallExtensionSchemas(context.Context, []protocol.E
 	return nil
 }
 
-func (s *transportTestStore) ApplyDurableEvent(_ protocol.DeliveryIdentity, event protocol.Event) error {
+func (s *transportTestStore) ApplyDurableEvent(_ context.Context, _ protocol.DeliveryIdentity, event protocol.Event) error {
 	s.applied <- event
 	return nil
 }
 
-func (*transportTestStore) RecordRejectedDelivery(protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error) {
+func (*transportTestStore) RecordRejectedDelivery(context.Context, protocol.DeliveryKind, protocol.DeliveryIdentity, protocol.DeliveryReason) (json.RawMessage, error) {
 	return nil, nil
 }
 
-func (*transportTestStore) ApplyCommand(protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error) {
+func (*transportTestStore) ApplyCommand(context.Context, protocol.DeliveryIdentity, json.RawMessage) (json.RawMessage, error) {
 	return json.RawMessage(`null`), nil
 }
 

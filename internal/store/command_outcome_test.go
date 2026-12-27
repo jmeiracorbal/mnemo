@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestBindExecutionCommandsThatCannotSucceedReceiveAnOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := memory.ApplyCommand(protocol.NewDeliveryIdentity("command-"+string(rune('a'+i)), request), request)
+			raw, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("command-"+string(rune('a'+i)), request), request)
 			if err != nil {
 				t.Fatalf("command would be redelivered forever: %v", err)
 			}
@@ -56,7 +57,7 @@ func TestBindExecutionCommandsThatCannotSucceedReceiveAnOutcome(t *testing.T) {
 // that only become invalid after normalization.
 func TestInvalidProjectMergeCommandsReceiveAnOutcome(t *testing.T) {
 	memory, _, _ := newProtocolFixture(t)
-	if err := memory.EnsureProject("existing-project", "Existing"); err != nil {
+	if err := memory.EnsureProject(context.Background(), "existing-project", "Existing"); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -80,7 +81,7 @@ func TestInvalidProjectMergeCommandsReceiveAnOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := memory.ApplyCommand(protocol.NewDeliveryIdentity("command-merge-"+string(rune('a'+i)), payload), payload)
+			raw, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("command-merge-"+string(rune('a'+i)), payload), payload)
 			if err != nil {
 				t.Fatalf("command would be redelivered forever: %v", err)
 			}
@@ -91,7 +92,7 @@ func TestInvalidProjectMergeCommandsReceiveAnOutcome(t *testing.T) {
 			if response.Error == nil || response.Error.Code != tc.code {
 				t.Fatalf("outcome = %+v, want %s", response.Error, tc.code)
 			}
-			replay, err := memory.ApplyCommand(protocol.NewDeliveryIdentity("replay-merge-"+string(rune('a'+i)), payload), payload)
+			replay, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("replay-merge-"+string(rune('a'+i)), payload), payload)
 			if err != nil || string(replay) != string(raw) {
 				t.Fatalf("domain outcome was not durable: %s (%v)", replay, err)
 			}

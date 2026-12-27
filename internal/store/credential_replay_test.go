@@ -42,7 +42,7 @@ func TestReplayedWriteDoesNotDuplicateMemory(t *testing.T) {
 		})
 	}
 	count := func(sessionID string) int {
-		rows, err := memory.SessionObservations(sessionID, 10)
+		rows, err := memory.SessionObservations(ctx, sessionID, 10)
 		if err != nil {
 			t.Fatal(err)
 		}

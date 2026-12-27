@@ -92,7 +92,7 @@ func TestRuntimeResolvesClaudeCodeIdentityInOneCommand(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-session")
 	runtime := Runtime{instanceID: "mcp-instance", pid: 1, agent: agents.AgentClaudeCode}
 	backend := &recordingSessionBackend{sessionID: "mcp-session"}
-	session, err := runtime.resolveSession(backend, "project-claude", "/workspace", gomcp.CallToolRequest{})
+	session, err := runtime.resolveSession(context.Background(), backend, "project-claude", "/workspace", gomcp.CallToolRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestRuntimeResolvesOpenCodePerRequestIdentity(t *testing.T) {
 		if err := json.Unmarshal(body, &request); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := runtime.resolveSession(backend, "project-opencode", "/workspace", request); err != nil {
+		if _, err := runtime.resolveSession(context.Background(), backend, "project-opencode", "/workspace", request); err != nil {
 			t.Fatal(err)
 		}
 		if backend.resolved.NativeID != nativeID || backend.resolved.AgentID != string(agents.AgentOpenCode) ||
@@ -146,7 +146,7 @@ func TestRuntimeResolvesOpenCodePerRequestIdentity(t *testing.T) {
 			t.Fatalf("request identity was not preserved: %+v", backend.resolved)
 		}
 	}
-	if _, err := runtime.resolveSession(backend, "project-opencode", "/workspace", gomcp.CallToolRequest{}); err == nil || backend.calls != 3 {
+	if _, err := runtime.resolveSession(context.Background(), backend, "project-opencode", "/workspace", gomcp.CallToolRequest{}); err == nil || backend.calls != 3 {
 		t.Fatalf("missing metadata reached controller: %v, %d calls", err, backend.calls)
 	}
 }
@@ -169,7 +169,7 @@ func TestRuntimeDoesNotExposeSessionWritesWithoutCarrier(t *testing.T) {
 		}
 	}
 	backend := &recordingSessionBackend{}
-	if _, err := runtime.resolveSession(backend, "project-pi", "/workspace", gomcp.CallToolRequest{}); err == nil || backend.calls != 0 {
+	if _, err := runtime.resolveSession(context.Background(), backend, "project-pi", "/workspace", gomcp.CallToolRequest{}); err == nil || backend.calls != 0 {
 		t.Fatalf("unverified identity reached controller: %v, %d calls", err, backend.calls)
 	}
 }
@@ -193,7 +193,7 @@ func TestRuntimeRejectsArgumentIdentityWithoutVerifiedCarrier(t *testing.T) {
 				t.Fatal(err)
 			}
 			backend := &recordingSessionBackend{}
-			if _, err := runtime.resolveSession(backend, "project", "/workspace", req); err == nil || backend.calls != 0 {
+			if _, err := runtime.resolveSession(context.Background(), backend, "project", "/workspace", req); err == nil || backend.calls != 0 {
 				t.Fatalf("unverified argument reached controller: %v, %d calls", err, backend.calls)
 			}
 		})
@@ -276,7 +276,7 @@ func TestRuntimeResolvesCursorIdentityFromSignedCredential(t *testing.T) {
 	for i, nativeID := range []string{"conversation-a", "conversation-b", "conversation-a"} {
 		args := map[string]any{"project": "project", "title": "call-" + string(rune('0'+i))}
 		req := request("mem_save", signedArgs(t, signer, nativeID, "project", "mem_save", args))
-		if _, err := runtime.resolveSession(backend, "project", "/workspace", req); err != nil {
+		if _, err := runtime.resolveSession(context.Background(), backend, "project", "/workspace", req); err != nil {
 			t.Fatal(err)
 		}
 		if backend.resolved.NativeID != nativeID || backend.resolved.AgentID != string(agents.AgentCursor) || backend.resolved.InstanceID != runtime.instanceID {
@@ -314,12 +314,12 @@ func TestRuntimeRejectsCursorCallsWithoutAValidCredential(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			backend := &recordingSessionBackend{}
 			if tc.priming {
-				if _, err := runtime.resolveSession(backend, tc.project, "/workspace", tc.req); err != nil {
+				if _, err := runtime.resolveSession(context.Background(), backend, tc.project, "/workspace", tc.req); err != nil {
 					t.Fatal(err)
 				}
 				backend.calls = 0
 			}
-			if _, err := runtime.resolveSession(backend, tc.project, "/workspace", tc.req); err == nil || backend.calls != 0 {
+			if _, err := runtime.resolveSession(context.Background(), backend, tc.project, "/workspace", tc.req); err == nil || backend.calls != 0 {
 				t.Fatalf("invalid credential reached controller: %v, %d calls", err, backend.calls)
 			}
 		})
@@ -350,16 +350,16 @@ func TestRequestIDsDeriveFromTheVerifiedNonce(t *testing.T) {
 	_, other, _, _ := credentialRuntimeAt(t, dataDir)
 	args := map[string]any{"project": "project", "title": "t"}
 	call := request("mem_save", signedArgs(t, signer, "conversation-a", "project", "mem_save", args))
-	first, err := runtime.resolveSession(&recordingSessionBackend{sessionID: "s"}, "project", "/workspace", call)
+	first, err := runtime.resolveSession(context.Background(), &recordingSessionBackend{sessionID: "s"}, "project", "/workspace", call)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The same process rejects a replay, another process with the same key
 	// accepts it and derives the same keys from the nonce.
-	if _, err := runtime.resolveSession(&recordingSessionBackend{sessionID: "s"}, "project", "/workspace", call); err == nil {
+	if _, err := runtime.resolveSession(context.Background(), &recordingSessionBackend{sessionID: "s"}, "project", "/workspace", call); err == nil {
 		t.Fatal("a replay in the same process must be rejected")
 	}
-	replayed, err := other.resolveSession(&recordingSessionBackend{sessionID: "s2"}, "project", "/workspace", call)
+	replayed, err := other.resolveSession(context.Background(), &recordingSessionBackend{sessionID: "s2"}, "project", "/workspace", call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestRequestIDsDeriveFromTheVerifiedNonce(t *testing.T) {
 	if first.requestID("mem_save") == first.requestID("mem_save_prompt") {
 		t.Fatal("operations must not share a key")
 	}
-	next, err := runtime.resolveSession(&recordingSessionBackend{sessionID: "s"}, "project", "/workspace",
+	next, err := runtime.resolveSession(context.Background(), &recordingSessionBackend{sessionID: "s"}, "project", "/workspace",
 		request("mem_save", signedArgs(t, signer, "conversation-a", "project", "mem_save", args)))
 	if err != nil {
 		t.Fatal(err)
