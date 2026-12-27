@@ -33,7 +33,7 @@ func (s *Store) Export(ctx context.Context) (*ExportData, error) {
 			EndedAt: nullablePtr(row.EndedAt), Summary: nullablePtr(row.Summary),
 		}
 		if row.ProvenanceID.Valid {
-			if provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64); err == nil {
+			if provenance, err := readProvenance(ctx, s.q, row.ProvenanceID.Int64); err == nil {
 				sess.Provenance = provenance
 			} else {
 				return nil, fmt.Errorf("export session provenance: %w", err)
@@ -75,7 +75,7 @@ func (s *Store) Export(ctx context.Context) (*ExportData, error) {
 			IsDeleted: int64ToBool(row.IsDeleted),
 		})
 		if row.ProvenanceID.Valid {
-			provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64)
+			provenance, err := readProvenance(ctx, s.q, row.ProvenanceID.Int64)
 			if err != nil {
 				return nil, fmt.Errorf("export prompt provenance: %w", err)
 			}
@@ -124,6 +124,17 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 			})
 			if err != nil {
 				return fmt.Errorf("import session %s: %w", sess.ID, err)
+			}
+			if n == 0 {
+				// Only an existing session with the same owning project is
+				// an expected identity conflict, not an ignored write failure.
+				existing, err := q.GetSessionPayload(ctx, sess.ID)
+				if err != nil {
+					return fmt.Errorf("import session %s identity: %w", sess.ID, err)
+				}
+				if existing.Project != sess.Project {
+					return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "archive session project mismatch"}
+				}
 			}
 			if n > 0 && sess.Tags != nil {
 				if err := s.setTagsForSessionTx(ctx, tx, sess.ID, sess.Tags); err != nil {

@@ -49,6 +49,7 @@ those integrations. Do not add a second registration path.
 - Passive capture redacts the input before extraction and deduplicates
   prepared observation content only in the owning project. Transaction
   configuration is mandatory; missing hooks cannot select an alternate path.
+- Treat missing primary identities as expected absence only at their lookup boundary. Missing referenced metadata, invalid persisted values and unexpected persistence failures must propagate as failures, not successful partial results. Limit SQL conflict suppression to the intended identity constraint and keep multi-record mutations atomic.
 - Avoid temporal coupling between independent consumers. Distributed cancellation must not depend on which callback runs first or compensate with an expiring map of early cancellations.
 - Do not introduce fallback execution paths, compatibility wrappers, parallel APIs, consumer-specific domain dependencies or unused components. Remove superseded code, tests and configuration.
 - Organize tests by behavior and domain, share fixtures and test each distinct guarantee at its owning boundary. Retire obsolete mocks and duplicate assertions; do not add tests solely to reach a coverage percentage.

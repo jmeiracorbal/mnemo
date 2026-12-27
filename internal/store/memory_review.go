@@ -128,15 +128,26 @@ func (s *Store) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toT
 }
 
 func (s *Store) ConsolidateMemoryTopic(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
-	plan, err := s.PlanMemoryTopicConsolidation(ctx, fromTopic, toTopic, project, scope)
+	var plan *MemoryTopicConsolidationPlan
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		transactional := *s
+		transactional.activeTx = tx
+		transactional.q = s.q.WithTx(tx)
+		var err error
+		plan, err = transactional.PlanMemoryTopicConsolidation(ctx, fromTopic, toTopic, project, scope)
+		if err != nil {
+			return err
+		}
+		for _, id := range plan.IDs {
+			newTopic := plan.ToTopic
+			if _, err := transactional.UpdateObservation(ctx, id, UpdateObservationParams{TopicKey: &newTopic}); err != nil {
+				return fmt.Errorf("update observation %d topic: %w", id, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	for _, id := range plan.IDs {
-		newTopic := plan.ToTopic
-		if _, err := s.UpdateObservation(ctx, id, UpdateObservationParams{TopicKey: &newTopic}); err != nil {
-			return plan, fmt.Errorf("update observation %d topic: %w", id, err)
-		}
 	}
 	return plan, nil
 }
@@ -175,7 +186,7 @@ func (s *Store) listMemoryReviewCandidates(ctx context.Context, opts MemoryRevie
 			normalizedHash: dbString(row.NormalizedHash),
 		}
 		if row.ProvenanceID.Valid {
-			provenance, err := s.getProvenance(ctx, row.ProvenanceID.Int64)
+			provenance, err := readProvenance(ctx, s.q, row.ProvenanceID.Int64)
 			if err != nil {
 				return nil, fmt.Errorf("review memory conflicts: provenance: %w", err)
 			}

@@ -149,12 +149,13 @@ func (q *Queries) GetProvenanceContextID(ctx context.Context, arg GetProvenanceC
 }
 
 const insertProvenanceContext = `-- name: InsertProvenanceContext :one
-INSERT OR IGNORE INTO provenance_contexts (
+INSERT INTO provenance_contexts (
   agent_id, source_kind_id, tool_id, model_id, mcp_client_id
 ) VALUES (
   ?1, ?2, ?3,
   ?4, ?5
 )
+ON CONFLICT(agent_id, source_kind_id, tool_id, model_id, mcp_client_id) DO NOTHING
 RETURNING id
 `
 
