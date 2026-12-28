@@ -37,12 +37,13 @@ WHERE session_id = ? AND is_deleted = 0;
 -- name: SoftDeleteOrphanPrompts :execrows
 UPDATE user_prompts SET is_deleted = 1 WHERE session_id = ? AND is_deleted = 0;
 
--- name: EnsureExecutionProject :exec
-INSERT INTO projects (id, name, is_deleted) VALUES (sqlc.arg('id'), sqlc.arg('id'), 0)
-ON CONFLICT(id) DO NOTHING;
-
 -- name: ExecutionProjectInactive :one
-SELECT EXISTS(SELECT 1 FROM projects WHERE id = ? AND is_deleted != 0);
+SELECT EXISTS(
+    SELECT 1 FROM projects p
+    LEFT JOIN project_consolidations c ON c.source_id = p.id
+    JOIN projects owner ON owner.id = COALESCE(c.owner_id, p.id)
+    WHERE p.id = ? AND owner.is_deleted != 0
+);
 
 -- name: ListOrphanObservationIDs :many
 SELECT id FROM observations WHERE session_id = ? AND is_deleted = 0 ORDER BY id;

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"sort"
 	"strings"
@@ -98,7 +97,7 @@ func normalizeTag(s string) string {
 // NormalizeTag is the exported equivalent of normalizeTag.
 func NormalizeTag(s string) string { return normalizeTag(s) }
 
-func (s *Store) ListTags(ctx context.Context, project string) ([]TagInfo, error) {
+func (s *readStore) ListTags(ctx context.Context, project string) ([]TagInfo, error) {
 	rows, err := s.q.ListTagAggregates(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w", err)
@@ -114,7 +113,7 @@ func (s *Store) ListTags(ctx context.Context, project string) ([]TagInfo, error)
 	return tags, nil
 }
 
-func (s *Store) TagStats(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
+func (s *readStore) TagStats(ctx context.Context, project string, opts TagStatsOptions) ([]TagInfo, error) {
 	aggregates, err := s.ListTags(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("tag stats: %w", err)
@@ -159,7 +158,7 @@ func (s *Store) TagStats(ctx context.Context, project string, opts TagStatsOptio
 	return tags, nil
 }
 
-func (s *Store) RelatedTags(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
+func (s *readStore) RelatedTags(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
 	tag = NormalizeTag(tag)
 	if tag == "" {
 		return nil, fmt.Errorf("tag must not be empty")
@@ -271,8 +270,8 @@ func (s *Store) MergeTags(ctx context.Context, project, fromTag, toTag string) (
 		return 0, 0, fmt.Errorf("target tag %q is blocked (too generic)", to)
 	}
 
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err = s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		observations, err := q.CopyObservationTag(ctx, dbgen.CopyObservationTagParams{
 			ToTag: to, FromTag: from, Project: project,
 		})
@@ -305,13 +304,13 @@ func (s *Store) MergeTags(ctx context.Context, project, fromTag, toTag string) (
 }
 
 func (s *Store) SetSessionTags(ctx context.Context, id string, tags []string) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		return s.setTagsForSessionTx(ctx, tx, id, tags)
 	})
 }
 
-func (s *Store) setTagsForObservationTx(ctx context.Context, tx *sql.Tx, obsID int64, tags []string) error {
-	q := s.q.WithTx(tx)
+func (s *Store) setTagsForObservationTx(ctx context.Context, tx WriteTransaction, obsID int64, tags []string) error {
+	q := tx.writeQueries()
 	if err := q.DeleteObservationTags(ctx, obsID); err != nil {
 		return err
 	}
@@ -336,7 +335,7 @@ func (s *Store) setTagsForObservationTx(ctx context.Context, tx *sql.Tx, obsID i
 	return nil
 }
 
-func (s *Store) loadTagsForObservations(ctx context.Context, obs []Observation) error {
+func (s *readStore) loadTagsForObservations(ctx context.Context, obs []Observation) error {
 	if len(obs) == 0 {
 		return nil
 	}
@@ -360,8 +359,8 @@ func (s *Store) loadTagsForObservations(ctx context.Context, obs []Observation) 
 	return nil
 }
 
-func (s *Store) loadTagsForObservationTx(ctx context.Context, tx *sql.Tx, o *Observation) error {
-	rows, err := s.q.WithTx(tx).ListObservationTags(ctx, o.ID)
+func (s *Store) loadTagsForObservationTx(ctx context.Context, tx WriteTransaction, o *Observation) error {
+	rows, err := tx.writeQueries().ListObservationTags(ctx, o.ID)
 	if err != nil {
 		return fmt.Errorf("load observation tags: %w", err)
 	}
@@ -369,7 +368,7 @@ func (s *Store) loadTagsForObservationTx(ctx context.Context, tx *sql.Tx, o *Obs
 	return nil
 }
 
-func (s *Store) loadTagsForObservation(ctx context.Context, o *Observation) error {
+func (s *readStore) loadTagsForObservation(ctx context.Context, o *Observation) error {
 	rows, err := s.q.ListObservationTags(ctx, o.ID)
 	if err != nil {
 		return fmt.Errorf("load observation tags: %w", err)
@@ -378,8 +377,8 @@ func (s *Store) loadTagsForObservation(ctx context.Context, o *Observation) erro
 	return nil
 }
 
-func (s *Store) setTagsForSessionTx(ctx context.Context, tx *sql.Tx, sessionID string, tags []string) error {
-	q := s.q.WithTx(tx)
+func (s *Store) setTagsForSessionTx(ctx context.Context, tx WriteTransaction, sessionID string, tags []string) error {
+	q := tx.writeQueries()
 	if err := q.DeleteSessionTags(ctx, sessionID); err != nil {
 		return err
 	}
@@ -404,7 +403,7 @@ func (s *Store) setTagsForSessionTx(ctx context.Context, tx *sql.Tx, sessionID s
 	return nil
 }
 
-func (s *Store) loadTagsForSession(ctx context.Context, sess *Session) error {
+func (s *readStore) loadTagsForSession(ctx context.Context, sess *Session) error {
 	rows, err := s.q.ListSessionTags(ctx, sess.ID)
 	if err != nil {
 		return fmt.Errorf("load session tags: %w", err)
@@ -413,7 +412,7 @@ func (s *Store) loadTagsForSession(ctx context.Context, sess *Session) error {
 	return nil
 }
 
-func (s *Store) loadTagsForSearchResults(ctx context.Context, results []SearchResult) error {
+func (s *readStore) loadTagsForSearchResults(ctx context.Context, results []SearchResult) error {
 	if len(results) == 0 {
 		return nil
 	}

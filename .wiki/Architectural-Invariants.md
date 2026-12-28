@@ -5,6 +5,8 @@ The normative repository rules live in [project-invariants.md](https://github.co
 - Keep Mnemo independent of external harnesses, cloud services and agent implementations.
 - Route operations requiring the running controller through the public message contract. Use queries for reads, durable commands for mutations and durable events for execution facts.
 - Keep adapter, transport, domain and persistence responsibilities separate. No direct database access from clients, agents or hooks.
+- Keep execution namespaces and historical message identities immutable during consolidation. Persist explicit, flat ownership relations transactionally; never infer or reactivate a retired project.
+- Separate read and write data-access contracts from the common transaction lifecycle. Neither capability exposes completion; only the manager owns commit and rollback. Read dispatch exposes neither write-domain methods nor unrestricted SQL queries. Durable savepoints use fixed scopes and propagate transaction-control failures separately from domain outcomes.
 - Preserve stable identities and transactional idempotency. Never acknowledge a mutation before its durable outcome is committed.
 - Define domain SQL in sqlc query files. No runtime SQL assembly or duplicated persistence implementation.
 - Do not introduce fallback execution paths, compatibility wrappers, parallel APIs or unused components. Remove superseded code and tests.

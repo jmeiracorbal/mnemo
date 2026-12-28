@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,7 +12,7 @@ import (
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
 
-func (s *Store) Export(ctx context.Context) (*ExportData, error) {
+func (s *readStore) Export(ctx context.Context) (*ExportData, error) {
 	data := &ExportData{
 		Version:    "0.1.0",
 		ExportedAt: Now(),
@@ -91,8 +90,8 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 		return nil, fmt.Errorf("import: nil export data")
 	}
 	var result *ImportResult
-	if err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		r := &ImportResult{}
 		registered, err := listExtensionSchemas(ctx, q)
 		if err != nil { return err }
@@ -114,6 +113,11 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 			if err := s.ensureProjectTx(ctx, tx, sess.Project); err != nil {
 				return fmt.Errorf("import session %s project: %w", sess.ID, err)
 			}
+			owner, err := projectOwner(ctx, q, sess.Project)
+			if err != nil {
+				return err
+			}
+			sess.Project = owner
 			provenanceID, err := s.optionalProvenanceTx(ctx, tx, provenanceInputFromStored(sess.Provenance))
 			if err != nil {
 				return fmt.Errorf("import session %s provenance: %w", sess.ID, err)
@@ -148,17 +152,26 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 			if _, err := protocol.NewObservationRef(derefString(obs.Project), obs.SyncID); err != nil {
 				return fmt.Errorf("import observation %d: %w", obs.ID, err)
 			}
+			owner, err := projectOwner(ctx, q, derefString(obs.Project))
+			if err != nil {
+				return err
+			}
+			obs.Project = &owner
 			existing, err := q.GetObservationBySyncIDIncludingDeleted(ctx, sqlNullString(obs.SyncID))
 			if err == nil {
 				if existing.Project!=derefString(obs.Project) {
 					return &protocol.Error{Code:protocol.CodeProjectMismatch,Message:"archive observation project mismatch"}
 				}
-				stored,err:=readExtensions(ctx,q,existing.ID,existing.Project)
+				stored,err:=q.ListObservationExtensionFields(ctx,existing.ID)
 				if err!=nil { return err }
-				if len(stored)!=0||len(obs.Extensions)!=0 {
-					left,err:=json.Marshal(stored);if err!=nil { return err }
-					right,err:=json.Marshal(obs.Extensions);if err!=nil { return err }
-					if string(left)!=string(right) { return extensionConflict("archive extension values conflict with existing observation") }
+				incoming,err:=prepareExtensionFields(ctx,q,existing.ID,existing.Project,obs.Extensions,true)
+				if err!=nil { return err }
+				if len(stored)!=len(incoming) { return extensionConflict("archive extension values conflict with existing observation") }
+				for i,field:=range incoming {
+					prior:=stored[i]
+					if prior.Namespace!=field.Namespace||prior.Version!=field.Version||prior.FieldName!=field.FieldName||prior.FieldValue!=field.FieldValue||prior.IsIndexed!=field.IsIndexed||prior.IsUnique!=field.IsUnique {
+						return extensionConflict("archive extension values conflict with existing observation")
+					}
 				}
 				continue
 			}
@@ -207,6 +220,11 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 			if strings.TrimSpace(p.SyncID) == "" || strings.TrimSpace(p.Project) == "" {
 				return &protocol.Error{Code: protocol.CodeInvalidReference, Message: "archive prompt requires a stable sync ID and project"}
 			}
+			owner, err := projectOwner(ctx, q, p.Project)
+			if err != nil {
+				return err
+			}
+			p.Project = owner
 			if err := s.validateImportedSessionProjectTx(ctx, tx, p.SessionID, nullableString(p.Project)); err != nil {
 				return fmt.Errorf("import prompt %d project: %w", p.ID, err)
 			}
@@ -246,7 +264,7 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 	return result, nil
 }
 
-func (s *Store) validateImportedSessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID string, project *string) error {
+func (s *Store) validateImportedSessionProjectTx(ctx context.Context, tx WriteTransaction, sessionID string, project *string) error {
 	sessionProject, err := s.sessionProjectTx(ctx, tx, sessionID)
 	if err != nil {
 		return err

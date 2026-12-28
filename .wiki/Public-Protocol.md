@@ -20,7 +20,7 @@ The operation catalog classifies each operation as query, command or event. The 
 | Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
-| Projects | project.list, project.merge.plan, project.merge, project.rename |
+| Projects | project.list, project.ownership.check, project.merge.plan, project.merge, project.rename.plan, project.rename, project.identity.migrate |
 | Schema and limits | extension.schema.list, limits.get |
 | Archive and events | archive.export, archive.import, event.publish |
 
@@ -45,3 +45,9 @@ Archive imports require the original project and stable sync identities for obse
 For all durable mutations, preserve the original request ID and payload across retries. The request outcome is recorded inside the same transaction. Read-only calls do not use the durable mutation ledger.
 
 See [Go client](Go-Client), [Observation extensions](Observation-Extensions) and [Durable events](Durable-Events).
+
+### Consolidated project namespaces
+
+`project.ownership.check` is a read-only query accepting `project_id` and `reference_project_id`. It succeeds when both explicit namespaces have the same current owner, and otherwise returns a typed project mismatch. It does not authenticate a remote caller or grant access by itself.
+
+An authorized `project.merge` or `project.identity.migrate` persists the source-to-owner relation atomically with resource movement. Original resource references remain resolvable; scoped search and list results use the requested namespace, while unscoped queries and archive exports identify the current owner. A replay returns its originally committed outcome without modification. Existing command/event payloads retain their original encoding and identity.

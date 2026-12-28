@@ -176,7 +176,8 @@ FROM execution_sessions e
 WHERE NOT EXISTS (
     SELECT 1 FROM sessions s
     JOIN projects p ON p.id = s.project AND p.is_deleted = 0
-    WHERE s.id = e.session_id AND s.project = e.project AND s.is_deleted = 0
+    LEFT JOIN project_consolidations c ON c.source_id = e.project
+    WHERE s.id = e.session_id AND s.project = COALESCE(c.owner_id, e.project) AND s.is_deleted = 0
 )
 ORDER BY e.project, e.execution_key
 `

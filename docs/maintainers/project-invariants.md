@@ -35,6 +35,8 @@ those integrations. Do not add a second registration path.
   `internal/adapters/agents`. CLI entry points orchestrate the adapters, and
   neither the controller nor persistence depends on tool argument decoding.
 - Domain SQL belongs in `internal/db/queries/` and must use generated sqlc access. Do not construct SQL at runtime. Keep transaction-control statements within the Store's transaction boundary; they are not domain queries.
+- Project consolidation separates immutable execution namespaces from current resource ownership. Persist a flat, explicit ownership relation in the same transaction as the resource move; never infer old destinations, revive retired projects, rewrite processed messages or discard pending deliveries. Reference ownership checks use the public controller contract.
+- ReadTransaction and WriteTransaction share the read capability and use the same transaction infrastructure. Transaction is a separate lifecycle contract held only by the transaction manager; neither data-access contract exposes commit, rollback or arbitrary SQL execution. Read-domain dispatch uses restricted generated queries and a separate read implementation. Nested reads reuse the originating snapshot. Fixed durable savepoints are managed by the transaction infrastructure; transaction-control failures cannot be classified as definitive domain outcomes.
 - Preserve durable identities, atomic outcomes and acknowledgement ordering. A client timeout is not a rollback of an accepted command.
 - Event observations share the ordinary transactional creation and capture
   path, including privacy, content limits, project ownership and provenance.

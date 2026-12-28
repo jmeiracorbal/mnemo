@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -46,7 +45,7 @@ func normalizePageTimes(from, before *string) error {
 
 // ListObservationPage reads the count, identities and complete observations
 // from one SQLite snapshot. The next request obtains a fresh snapshot.
-func (s *Store) ListObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
+func (s *readStore) ListObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
 	var out protocol.ObservationListOutput
 	if input.Scope != "" && input.Scope != "project" && input.Scope != "personal" {
 		return out, invalidPage("invalid observation scope")
@@ -66,26 +65,18 @@ func (s *Store) ListObservationPage(ctx context.Context, input protocol.Observat
 	if err := normalizePageTimes(&input.UpdatedFrom, &input.UpdatedBefore); err != nil {
 		return out, err
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	reader := *s
-	reader.q = s.q.WithTx(tx)
-	out, err = reader.readObservationPage(ctx, input)
-	if err != nil {
-		return out, err
-	}
-	if err := tx.Commit(); err != nil {
-		return protocol.ObservationListOutput{}, err
-	}
-	return out, nil
+	return withReadTransaction(ctx, s, func(reader *readStore) (protocol.ObservationListOutput, error) {
+		return reader.readObservationPage(ctx, input)
+	})
 }
 
-func (s *Store) readObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
+func (s *readStore) readObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
 	out := protocol.ObservationListOutput{Observations: make([]protocol.Observation, 0)}
-	filters, err := extensionFilterJSON(ctx, s.q, SearchOptions{Project: input.ProjectID, ExtensionFilters: input.ExtensionFilters})
+	owner, err := projectOwner(ctx, s.q, input.ProjectID)
+	if err != nil {
+		return out, err
+	}
+	filters, err := extensionFilterJSON(ctx, s.q, SearchOptions{Project: owner, ExtensionFilters: input.ExtensionFilters})
 	if err != nil {
 		return out, err
 	}
@@ -96,8 +87,9 @@ func (s *Store) readObservationPage(ctx context.Context, input protocol.Observat
 	queryJSON, err := json.Marshal(struct {
 		Input protocol.ObservationListInput `json:"input"`
 		Filters string `json:"filters"`
+		Owner string `json:"owner"`
 		Order string `json:"order"`
-	}{Input: input, Filters: filters, Order: "created_at_desc_sync_id_desc_v1"})
+	}{Input: input, Filters: filters, Owner: owner, Order: "created_at_desc_sync_id_desc_v1"})
 	if err != nil {
 		return out, err
 	}
@@ -114,7 +106,7 @@ func (s *Store) readObservationPage(ctx context.Context, input protocol.Observat
 		}
 	}
 	pageJSON, err := s.q.ListObservationPage(ctx, dbgen.ListObservationPageParams{
-		Project: input.ProjectID, Type: input.Type, Scope: input.Scope, TopicKey: input.TopicKey,
+		Project: owner, Type: input.Type, Scope: input.Scope, TopicKey: input.TopicKey,
 		CreatedFrom: input.CreatedFrom, CreatedBefore: input.CreatedBefore,
 		UpdatedFrom: input.UpdatedFrom, UpdatedBefore: input.UpdatedBefore,
 		TagCount: len(input.Tags), TagsJson: jsonStrings(input.Tags),
@@ -147,7 +139,11 @@ func (s *Store) readObservationPage(ctx context.Context, input protocol.Observat
 		if item.Project == nil {
 			return out, fmt.Errorf("observation without project")
 		}
-		ref, err := protocol.NewObservationRef(*item.Project, item.SyncID)
+		namespace := *item.Project
+		if input.ProjectID != "" {
+			namespace = input.ProjectID
+		}
+		ref, err := protocol.NewObservationRef(namespace, item.SyncID)
 		if err != nil {
 			return out, err
 		}

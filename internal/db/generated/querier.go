@@ -40,7 +40,6 @@ type Querier interface {
 	DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
-	EnsureExecutionProject(ctx context.Context, id string) error
 	EnsureProject(ctx context.Context, arg EnsureProjectParams) error
 	ExecutionProjectInactive(ctx context.Context, id string) (bool, error)
 	ExecutionRetired(ctx context.Context, arg ExecutionRetiredParams) (bool, error)
@@ -63,6 +62,7 @@ type Querier interface {
 	GetOpenSessionByMCPInstance(ctx context.Context, arg GetOpenSessionByMCPInstanceParams) (string, error)
 	GetProcessedMCPCommandResult(ctx context.Context, id string) (GetProcessedMCPCommandResultRow, error)
 	GetProjectByID(ctx context.Context, id string) (Project, error)
+	GetProjectOwner(ctx context.Context, sourceID string) (string, error)
 	GetPromptIdentityBySyncID(ctx context.Context, syncID sql.NullString) (GetPromptIdentityBySyncIDRow, error)
 	GetProvenanceContext(ctx context.Context, id int64) (GetProvenanceContextRow, error)
 	GetProvenanceContextID(ctx context.Context, arg GetProvenanceContextIDParams) (int64, error)
@@ -79,6 +79,7 @@ type Querier interface {
 	InsertObservationExtensionField(ctx context.Context, arg InsertObservationExtensionFieldParams) error
 	InsertObservationTag(ctx context.Context, arg InsertObservationTagParams) error
 	InsertProcessedEvent(ctx context.Context, arg InsertProcessedEventParams) (int64, error)
+	InsertProjectConsolidation(ctx context.Context, arg InsertProjectConsolidationParams) error
 	InsertPrompt(ctx context.Context, arg InsertPromptParams) (int64, error)
 	InsertProvenanceContext(ctx context.Context, arg InsertProvenanceContextParams) (int64, error)
 	InsertSession(ctx context.Context, arg InsertSessionParams) error
@@ -112,7 +113,9 @@ type Querier interface {
 	ListTimelineBefore(ctx context.Context, arg ListTimelineBeforeParams) ([]ListTimelineBeforeRow, error)
 	MoveOrphanObservations(ctx context.Context, arg MoveOrphanObservationsParams) (int64, error)
 	MoveOrphanPrompts(ctx context.Context, arg MoveOrphanPromptsParams) (int64, error)
-	ProjectExists(ctx context.Context, projectName string) (bool, error)
+	MoveProjectConsolidations(ctx context.Context, arg MoveProjectConsolidationsParams) error
+	ProjectConsolidationSessionConflict(ctx context.Context, arg ProjectConsolidationSessionConflictParams) (bool, error)
+	ProjectConsolidationTopicConflict(ctx context.Context, arg ProjectConsolidationTopicConflictParams) (bool, error)
 	RenameSessionProject(ctx context.Context, arg RenameSessionProjectParams) (int64, error)
 	RetireExecution(ctx context.Context, arg RetireExecutionParams) error
 	SearchObservationsByFilter(ctx context.Context, arg SearchObservationsByFilterParams) ([]SearchObservationsByFilterRow, error)

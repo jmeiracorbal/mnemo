@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -33,10 +32,8 @@ func BenchmarkObservationQueries(b *testing.B) {
 			const session = "benchmark-session"
 			// Seed through the production persistence methods in one transaction;
 			// setup and fixture writes are excluded from read measurements.
-			if err := s.withTx(context.Background(), func(tx *sql.Tx) error {
-				writer := *s
-				writer.activeTx = tx
-				writer.q = s.q.WithTx(tx)
+			if err := s.withWriteTransaction(context.Background(), func(tx WriteTransaction) error {
+				writer := s.transactionStore(tx)
 				if err := writer.createSessionTx(context.Background(), tx, session, project, b.TempDir(), ProvenanceInput{}); err != nil {
 					return err
 				}

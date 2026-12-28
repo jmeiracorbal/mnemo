@@ -23,7 +23,7 @@ const (
 
 func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int64, error) {
 	var observationID int64
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		var err error
 		policy := deduplicateRecent
 		if p.Strict || p.WriteMode == protocol.WriteExact || len(p.Extensions) != 0 {
@@ -38,7 +38,7 @@ func (s *Store) AddObservation(ctx context.Context, p AddObservationParams) (int
 	return observationID, nil
 }
 
-func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservationParams, policy observationDeduplication) (int64, bool, error) {
+func (s *Store) addObservationTx(ctx context.Context, tx WriteTransaction, p AddObservationParams, policy observationDeduplication) (int64, bool, error) {
 	if policy != preserveDistinct && policy != deduplicateRecent && policy != deduplicateProject {
 		return 0, false, fmt.Errorf("invalid observation deduplication policy")
 	}
@@ -51,12 +51,16 @@ func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservati
 	normHash := hashNormalized(content)
 	topicKey := normalizeTopicKey(p.TopicKey)
 
-	q := s.q.WithTx(tx)
+	q := tx.writeQueries()
 	sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 	if err != nil {
 		return 0, false, err
 	}
-	if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
+	owner, err := projectOwner(ctx, tx.writeQueries(), p.Project)
+	if err != nil {
+		return 0, false, err
+	}
+	if err := validateSessionProjectMatch(sessionProject, owner); err != nil {
 		return 0, false, err
 	}
 	// Project-wide identity compares prepared content before any mutation.
@@ -148,15 +152,15 @@ func (s *Store) addObservationTx(ctx context.Context, tx *sql.Tx, p AddObservati
 	return observationID, false, nil
 }
 
-func (s *Store) RecentObservations(ctx context.Context, project, scope string, limit int, tags ...string) ([]Observation, error) {
+func (s *readStore) RecentObservations(ctx context.Context, project, scope string, limit int, tags ...string) ([]Observation, error) {
 	return s.recentObservations(ctx, project, scope, limit, ContextOptions{Tags: tags})
 }
 
-func (s *Store) RecentObservationsOpts(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
+func (s *readStore) RecentObservationsOpts(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
 	return s.recentObservations(ctx, project, scope, limit, opts)
 }
 
-func (s *Store) recentObservations(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
+func (s *readStore) recentObservations(ctx context.Context, project, scope string, limit int, opts ContextOptions) ([]Observation, error) {
 	if limit <= 0 {
 		limit = s.cfg.MaxContextResults
 	}
@@ -187,7 +191,7 @@ func (s *Store) recentObservations(ctx context.Context, project, scope string, l
 	return results,nil
 }
 
-func (s *Store) GetObservation(ctx context.Context, id int64) (*Observation, error) {
+func (s *readStore) GetObservation(ctx context.Context, id int64) (*Observation, error) {
 	row, err := s.q.GetLiveObservation(ctx, id)
 	if err != nil {
 		return nil, err
@@ -210,8 +214,8 @@ func (s *Store) UpdateObservation(ctx context.Context, id int64, p UpdateObserva
 		return nil, err
 	}
 	var updated *Observation
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err = s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		obs, err := s.getObservationTx(ctx, tx, id)
 		if err != nil {
 			return err
@@ -282,8 +286,8 @@ func (s *Store) UpdateObservation(ctx context.Context, id int64, p UpdateObserva
 }
 
 func (s *Store) DeleteObservation(ctx context.Context, id int64) error {
-	return s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		if err := q.SoftDeleteObservation(ctx, id); err != nil {
 			return err
 		}
@@ -291,7 +295,7 @@ func (s *Store) DeleteObservation(ctx context.Context, id int64) error {
 	})
 }
 
-func (s *Store) Timeline(ctx context.Context, observationID int64, before, after int) (*TimelineResult, error) {
+func (s *readStore) Timeline(ctx context.Context, observationID int64, before, after int) (*TimelineResult, error) {
 	if before <= 0 {
 		before = 5
 	}
@@ -375,7 +379,7 @@ func (s *Store) Timeline(ctx context.Context, observationID int64, before, after
 	}, nil
 }
 
-func (s *Store) Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
+func (s *readStore) Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -393,7 +397,7 @@ func (s *Store) Search(ctx context.Context, query string, opts SearchOptions) ([
 	return s.searchFTS(ctx, query, opts, limit)
 }
 
-func (s *Store) searchByFilter(ctx context.Context, opts SearchOptions, limit int) ([]SearchResult, error) {
+func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limit int) ([]SearchResult, error) {
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	tags := normalizeTagList(opts.Tags)
@@ -425,7 +429,7 @@ func (s *Store) searchByFilter(ctx context.Context, opts SearchOptions, limit in
 	return results,nil
 }
 
-func (s *Store) searchFTS(ctx context.Context, query string, opts SearchOptions, limit int) ([]SearchResult, error) {
+func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOptions, limit int) ([]SearchResult, error) {
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	ftsQuery := sanitizeFTS(query)
@@ -466,12 +470,16 @@ func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error)
 	content := *prepared.content
 
 	var promptID int64
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
+	err = s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
 		if err != nil {
 			return err
 		}
-		if err := validateSessionProjectMatch(sessionProject, p.Project); err != nil {
+		owner, err := projectOwner(ctx, tx.writeQueries(), p.Project)
+		if err != nil {
+			return err
+		}
+		if err := validateSessionProjectMatch(sessionProject, owner); err != nil {
 			return err
 		}
 		syncID, err := newSyncID(s.entropy, "prompt")
@@ -482,7 +490,7 @@ func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error)
 		if err != nil {
 			return err
 		}
-		promptID, err = s.q.WithTx(tx).InsertPrompt(ctx, dbgen.InsertPromptParams{
+		promptID, err = tx.writeQueries().InsertPrompt(ctx, dbgen.InsertPromptParams{
 			SyncID: sqlNullString(syncID), SessionID: p.SessionID, Content: content,
 			IsDeleted: 0, ProvenanceID: provenanceID,
 		})
@@ -497,7 +505,7 @@ func (s *Store) AddPrompt(ctx context.Context, p AddPromptParams) (int64, error)
 	return promptID, nil
 }
 
-func (s *Store) RecentPrompts(ctx context.Context, project string, limit int) ([]Prompt, error) {
+func (s *readStore) RecentPrompts(ctx context.Context, project string, limit int) ([]Prompt, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -523,7 +531,7 @@ func (s *Store) RecentPrompts(ctx context.Context, project string, limit int) ([
 	return results, nil
 }
 
-func (s *Store) SearchPrompts(ctx context.Context, query string, project string, limit int) ([]Prompt, error) {
+func (s *readStore) SearchPrompts(ctx context.Context, query string, project string, limit int) ([]Prompt, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -549,8 +557,8 @@ func (s *Store) SearchPrompts(ctx context.Context, query string, project string,
 	return results, nil
 }
 
-func (s *Store) sessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID string) (string, error) {
-	payload, err := s.q.WithTx(tx).GetSessionPayload(ctx, sessionID)
+func (s *Store) sessionProjectTx(ctx context.Context, tx WriteTransaction, sessionID string) (string, error) {
+	payload, err := tx.writeQueries().GetSessionPayload(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -560,6 +568,9 @@ func (s *Store) sessionProjectTx(ctx context.Context, tx *sql.Tx, sessionID stri
 	project := strings.TrimSpace(payload.Project)
 	if project == "" {
 		return "", fmt.Errorf("session %q has empty project", sessionID)
+	}
+	if err := requireActiveExecutionProject(ctx, tx.writeQueries(), project); err != nil {
+		return "", err
 	}
 	return project, nil
 }
@@ -591,8 +602,8 @@ func normalizeTagList(raw []string) []string {
 	return out
 }
 
-func (s *Store) getObservationTx(ctx context.Context, tx *sql.Tx, id int64) (*Observation, error) {
-	q := s.q.WithTx(tx)
+func (s *Store) getObservationTx(ctx context.Context, tx WriteTransaction, id int64) (*Observation, error) {
+	q := tx.writeQueries()
 	row, err := q.GetLiveObservation(ctx, id)
 	if err != nil {
 		return nil, err

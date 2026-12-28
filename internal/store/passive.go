@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
@@ -76,7 +75,7 @@ func (s *Store) PassiveCapture(ctx context.Context, p PassiveCaptureParams) (*Pa
 		}
 	}
 
-	err = s.withTx(ctx, func(tx *sql.Tx) error {
+	err = s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		for _, learning := range learnings {
 			if err := ctx.Err(); err != nil {
 				return err

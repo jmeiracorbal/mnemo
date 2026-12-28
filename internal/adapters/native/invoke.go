@@ -90,7 +90,7 @@ func Invoke(ctx context.Context, api *client.Client,
 	case "mem_get_observation":
 		ref, err := toolargs.Reference(args)
 		if err != nil { return "", err }
-		if err := toolargs.RequireProject(ref, project); err != nil { return "", err }
+		if err := api.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: project, ReferenceProjectID: ref.ProjectID}); err != nil { return "", err }
 		value, err := api.Get(ctx, ref)
 		if err != nil { return "", err }
 		return jsonText(value)
@@ -115,7 +115,7 @@ func Invoke(ctx context.Context, api *client.Client,
 	case "mem_update":
 		input, requestID, err := toolargs.Update(args)
 		if err != nil { return "", err }
-		if err := toolargs.RequireProject(input.Ref, project); err != nil {
+		if err := api.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: project, ReferenceProjectID: input.Ref.ProjectID}); err != nil {
 			return "", err
 		}
 		updated, err := api.Update(ctx, requestID, input)

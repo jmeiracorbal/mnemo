@@ -124,8 +124,8 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 		}
 
 		txCtx, cancel := context.WithCancel(ctx)
-		err = s.withTx(txCtx, func(tx *sql.Tx) error {
-			q := s.q.WithTx(tx)
+		err = s.withWriteTransaction(txCtx, func(tx WriteTransaction) error {
+			q := tx.writeQueries()
 			if _, err := q.ClaimProcessedMCPCommand(txCtx, dbgen.ClaimProcessedMCPCommandParams{
 				ID: protocol.Version + ":req-rollback", Action: protocol.Version, RequestHash: "hash-rb",
 			}); err != nil {
@@ -152,7 +152,7 @@ func TestStoreSQLiteCancellationAndTransactionRollback(t *testing.T) {
 			})
 		})
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("withTx mid-transaction cancel = %v, want context.Canceled", err)
+			t.Fatalf("withWriteTransaction mid-transaction cancel = %v, want context.Canceled", err)
 		}
 
 		results, err := s.Search(ctx, "Uncommitted", SearchOptions{Project: "project-rollback"})
@@ -316,7 +316,7 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Generation 1: abort the SQLite commit of the durable command so withTx
+		// Generation 1: abort the SQLite commit of the durable command so withWriteTransaction
 		// rolls back both the observation and the processed_mcp_commands claim,
 		// and JetStream NAKs the delivery for recovery.
 		memory1, err := New(testStoreConfig(t, root))
@@ -468,4 +468,79 @@ func TestDurableCommandLifecycleAndRecovery(t *testing.T) {
 			t.Fatalf("got %d observations after retry, want 1", len(afterRetry))
 		}
 	})
+}
+
+func TestReadAndWriteTransactionCapabilities(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, s, "snapshot-permissions", "project")
+
+	// Assert the concrete query and domain method sets, not an error returned
+	// by a write implementation that is still reachable from a read view.
+	type mutation interface {
+		AddObservation(context.Context, AddObservationParams) (int64, error)
+	}
+	checkRead := func(owner *readStore) {
+		t.Helper()
+		_, err := withReadTransaction(ctx, owner, func(reader *readStore) (struct{}, error) {
+			if reader.snapshot == nil {
+				t.Fatal("snapshot has no transaction")
+			}
+			if owner.snapshot != nil && reader.snapshot != owner.snapshot {
+				t.Fatal("snapshot opened a second transaction")
+			}
+			if _, ok := any(reader).(mutation); ok {
+				t.Fatal("read domain exposes mutation methods")
+			}
+			if _, ok := any(reader.snapshot).(Transaction); ok {
+				t.Fatal("read domain exposes transaction lifecycle capability")
+			}
+			if _, ok := any(reader.snapshot).(WriteTransaction); ok {
+				t.Fatal("read snapshot exposes write transaction capability")
+			}
+			if _, ok := any(reader.q).(dbgen.Querier); ok {
+				t.Fatal("read snapshot exposes unrestricted SQL queries")
+			}
+			if _, err := reader.Stats(ctx); err != nil {
+				return struct{}{}, err
+			}
+			return withReadTransaction(ctx, reader, func(nested *readStore) (struct{}, error) {
+				if nested.snapshot != reader.snapshot {
+					t.Fatal("nested read opened a second transaction")
+				}
+				return struct{}{}, nil
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRead(&s.readStore)
+	if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		if _, ok := any(tx).(Transaction); ok {
+			t.Fatal("write capability exposes transaction completion")
+		}
+		type rawSQL interface {
+			exec(context.Context, string, ...any) (sql.Result, error)
+		}
+		if _, ok := any(tx).(rawSQL); ok {
+			t.Fatal("write capability exposes arbitrary transaction SQL")
+		}
+		writer := s.transactionStore(tx)
+		checkRead(&writer.readStore)
+		_, err := writer.AddObservation(ctx, AddObservationParams{
+			SessionID: sessionID, Project: "project", Type: "note",
+			Title: "authorized write", Content: "the command retains its write capability",
+		})
+		if err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	if err != nil || len(rows) != 1 || rows[0].Title != "authorized write" {
+		t.Fatalf("unexpected committed observations: %+v (%v)", rows, err)
+	}
 }

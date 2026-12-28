@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,8 +47,8 @@ func (s *Store) applyCommand(ctx context.Context, request protocol.Request, payl
 	hash := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(hash[:])
 	var result json.RawMessage
-	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		q := s.q.WithTx(tx)
+	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
 		claimed, err := q.ClaimProcessedMCPCommand(ctx, dbgen.ClaimProcessedMCPCommandParams{
 			ID: key, Action: protocol.Version, RequestHash: fingerprint,
 		})
@@ -84,40 +83,42 @@ func (s *Store) applyCommand(ctx context.Context, request protocol.Request, payl
 		// A savepoint separates the domain mutation from its durable outcome.
 		// Domain failures undo every partial write, but the original typed
 		// response is retained under the same request identity.
-		if _, err := tx.ExecContext(ctx, "SAVEPOINT mnemo_command"); err != nil {
-			return err
-		}
-		transactional := *s
-		transactional.activeTx = tx
-		transactional.q = q
-		computed, err := transactional.ExecuteProtocolRequest(ctx, payload)
-		var response protocol.Response
-		if err != nil {
-			var coded *protocol.Error
-			if !errors.As(err, &coded) {
-				return err
-			}
-			response = protocol.Response{Version: protocol.Version, RequestID: request.RequestID, Error: coded}
-			computed, err = json.Marshal(response)
+		var computed json.RawMessage
+		var rejection *protocol.Error
+		failure, err := tx.withSavepoint(ctx, commandSavepoint, func() error {
+			var err error
+			computed, err = s.transactionStore(tx).ExecuteProtocolRequest(ctx, payload)
+			var response protocol.Response
 			if err != nil {
+				var coded *protocol.Error
+				if !errors.As(err, &coded) {
+					return err
+				}
+				response = protocol.Response{Version: protocol.Version, RequestID: request.RequestID, Error: coded}
+				computed, err = json.Marshal(response)
+				if err != nil {
+					return err
+				}
+			} else if err := json.Unmarshal(computed, &response); err != nil {
 				return err
 			}
-		} else if err := json.Unmarshal(computed, &response); err != nil {
-			return err
-		}
-		if response.Error != nil {
+			if response.Error == nil {
+				return nil
+			}
 			if response.Error.Code == protocol.CodeInternal || response.Error.Code == protocol.CodeUnavailable ||
 				errors.Is(response.Error, context.Canceled) || errors.Is(response.Error, context.DeadlineExceeded) {
 				// Infrastructure failures have no definitive mutation outcome.
 				// The outer delivery savepoint rolls back the reservation too.
 				return response.Error
 			}
-			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT mnemo_command"); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT mnemo_command"); err != nil {
+			rejection = response.Error
+			return rejection
+		})
+		if err != nil {
 			return err
+		}
+		if failure != nil && rejection == nil {
+			return failure
 		}
 		completed, err := q.CompleteProcessedMCPCommand(ctx, dbgen.CompleteProcessedMCPCommandParams{
 			ResultJson: string(computed), ID: key,

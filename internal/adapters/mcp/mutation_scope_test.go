@@ -16,6 +16,13 @@ type scopedMutationBackend struct {
 	project string
 }
 
+func (*scopedMutationBackend) CheckProjectOwnership(_ context.Context, input protocol.ProjectOwnershipCheckInput) error {
+	if input.ProjectID == "local" && (input.ReferenceProjectID == "local" || input.ReferenceProjectID == "retired") {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "foreign project"}
+}
+
 func (b *scopedMutationBackend) Update(_ context.Context, _ string, input protocol.ObservationUpdateInput) (protocol.Observation, error) {
 	b.calls++
 	b.project = input.Ref.ProjectID
@@ -59,6 +66,7 @@ func TestMCPMutationsRequireValidatedProject(t *testing.T) {
 				{"wrong-marker", "other", dir, "other", true},
 				{"foreign-reference", "local", dir, "other", tool.name != "mem_merge_tags"},
 				{"valid", "local", dir, "local", false},
+				{"consolidated-reference", "local", dir, "retired", false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					backend := &scopedMutationBackend{}
@@ -75,8 +83,14 @@ func TestMCPMutationsRequireValidatedProject(t *testing.T) {
 						if backend.calls != 0 {
 							t.Fatal("invalid workspace reached mutation backend")
 						}
-					} else if backend.calls != 1 || backend.project != tc.project {
-						t.Fatalf("mutation escaped validated project: %+v", backend)
+					} else {
+						wantProject := tc.ref
+						if tool.name == "mem_merge_tags" {
+							wantProject = tc.project
+						}
+						if backend.calls != 1 || backend.project != wantProject {
+							t.Fatalf("mutation escaped validated project: %+v", backend)
+						}
 					}
 				})
 			}

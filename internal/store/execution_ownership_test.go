@@ -226,7 +226,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 				t.Fatal(err)
 			}
 			_ = newTestSession(t, s, "unrelated-active-mcp", "local")
-			if err := s.withTx(context.Background(), func(tx *sql.Tx) error {
+			if err := s.withWriteTransaction(context.Background(), func(tx WriteTransaction) error {
 				return s.createSessionTx(context.Background(), tx, "mnemo-protocol-local", "local", "mnemo/1", ProvenanceInput{})
 			}); err != nil {
 				t.Fatal(err)

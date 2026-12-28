@@ -33,6 +33,12 @@ flowchart TB
 
 There is one normal owner of storage writes. Offline schema/recovery tools are explicitly guarded maintenance operations, not alternative routes for agent mutations. A missing controller is an error, not permission to open SQLite from an adapter.
 
+The Store owns the explicit project-consolidation relation and its transactional updates. Execution namespaces and historical delivery identities remain immutable; current resource ownership is resolved by Mnemo's domain contract, never by transport routing or agent-specific logic. Adapters use the public ownership query for reference checks.
+
 ## Architecture guides
 
 [Component boundaries](Component-Boundaries) explains ownership. [Public protocol](Public-Protocol) specifies the public interface; [Durable events](Durable-Events) describes delivery and [Storage and migrations](Storage-and-Migrations) explains transaction semantics. [Architectural invariants](Architectural-Invariants) defines contributor rules.
+
+### Transaction capabilities
+
+The Store uses one transaction lifecycle contract (`Transaction`), held only by its transaction manager, and distinct data-access contracts (`ReadTransaction` and `WriteTransaction`). WriteTransaction extends ReadTransaction but neither embeds the lifecycle contract. Queries dispatch to a read-domain implementation whose sqlc interface contains only the required read operations. Commands and events use the write transaction, which also exposes the read capability. A read inside an existing write transaction reuses its snapshot without obtaining mutation methods, raw database access, or commit/rollback control. The transaction owner alone manages completion; domain callbacks cannot commit or roll back the enclosing transaction or execute arbitrary transaction SQL. Durable command and delivery savepoints use fixed scopes managed by the transaction infrastructure. There is no read-only flag selecting an alternate implementation.

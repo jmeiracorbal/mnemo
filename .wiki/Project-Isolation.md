@@ -34,4 +34,12 @@ mnemo projects rename --id=PROJECT --name=NAME --dry-run
 
 Review a plan before using `--yes` for a merge or rename. Renaming display metadata does not change identity. Deliberate project-level consolidation is distinct from an accidental cross-project observation update.
 
+## Consolidation and ownership
+
+Consolidating a source project into an active destination retires the source as an independent project. The explicit persisted relation maps the original namespace directly to its current owner. Later consolidations retarget all prior namespaces in the same transaction, without chains. Workspace markers, native execution keys, session IDs, observation sync IDs and historical message IDs are not rewritten.
+
+Project-scoped memory requests and resource references resolve through this relation. A request using the original namespace can still address consolidated memory. Unrelated projects remain isolated. The controller checks workspace/reference ownership through `project.ownership.check`; adapters validate the workspace marker but do not infer ownership. Ownership groups only merge, never split. The mutation still checks the referenced resource in its transaction. Superseding a memory with another reference to the same observation returns `invalid_request`, including when the two references use different consolidated namespaces. Replaying the rejected command returns its recorded outcome.
+
+The source disappears from project listings and cannot be reactivated by a later event or initialization. Explicit merges and legacy identity migration use one transactional ownership transition. Conflicting open transport-only session identities, overlapping topic identities and invalid execution bindings in the affected ownership groups block the consolidation rather than choosing an arbitrary winner. Existing inactive projects without a recorded relation are not assigned an inferred destination.
+
 Local marker validation is a consistency boundary, not authentication. Knowing a project UUID does not establish authorization in an external service. Mnemo's local architecture does not depend on a cloud service.

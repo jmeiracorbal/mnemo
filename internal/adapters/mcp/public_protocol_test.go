@@ -37,6 +37,13 @@ func (b *recordingProtocolBackend) Create(_ context.Context, id string, input pr
 	return protocol.NewObservationRef(input.ProjectID, "obs-recorder")
 }
 
+func (*recordingProtocolBackend) CheckProjectOwnership(_ context.Context, input protocol.ProjectOwnershipCheckInput) error {
+	if input.ProjectID != input.ReferenceProjectID {
+		return &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "foreign project"}
+	}
+	return nil
+}
+
 func (b *recordingProtocolBackend) Update(_ context.Context, id string, input protocol.ObservationUpdateInput) (protocol.Observation, error) {
 	b.requestID = id
 	b.updated = input

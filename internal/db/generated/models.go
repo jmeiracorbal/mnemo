@@ -138,6 +138,11 @@ type Project struct {
 	CreatedAt string `json:"created_at"`
 }
 
+type ProjectConsolidation struct {
+	SourceID string `json:"source_id"`
+	OwnerID  string `json:"owner_id"`
+}
+
 type ProvenanceContext struct {
 	ID           int64  `json:"id"`
 	AgentID      string `json:"agent_id"`
