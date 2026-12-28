@@ -24,13 +24,6 @@ type SessionCloseInput struct {
 	InstanceID string `json:"instance_id"`
 }
 
-type SessionBindExecutionInput struct {
-	ProjectID string `json:"project_id"`
-	AgentID string `json:"agent_id"`
-	NativeID string `json:"native_id"`
-	SessionID string `json:"session_id"`
-}
-
 type SessionIDInput struct {
 	SessionID string `json:"session_id"`
 }

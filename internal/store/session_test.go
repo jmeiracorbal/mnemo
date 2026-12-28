@@ -254,14 +254,6 @@ if err != nil {
 		t.Fatalf("expected one proj-a observation, got %+v", obs)
 	}
 
-	sessionObs, err := s.SessionObservations(context.Background(), sP, 0)
-	if err != nil {
-		t.Fatalf("session observations default limit: %v", err)
-	}
-	if len(sessionObs) != 1 {
-		t.Fatalf("expected one session observation, got %d", len(sessionObs))
-	}
-
 	recentPrompts, err := s.RecentPrompts(context.Background(), "", 0)
 	if err != nil {
 		t.Fatalf("recent prompts default limit: %v", err)

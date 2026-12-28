@@ -77,7 +77,7 @@ func TestProjectConsolidationPreservesExecutionAndDurableIdentityAcrossRestart(t
 	another, err := protocol.NewEvent(protocol.EventGitCommitCreated, source, identity.Execution, protocol.GitCommitCreatedPayload{Hash: "commit", Message: "late event"})
 	if err != nil { t.Fatal(err) }
 	if err := applyTestEvent(t, s, another); err != nil { t.Fatal(err) }
-	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	rows, err := observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 2 { t.Fatalf("durable effect lost or duplicated: %+v (%v)", rows, err) }
 	for _, row := range rows {
 		if row.Project == nil || *row.Project != final { t.Fatalf("wrong observation owner: %+v", row) }

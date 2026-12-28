@@ -276,7 +276,7 @@ func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
 	}
 
 	sessionID := canonicalExecutionSessionID(identity.Execution)
-	rows, err := s.SessionObservations(ctx, sessionID, 20)
+	rows, err := observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("distinct facts and replays: %d (%v)", len(rows), err)
 	}
@@ -285,7 +285,7 @@ func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
 	for _, row := range rows {
 		if row.Project == nil || *row.Project != identity.Project || row.Scope != "project" ||
 			row.SessionID != sessionID || row.Provenance == nil ||
-			row.Provenance.AgentID != AgentPi || row.Provenance.SourceKindID != SourceDurableEvent {
+			row.Provenance.AgentID != "pi" || row.Provenance.SourceKindID != SourceDurableEvent {
 			t.Fatalf("event ownership or provenance lost: %+v", row)
 		}
 		if ids[row.SyncID] {
@@ -346,7 +346,7 @@ func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
 			t.Fatalf("rejected observation marked applied: %d (%v)", processed, err)
 		}
 	}
-	rows, err = s.SessionObservations(ctx, sessionID, 20)
+	rows, err = observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("permanent rejection changed observation count: %d (%v)", len(rows), err)
 	}

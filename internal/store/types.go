@@ -74,14 +74,6 @@ type TagStatsOptions struct {
 	SortBy string
 }
 
-// TagWeight holds observability signals for a single tag.
-type TagWeight struct {
-	Tag          string
-	Frequency    int
-	RecencyScore float64
-	IsDominant   bool
-}
-
 type RelatedTag struct {
 	Tag               string  `json:"tag"`
 	CooccurrenceCount int     `json:"cooccurrence_count"`

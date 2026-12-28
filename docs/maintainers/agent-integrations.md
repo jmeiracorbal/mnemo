@@ -186,3 +186,5 @@ layout in an isolated `HOME`.
 - Test metadata consistency and the affected hook/setup flow end to end.
 - Test `mnemo doctor` and `mnemo doctor --fix` for the affected agent.
 - Update user documentation whenever installation, hook or MCP behavior changes.
+
+Cursor project rules are embedded from `templates/rules/cursor.mdc` only. OpenCode's plugin is the authoritative source of its hook-to-event translation; only integrations consuming the event registry register a map. MCP provenance reports the configured metadata rather than deriving client identity from the agent identity.

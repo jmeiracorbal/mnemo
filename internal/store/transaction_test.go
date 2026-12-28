@@ -67,7 +67,7 @@ func TestTransactionOwnerRetainsCompletionAndSavepoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	rows, err := observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("unexpected committed rows: %+v (%v)", rows, err)
 	}

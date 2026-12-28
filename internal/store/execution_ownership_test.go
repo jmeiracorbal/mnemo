@@ -13,66 +13,6 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
-func TestExecutionBindingRejectsForeignAndInactiveSessions(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	local := newTestSession(t, s, "local-instance", "local")
-	foreign := newTestSession(t, s, "foreign-instance", "foreign")
-	closed := newTestSession(t, s, "closed-instance", "local")
-	deleted := newTestSession(t, s, "deleted-instance", "local")
-	if err := s.EndSession(context.Background(), closed, ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec("UPDATE sessions SET is_deleted = 1 WHERE id = ?", deleted); err != nil {
-		t.Fatal(err)
-	}
-
-	const native = "native-binding"
-	identity, err := agents.NewIdentity(agents.AgentPi, "local", native)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, native, local); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name, session string
-		code          protocol.ErrorCode
-	}{
-		{"foreign", foreign, protocol.CodeProjectMismatch},
-		{"closed", closed, protocol.CodeConflict},
-		{"deleted", deleted, protocol.CodeNotFound},
-		{"missing", "missing-session", protocol.CodeNotFound},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			request := mustPublicRequest(t, protocol.OperationSessionBindExecution, "bind-"+tc.name, protocol.SessionBindExecutionInput{
-				ProjectID: "local", AgentID: string(agents.AgentPi), NativeID: native, SessionID: tc.session,
-			})
-			first, err := applyTestCommand(s, "delivery-"+tc.name, request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var response protocol.Response
-			if err := json.Unmarshal(first, &response); err != nil {
-				t.Fatal(err)
-			}
-			if response.Error == nil || response.Error.Code != tc.code {
-				t.Fatalf("binding response = %s; want %s", first, tc.code)
-			}
-			replay, err := applyTestCommand(s, "replay-"+tc.name, request)
-			if err != nil || string(first) != string(replay) {
-				t.Fatalf("replayed rejection = %s, %v", replay, err)
-			}
-			bound, err := s.q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
-				Project: "local", ExecutionKey: identity.Execution,
-			})
-			if err != nil || bound != local {
-				t.Fatalf("existing binding changed: %q, %v", bound, err)
-			}
-		})
-	}
-}
-
 func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -111,7 +51,9 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 
 	// Explicitly restore a valid association. Rejected event markers must
 	// have rolled back so the same identities can be replayed.
-	if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, native, local); err != nil {
+	if err := s.q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+		Project: "local", ExecutionKey: identity.Execution, SessionID: local,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, event := range []protocol.Event{start, write, start, write} {
@@ -238,7 +180,9 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, "native-resolution", source); err != nil {
+			if err := s.q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+				Project: "local", ExecutionKey: identity.Execution, SessionID: source,
+			}); err != nil {
 				t.Fatal(err)
 			}
 			previous := protocol.Event{
@@ -411,7 +355,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 				if _, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/local"); err == nil {
 					t.Fatal("retired execution was recreated")
 				}
-				if err := s.BindExecutionSession(context.Background(), "local", agents.AgentPi, "native-resolution", target); err == nil {
+				if _, err := s.resolveMCPExecutionSession(ctx, identity, "/tmp/local", "new-connection", 0); err == nil {
 					t.Fatal("retired execution was rebound")
 				}
 			}
@@ -429,7 +373,9 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.BindExecutionSession(context.Background(), project, agents.AgentPi, native, session); err != nil {
+	if err := s.q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+		Project: project, ExecutionKey: identity.Execution, SessionID: session,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	previous := protocol.Event{
@@ -465,7 +411,7 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 	if _, err := s.ensureExecutionSession(context.Background(), identity, "/tmp/inactive"); err == nil {
 		t.Fatal("live resolution accepted inactive project")
 	}
-	if err := s.BindExecutionSession(context.Background(), project, agents.AgentPi, native, session); err == nil {
+	if _, err := s.resolveMCPExecutionSession(ctx, identity, "/tmp/inactive", "inactive-instance", 0); err == nil {
 		t.Fatal("binding accepted inactive project")
 	}
 	problem := report.Problems[0]
@@ -492,5 +438,63 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 	report, err = s.checkExecutionBindings(ctx)
 	if err != nil || len(report.Problems) != 0 {
 		t.Fatalf("retirement did not clear invalid binding: %+v (%v)", report, err)
+	}
+}
+
+func TestNativeSessionResolveRejectsInvalidPersistedOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, project string
+		deleted, closed bool
+		code protocol.ErrorCode
+	}{
+		{name: "foreign", project: "foreign", code: protocol.CodeProjectMismatch},
+		{name: "deleted", project: "local", deleted: true, code: protocol.CodeNotFound},
+		{name: "closed", project: "local", closed: true, code: protocol.CodeConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestStore(t)
+			ctx := context.Background()
+			if err := s.EnsureProject(ctx, "local", "local"); err != nil {
+				t.Fatal(err)
+			}
+			id := newTestSession(t, s, "connection", tc.project)
+			identity, err := agents.NewIdentity(agents.AgentPi, "local", "native")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.deleted {
+				if _, err := s.db.Exec("UPDATE sessions SET is_deleted = 1 WHERE id = ?", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.closed {
+				if err := s.EndSession(ctx, id, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
+				Project: "local", ExecutionKey: identity.Execution, SessionID: id,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input := protocol.SessionResolveInput{
+				ProjectID: "local", Directory: t.TempDir(), InstanceID: "connection",
+				AgentID: string(agents.AgentPi), NativeID: "native",
+			}
+			request := mustPublicRequest(t, protocol.OperationSessionResolve, "resolve-invalid", input)
+			raw, err := applyTestCommand(s, "resolve-invalid", request)
+			var response protocol.Response
+			if err != nil || json.Unmarshal(raw, &response) != nil || response.Error == nil || response.Error.Code != tc.code {
+				t.Fatalf("invalid native session was accepted: %s (%v)", raw, err)
+			}
+			replay, err := applyTestCommand(s, "resolve-invalid-replay", request)
+			if err != nil || string(replay) != string(raw) {
+				t.Fatalf("replayed rejection changed: %s (%v)", replay, err)
+			}
+			bound, err := s.q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{Project: "local", ExecutionKey: identity.Execution})
+			if err != nil || bound != id {
+				t.Fatalf("invalid binding was silently replaced: %q (%v)", bound, err)
+			}
+		})
 	}
 }

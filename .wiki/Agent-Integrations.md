@@ -34,3 +34,5 @@ flowchart LR
 
 
 See [MCP integration](MCP-Integration), [Native agent integrations](Native-Agent-Integrations), and the [integration maintainer guide](https://github.com/jmeiracorbal/mnemo/blob/main/docs/maintainers/agent-integrations.md).
+
+The project-scoped Cursor rules have one canonical source at `templates/rules/cursor.mdc`; global instructions remain a distinct template. Pi consumes the Go event mapping registry. OpenCode registers its hooks directly in the shipped plugin, which owns its event translation; it has no duplicate unused registry entry.

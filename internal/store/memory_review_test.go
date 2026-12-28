@@ -5,7 +5,7 @@ import "testing"
 
 func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 	s := newTestStore(t)
-	provenance := ProvenanceInput{AgentID: AgentCursor, SourceKindID: SourceMCP, ToolID: ToolMemSave}
+	provenance := ProvenanceInput{AgentID: "cursor", SourceKindID: SourceMCP, ToolID: "mem_save"}
 	sessID, err := s.ResolveMCPInstanceSession(context.Background(), "alpha", "/tmp/alpha", "s-review", 0)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -48,7 +48,7 @@ func TestReviewMemoryConflictsDetectsAndResolvesDuplicateTitle(t *testing.T) {
 	if len(report.Groups[0].Observations) != 2 {
 		t.Fatalf("observations = %d, want 2", len(report.Groups[0].Observations))
 	}
-	if report.Groups[0].Observations[0].Provenance == nil || report.Groups[0].Observations[0].Provenance.AgentID != AgentCursor {
+	if report.Groups[0].Observations[0].Provenance == nil || report.Groups[0].Observations[0].Provenance.AgentID != "cursor" {
 		t.Fatalf("review observation missing provenance: %+v", report.Groups[0].Observations[0])
 	}
 

@@ -261,48 +261,6 @@ func TestTagStatsDoesNotBreakListTags(t *testing.T) {
 	}
 }
 
-func TestTagWeightsBasic(t *testing.T) {
-	tags := []TagInfo{
-		{Tag: "auth", Count: 10, LastUsedAt: "2026-04-05T00:00:00Z"},
-		{Tag: "backend", Count: 5, LastUsedAt: "2026-03-01T00:00:00Z"},
-		{Tag: "legacy", Count: 1, LastUsedAt: "2026-01-01T00:00:00Z"},
-	}
-
-	weights := tagWeights(tags, 2)
-	if len(weights) != 3 {
-		t.Fatalf("expected 3 weights, got %d", len(weights))
-	}
-
-	byTag := make(map[string]TagWeight, len(weights))
-	for _, w := range weights {
-		byTag[w.Tag] = w
-	}
-
-	// Top 2 by frequency: auth (10) and backend (5) are dominant.
-	if !byTag["auth"].IsDominant {
-		t.Error("auth should be dominant (top 2)")
-	}
-	if !byTag["backend"].IsDominant {
-		t.Error("backend should be dominant (top 2)")
-	}
-	if byTag["legacy"].IsDominant {
-		t.Error("legacy should not be dominant (rank 3)")
-	}
-
-	// auth is the newest → RecencyScore should be 1.0.
-	if byTag["auth"].RecencyScore != 1.0 {
-		t.Errorf("auth RecencyScore: expected 1.0, got %f", byTag["auth"].RecencyScore)
-	}
-	// legacy is the oldest → RecencyScore should be 0.0.
-	if byTag["legacy"].RecencyScore != 0.0 {
-		t.Errorf("legacy RecencyScore: expected 0.0, got %f", byTag["legacy"].RecencyScore)
-	}
-	// backend is in the middle → 0 < score < 1.
-	if byTag["backend"].RecencyScore <= 0 || byTag["backend"].RecencyScore >= 1 {
-		t.Errorf("backend RecencyScore should be between 0 and 1, got %f", byTag["backend"].RecencyScore)
-	}
-}
-
 func TestTagStatsSortByAlpha(t *testing.T) {
 	s := newTestStore(t)
 	sessTsAlpha := newTestSession(t, s, "sess-ts-alpha", "proj-alpha")

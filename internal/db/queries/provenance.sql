@@ -24,7 +24,7 @@ ON CONFLICT(id) DO UPDATE SET
 INSERT INTO models (id, provider, display_name)
 VALUES (sqlc.arg('id'), sqlc.arg('provider'), sqlc.arg('display_name'))
 ON CONFLICT(id) DO UPDATE SET
-  provider = excluded.provider,
+  provider = CASE WHEN excluded.provider <> '' THEN excluded.provider ELSE models.provider END,
   display_name = excluded.display_name,
   is_deleted = 0;
 
@@ -32,9 +32,9 @@ ON CONFLICT(id) DO UPDATE SET
 INSERT INTO mcp_clients (id, name, version, transport)
 VALUES (sqlc.arg('id'), sqlc.arg('name'), sqlc.arg('version'), sqlc.arg('transport'))
 ON CONFLICT(id) DO UPDATE SET
-  name = excluded.name,
-  version = excluded.version,
-  transport = excluded.transport,
+  name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE mcp_clients.name END,
+  version = CASE WHEN excluded.version <> '' THEN excluded.version ELSE mcp_clients.version END,
+  transport = CASE WHEN excluded.transport <> '' THEN excluded.transport ELSE mcp_clients.transport END,
   is_deleted = 0;
 
 -- name: InsertProvenanceContext :one
@@ -82,11 +82,3 @@ JOIN tools t ON t.id = p.tool_id
 JOIN models m ON m.id = p.model_id
 JOIN mcp_clients mc ON mc.id = p.mcp_client_id
 WHERE p.id = ?;
-
--- name: CountObservationsByAgent :many
-SELECT COALESCE(p.agent_id, 'unknown') AS agent_id, COUNT(o.id) AS observation_count
-FROM observations o
-LEFT JOIN provenance_contexts p ON p.id = o.provenance_id
-WHERE o.is_deleted = 0
-GROUP BY COALESCE(p.agent_id, 'unknown')
-ORDER BY observation_count DESC, agent_id ASC;

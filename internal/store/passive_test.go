@@ -289,7 +289,7 @@ func TestPassiveCaptureDedupesPreparedContentWithinProject(t *testing.T) {
 	if result := capture(other, text); result.Saved != 1 || result.Duplicates != 0 {
 		t.Fatalf("another project was incorrectly deduplicated: %+v", result)
 	}
-	rows, err := s.SessionObservations(ctx, session, 10)
+	rows, err := observationsInSession(ctx, s, session)
 	if err != nil || len(rows) != 1 || !utf8.ValidString(rows[0].Title) || !utf8.ValidString(rows[0].Content) ||
 		strings.Contains(rows[0].Content, "secret") || rows[0].Title != strings.Repeat("x", 59)+"..." {
 		t.Fatalf("invalid prepared capture: %+v (%v)", rows, err)

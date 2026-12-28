@@ -190,10 +190,6 @@ func (c *Client) CloseSession(ctx context.Context, requestID string, input proto
 	return c.invoke(ctx, protocol.OperationSessionClose, requestID, input, nil)
 }
 
-func (c *Client) BindExecutionSession(ctx context.Context, requestID string, input protocol.SessionBindExecutionInput) error {
-	return c.invoke(ctx, protocol.OperationSessionBindExecution, requestID, input, nil)
-}
-
 func (c *Client) SessionExists(ctx context.Context, sessionID string) (bool, error) {
 	var output protocol.SessionExistsOutput
 	err := c.invoke(ctx, protocol.OperationSessionExists, "", protocol.SessionIDInput{SessionID: sessionID}, &output)

@@ -539,7 +539,7 @@ func TestReadAndWriteTransactionCapabilities(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	rows, err := observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 1 || rows[0].Title != "authorized write" {
 		t.Fatalf("unexpected committed observations: %+v (%v)", rows, err)
 	}

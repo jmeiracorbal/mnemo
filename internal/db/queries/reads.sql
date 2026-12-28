@@ -45,16 +45,6 @@ WHERE o.is_deleted = 0
 ORDER BY preference_score DESC, o.created_at DESC, o.id DESC
 LIMIT sqlc.arg('result_limit');
 
--- name: ListSessionObservations :many
-SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.content,
-       o.tool_name, s.project AS project, o.scope, o.topic_key, o.revision_count, o.duplicate_count,
-       o.last_seen_at, o.created_at, o.updated_at, o.is_deleted, o.provenance_id
-FROM observations o
-JOIN sessions s ON s.id = o.session_id
-WHERE o.session_id = sqlc.arg('session_id') AND o.is_deleted = 0
-ORDER BY o.created_at ASC
-LIMIT sqlc.arg('result_limit');
-
 -- name: SearchObservationsByFilter :many
 SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.content,
        o.tool_name, s.project AS project, o.scope, o.topic_key, o.revision_count, o.duplicate_count,
