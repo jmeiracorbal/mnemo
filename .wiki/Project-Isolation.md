@@ -43,3 +43,7 @@ Project-scoped memory requests and resource references resolve through this rela
 The source disappears from project listings and cannot be reactivated by a later event or initialization. Explicit merges and legacy identity migration use one transactional ownership transition. Conflicting open transport-only session identities, overlapping topic identities and invalid execution bindings in the affected ownership groups block the consolidation rather than choosing an arbitrary winner. Existing inactive projects without a recorded relation are not assigned an inferred destination.
 
 Local marker validation is a consistency boundary, not authentication. Knowing a project UUID does not establish authorization in an external service. Mnemo's local architecture does not depend on a cloud service.
+
+### Transport-only session uniqueness
+
+A caller without a native execution identity resolves at most one open, non-deleted transport-only session for the pair of current project owner and MCP instance ID. Independent native executions can share a transport without sharing sessions. The durable command transaction reserves its write before reading session ownership; lookup and insertion run in that same transaction. Concurrent requests with different logical request IDs must converge on the same transport-only session. Consolidation must reject conflicting open transport-only sessions, and a new resolution after closure must not reuse a closed session. Replaying a previously committed request still returns its original outcome.

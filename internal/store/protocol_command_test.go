@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
@@ -201,5 +203,73 @@ func TestRetiredOperationPreservesCommittedCommandOutcome(t *testing.T) {
 	record := failureRecord(t, memory, protocol.DeliveryCommand, identity)
 	if record.Classification != string(protocol.DeliveryPermanent) || record.Reason != string(protocol.ReasonInvalidCommand) {
 		t.Fatalf("missing durable rejection: %+v", record)
+	}
+}
+
+// Competing durable commands enter independent SQLite transactions here,
+// without relying on the broker's handler scheduling or a shared request ID.
+func TestConcurrentDurableTransportSessionResolution(t *testing.T) {
+	memory := newTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	input := protocol.SessionResolveInput{
+		ProjectID: "concurrent-transport", Directory: t.TempDir(),
+		InstanceID: "shared-instance",
+	}
+
+	const workers = 12
+	type outcome struct {
+		raw json.RawMessage
+		err error
+	}
+	start := make(chan struct{})
+	ready := make(chan struct{}, workers)
+	results := make(chan outcome, workers)
+	for i := range workers {
+		requestID := fmt.Sprintf("resolve-%d", i)
+		payload := mustPublicRequest(t, protocol.OperationSessionResolve, requestID, input)
+		identity := protocol.NewDeliveryIdentity("delivery-"+requestID, payload)
+		go func() {
+			ready <- struct{}{}
+			<-start
+			raw, err := memory.ApplyCommand(ctx, identity, payload)
+			results <- outcome{raw: raw, err: err}
+		}()
+	}
+	for range workers {
+		<-ready
+	}
+	close(start)
+
+	var sessionID string
+	for range workers {
+		result := <-results
+		if result.err != nil {
+			t.Error(result.err)
+			continue
+		}
+		var response protocol.Response
+		if err := json.Unmarshal(result.raw, &response); err != nil || response.Error != nil {
+			t.Errorf("resolution failed: %s (%v)", result.raw, err)
+			continue
+		}
+		var output protocol.SessionResolveOutput
+		if err := json.Unmarshal(response.Payload, &output); err != nil || output.SessionID == "" {
+			t.Errorf("invalid resolution: %s (%v)", response.Payload, err)
+			continue
+		}
+		if sessionID == "" {
+			sessionID = output.SessionID
+		} else if output.SessionID != sessionID {
+			t.Errorf("one transport resolved multiple sessions: %q and %q", sessionID, output.SessionID)
+		}
+	}
+	archive, err := memory.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.Sessions) != 1 || archive.Sessions[0].ID != sessionID ||
+		archive.Sessions[0].Project != input.ProjectID || archive.Sessions[0].EndedAt != nil {
+		t.Fatalf("unexpected persisted sessions: %+v", archive.Sessions)
 	}
 }

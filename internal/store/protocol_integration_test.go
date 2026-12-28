@@ -615,3 +615,136 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicConcurrentTransportSessionsAcrossConsolidation(t *testing.T) {
+	_, api, _ := newProtocolFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	const source, destination = "transport-source", "transport-destination"
+	const shared, independent = "shared-instance", "independent-instance"
+	directory := t.TempDir()
+	input := func(project, instance string) protocol.SessionResolveInput {
+		return protocol.SessionResolveInput{
+			ProjectID: project, Directory: directory,
+			InstanceID: instance, PID: os.Getpid(),
+		}
+	}
+
+	// All calls have independent logical command identities. Reusing the
+	// same request ID would only test command replay, not session uniqueness.
+	resolveBatch := func(prefix string, inputs []protocol.SessionResolveInput) string {
+		t.Helper()
+		type outcome struct {
+			id string
+			err error
+		}
+		start := make(chan struct{})
+		ready := make(chan struct{}, len(inputs))
+		results := make(chan outcome, len(inputs))
+		for i, resolve := range inputs {
+			requestID := fmt.Sprintf("%s-%d", prefix, i)
+			go func() {
+				ready <- struct{}{}
+				<-start
+				id, err := api.ResolveSession(ctx, requestID, resolve)
+				results <- outcome{id: id, err: err}
+			}()
+		}
+		for range inputs {
+			<-ready
+		}
+		close(start)
+		var sessionID string
+		for range inputs {
+			result := <-results
+			if result.err != nil || result.id == "" {
+				t.Errorf("resolve %s: %q (%v)", prefix, result.id, result.err)
+				continue
+			}
+			if sessionID == "" {
+				sessionID = result.id
+			} else if result.id != sessionID {
+				t.Errorf("multiple sessions for %s: %q and %q", prefix, sessionID, result.id)
+			}
+		}
+		if t.Failed() {
+			t.FailNow()
+		}
+		return sessionID
+	}
+
+	resolve := func(requestID string, request protocol.SessionResolveInput) string {
+		t.Helper()
+		id, err := api.ResolveSession(ctx, requestID, request)
+		if err != nil || id == "" {
+			t.Fatalf("resolve %s: %q (%v)", requestID, id, err)
+		}
+		return id
+	}
+
+	firstInput := input(source, shared)
+	first := resolveBatch("initial", []protocol.SessionResolveInput{
+		firstInput, firstInput, firstInput, firstInput,
+	})
+	otherProject := resolve("other-project", input(destination, shared))
+	otherInstance := resolve("other-instance", input(source, independent))
+	if first == otherProject || first == otherInstance || otherProject == otherInstance {
+		t.Fatal("different ownership identities shared a transport-only session")
+	}
+
+	pair := protocol.ProjectPairInput{From: source, To: destination}
+	var coded *protocol.Error
+	if _, err := api.MergeProjects(ctx, "conflicting-merge", pair); !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
+		t.Fatalf("consolidation of conflicting open sessions: %v", err)
+	}
+	if err := api.CloseSession(ctx, "close-shared", protocol.SessionCloseInput{InstanceID: shared}); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := api.MergeProjects(ctx, "merge-closed", pair)
+	if err != nil || !merged.Merged {
+		t.Fatalf("consolidation after closure: %+v (%v)", merged, err)
+	}
+
+	// Both namespaces now address the same owner. Replaying a committed
+	// command must still return its original, closed session.
+	if replay := resolve("initial-0", firstInput); replay != first {
+		t.Fatalf("original outcome changed after close and merge: %q != %q", replay, first)
+	}
+	current := resolveBatch("consolidated", []protocol.SessionResolveInput{
+		input(source, shared), input(destination, shared),
+		input(source, shared), input(destination, shared),
+	})
+	if current == first || current == otherProject || current == otherInstance {
+		t.Fatal("new transport lifetime reused another session")
+	}
+	if replay := resolve("consolidated-0", input(source, shared)); replay != current {
+		t.Fatalf("new outcome changed on replay: %q != %q", replay, current)
+	}
+	if kept := resolve("independent-after-merge", input(destination, independent)); kept != otherInstance {
+		t.Fatalf("independent session lost during consolidation: %q != %q", kept, otherInstance)
+	}
+
+	// Read all persisted sessions through the public controller contract.
+	// Matching returned IDs alone would not detect an unreferenced duplicate.
+	archive, err := api.Export(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantClosed := map[string]bool{
+		first: true, otherProject: true, otherInstance: false, current: false,
+	}
+	if len(archive.Sessions) != len(wantClosed) {
+		t.Fatalf("unexpected persisted sessions: %+v", archive.Sessions)
+	}
+	for _, session := range archive.Sessions {
+		closed, ok := wantClosed[session.SessionID]
+		if !ok || session.ProjectID != destination || session.IsDeleted || (session.EndedAt != nil) != closed {
+			t.Fatalf("unexpected session ownership or lifecycle: %+v", session)
+		}
+		delete(wantClosed, session.SessionID)
+	}
+	if len(wantClosed) != 0 {
+		t.Fatalf("missing persisted sessions: %+v", wantClosed)
+	}
+}
