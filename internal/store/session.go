@@ -246,32 +246,6 @@ func (s *readStore) listSessions(ctx context.Context, project string, limit int)
 	return results, nil
 }
 
-func (s *readStore) SessionObservations(ctx context.Context, sessionID string, limit int) ([]Observation, error) {
-	if limit <= 0 {
-		limit = 200
-	}
-
-	rows, err := s.q.ListSessionObservations(ctx, dbgen.ListSessionObservationsParams{
-		SessionID: sessionID, ResultLimit: int64(limit),
-	})
-	if err != nil {
-		return nil, err
-	}
-	results := make([]Observation, 0, len(rows))
-	provenanceIDs := make([]sql.NullInt64, 0, len(rows))
-	for _, row := range rows {
-		results = append(results, observationFromSessionRow(row))
-		provenanceIDs = append(provenanceIDs, row.ProvenanceID)
-	}
-	if err := s.attachObservationsProvenance(ctx, results, provenanceIDs); err != nil {
-		return nil, err
-	}
-	if err := s.loadTagsForObservations(ctx, results); err != nil {
-		return nil, err
-	}
-	return results, nil
-}
-
 func (s *readStore) Stats(ctx context.Context) (*Stats, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

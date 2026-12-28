@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -89,7 +90,7 @@ func TestDurableCommandReturnsStoredResultWithoutRepeatingMutation(t *testing.T)
 	if string(first) != string(second) {
 		t.Fatalf("replayed result = %s, want %s", second, first)
 	}
-	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
+	observations, err := observationsInSession(context.Background(), memory, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestRetiredActionStringIsNotPublicProtocol(t *testing.T) {
 	memory, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = memory.Close() })
-	for _, operation := range []protocol.Operation{"add_observation", "get_observation", "agent_tool", "search", "merge_projects"} {
+	for _, operation := range []protocol.Operation{"add_observation", "get_observation", "agent_tool", "search", "merge_projects", "session.bind_execution"} {
 		request := protocol.Request{Version: protocol.Version, Operation: operation, RequestID: "old-command", Payload: json.RawMessage(`{}`)}
 		payload, err := json.Marshal(request)
 		if err != nil { t.Fatal(err) }
@@ -141,5 +142,64 @@ func TestRetiredActionStringIsNotPublicProtocol(t *testing.T) {
 		if response.Error == nil || response.Error.Code != protocol.CodeInvalidRequest {
 			t.Fatalf("retired operation %q accepted: %s", operation, body)
 		}
+	}
+}
+
+func TestRetiredOperationPreservesCommittedCommandOutcome(t *testing.T) {
+	memory := newTestStore(t)
+	ctx := context.Background()
+	request := protocol.Request{
+		Version: protocol.Version, Operation: protocol.Operation("session.bind_execution"),
+		RequestID: "previously-completed", Payload: json.RawMessage(`{"project_id":"old","agent_id":"pi","native_id":"native","session_id":"old-session"}`),
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := protocol.Version + ":" + request.RequestID
+	// Seed a ledger entry produced by the retired operation, not a second
+	// implementation of it. The original bytes and outcome must survive.
+	committed := `{"version":"mnemo/1","request_id":"previously-completed","payload":{}}`
+	if err := memory.withWriteTransaction(ctx, func(tx WriteTransaction) error {
+		q := tx.writeQueries()
+		n, err := q.ClaimProcessedMCPCommand(ctx, dbgen.ClaimProcessedMCPCommandParams{
+			ID: key, Action: protocol.Version, RequestHash: protocol.NewDeliveryIdentity("original", payload).Fingerprint,
+		})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Fatalf("seed command reservation: %d", n)
+		}
+		n, err = q.CompleteProcessedMCPCommand(ctx, dbgen.CompleteProcessedMCPCommandParams{ID: key, ResultJson: committed})
+		if err == nil && n != 1 {
+			t.Fatalf("seed command result: %d", n)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, delivery := range []string{"original", "redelivery"} {
+		raw, err := applyTestCommand(memory, delivery, payload)
+		if err != nil || string(raw) != committed {
+			t.Fatalf("historical outcome changed: %s (%v)", raw, err)
+		}
+	}
+	request.RequestID = "unprocessed-retired-operation"
+	pending, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := protocol.NewDeliveryIdentity("pending-old", pending)
+	for range 2 {
+		raw, err := memory.ApplyCommand(ctx, identity, pending)
+		var response protocol.Response
+		if err != nil || json.Unmarshal(raw, &response) != nil || response.Error == nil || response.Error.Code != protocol.CodeInvalidRequest {
+			t.Fatalf("retired operation was not rejected definitively: %s (%v)", raw, err)
+		}
+	}
+	record := failureRecord(t, memory, protocol.DeliveryCommand, identity)
+	if record.Classification != string(protocol.DeliveryPermanent) || record.Reason != string(protocol.ReasonInvalidCommand) {
+		t.Fatalf("missing durable rejection: %+v", record)
 	}
 }

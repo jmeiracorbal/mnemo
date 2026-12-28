@@ -470,12 +470,13 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		if nativeIdentity {
 			var identity agents.Identity
 			identity, err = agents.NewIdentity(agents.Agent(input.AgentID), input.ProjectID, input.NativeID)
-			if err == nil {
-				if mcpIdentity {
-					sessionID, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
-				} else {
-					sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory)
-				}
+			if err != nil {
+				return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid native execution identity"}
+			}
+			if mcpIdentity {
+				sessionID, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
+			} else {
+				sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory)
 			}
 		} else {
 			sessionID, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
@@ -504,20 +505,6 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		repaired, err := s.repairExecutionBindings(ctx, *input)
 		if err != nil { return nil, err }
 		result = repaired
-	case protocol.OperationSessionBindExecution:
-		var input protocol.SessionBindExecutionInput
-		if err := json.Unmarshal(request.Payload, &input); err != nil {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid session.bind_execution input"}
-			break
-		}
-		if input.ProjectID == "" || input.NativeID == "" || input.SessionID == "" || input.AgentID == "" {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, agent_id, native_id and session_id are required"}
-			break
-		}
-		if err := s.BindExecutionSession(ctx, input.ProjectID, agents.Agent(input.AgentID), input.NativeID, input.SessionID); err != nil {
-			return nil, err
-		}
-		result = struct{}{}
 	case protocol.OperationTagMerge:
 		var input protocol.TagMergeInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {

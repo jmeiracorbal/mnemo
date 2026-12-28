@@ -1,4 +1,4 @@
-// Package mnemo_opencode registers the OpenCode agent adapter and its event mappings.
+// Package mnemo_opencode registers the OpenCode agent adapter.
 package mnemo_opencode
 
 import (
@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/mapping"
 )
 
 type openCodeAdapter struct{ agents.BaseDirectAdapter }
@@ -23,12 +22,5 @@ func (a openCodeAdapter) ParseToolCall(call agents.ToolCall, project string) (ag
 func init() {
 	agents.RegisterAdapter(agents.AgentOpenCode, openCodeAdapter{
 		BaseDirectAdapter: agents.BaseDirectAdapter{AgentType: agents.AgentOpenCode},
-	})
-	mapping.Register(mapping.AgentEventMap{
-		Agent: agents.AgentOpenCode,
-		Events: []mapping.EventMapping{
-			{NativeType: "session.created", MnemoType: "execution.started", NativeIDPath: "info.id", PayloadContext: "directory", LifecycleAction: mapping.LifecycleActionStartSession},
-			{NativeType: "session.compacted", MnemoType: "session.compacted", NativeIDPath: "info.id"},
-		},
 	})
 }

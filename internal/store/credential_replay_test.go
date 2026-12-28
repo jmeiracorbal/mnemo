@@ -36,13 +36,13 @@ func TestReplayedWriteDoesNotDuplicateMemory(t *testing.T) {
 			ProjectID: project, SessionID: sessionID, Type: "decision",
 			Title: "Replayed write", Content: "The same credential must produce one memory",
 			Provenance: protocol.Provenance{
-				AgentID: store.AgentCursor, SourceKindID: store.SourceMCP,
-				ToolID: store.ToolMemSave, MCPClientID: store.AgentCursor, MCPTransport: "stdio",
+				AgentID: "cursor", SourceKindID: store.SourceMCP,
+				ToolID: "mem_save", MCPClientID: "cursor", MCPTransport: "stdio",
 			},
 		})
 	}
 	count := func(sessionID string) int {
-		rows, err := memory.SessionObservations(ctx, sessionID, 10)
+		rows, err := observationsInSession(ctx, memory, sessionID)
 		if err != nil {
 			t.Fatal(err)
 		}

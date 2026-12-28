@@ -5,87 +5,36 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 )
 
 const (
-	AgentUnknown    = "unknown"
-	AgentCLI        = "cli"
-	AgentCodex      = "codex"
-	AgentClaudeCode = "claudecode"
-	AgentCursor     = "cursor"
-	AgentOpenCode   = "opencode"
-	AgentPi         = "pi"
+	AgentUnknown = "unknown"
+	AgentCLI     = "cli"
 
-	SourceUnknown = "unknown"
-	SourceCLI     = "cli"
-	SourceMCP     = "mcp"
-	// SourceAgentAdapter identifies operations sent by an agent-native adapter
-	// directly to the controller rather than through MCP stdio.
-	SourceAgentAdapter   = "agent_adapter"
-	SourcePassiveCapture = "passive_capture"
-	SourceDurableEvent   = "durable_event"
-	SourceSkill          = "skill"
+	SourceUnknown      = "unknown"
+	SourceMCP          = "mcp"
+	SourceDurableEvent = "durable_event"
 
-	ToolUnknown           = "unknown"
-	ToolMnemoSave         = "mnemo_save"
-	ToolMemSave           = "mem_save"
-	ToolMemSavePrompt     = "mem_save_prompt"
-	ToolMemSessionSummary = "mem_session_summary"
-	ToolMemCapturePassive = "mem_capture_passive"
-	ToolMnemoCapture      = "mnemo_capture"
+	ToolUnknown = "unknown"
 
 	ModelUnknown     = "unknown"
 	MCPClientNone    = "none"
 	MCPClientUnknown = "unknown"
 )
 
-func CLIProvenance(tool string) ProvenanceInput {
-	agent := normalizeCatalogID(firstNonEmpty(getenv("MNEMO_AGENT"), AgentCLI), AgentCLI)
-	source := normalizeCatalogID(firstNonEmpty(getenv("MNEMO_SOURCE"), SourceCLI), SourceCLI)
-	return ProvenanceInput{
-		AgentID:       agent,
-		SourceKindID:  source,
-		ToolID:        tool,
-		ModelID:       getenv("MNEMO_MODEL"),
-		ModelProvider: getenv("MNEMO_MODEL_PROVIDER"),
-	}
-}
-
-func MCPProvenance(tool string) ProvenanceInput {
-	agent := normalizeCatalogID(firstNonEmpty(getenv("MNEMO_AGENT"), AgentUnknown), AgentUnknown)
-	clientID := normalizeCatalogID(firstNonEmpty(getenv("MNEMO_MCP_CLIENT"), agent), MCPClientUnknown)
-	return ProvenanceInput{
-		AgentID:          agent,
-		SourceKindID:     SourceMCP,
-		ToolID:           tool,
-		ModelID:          getenv("MNEMO_MODEL"),
-		ModelProvider:    getenv("MNEMO_MODEL_PROVIDER"),
-		MCPClientID:      clientID,
-		MCPClientName:    firstNonEmpty(getenv("MNEMO_MCP_CLIENT_NAME"), displayName(clientID)),
-		MCPClientVersion: getenv("MNEMO_MCP_CLIENT_VERSION"),
-		MCPTransport:     firstNonEmpty(getenv("MNEMO_MCP_TRANSPORT"), "stdio"),
-	}
-}
-
-// AgentAdapterProvenance records calls made by a native agent extension. The
-// controller receives the adapter identity, so this must not depend on the
-// controller process environment.
-func AgentAdapterProvenance(agent, tool string) ProvenanceInput {
-	return ProvenanceInput{
-		AgentID:      normalizeCatalogID(agent, AgentUnknown),
-		SourceKindID: SourceAgentAdapter,
-		ToolID:       tool,
-	}
-}
-
 func (s *Store) ensureProvenanceTx(ctx context.Context, tx WriteTransaction, input ProvenanceInput) (int64, error) {
 	q := tx.writeQueries()
-	normalized := normalizeProvenance(input)
+	normalized, err := prepareProvenance(input)
+	if err != nil {
+		return 0, err
+	}
 
 	if err := q.UpsertAgent(ctx, dbgen.UpsertAgentParams{
 		ID: normalized.AgentID, DisplayName: displayName(normalized.AgentID), Kind: agentKind(normalized.AgentID),
@@ -255,66 +204,44 @@ func attachObservationProvenanceTx(ctx context.Context, q readQueries, obs *Obse
 }
 
 func hasProvenanceInput(input ProvenanceInput) bool {
-	return strings.TrimSpace(input.AgentID) != "" ||
-		strings.TrimSpace(input.SourceKindID) != "" ||
-		strings.TrimSpace(input.ToolID) != "" ||
-		strings.TrimSpace(input.ModelID) != "" ||
-		strings.TrimSpace(input.ModelProvider) != "" ||
-		strings.TrimSpace(input.MCPClientID) != "" ||
-		strings.TrimSpace(input.MCPClientName) != "" ||
-		strings.TrimSpace(input.MCPClientVersion) != "" ||
-		strings.TrimSpace(input.MCPTransport) != ""
+	return input != (ProvenanceInput{})
 }
 
-func normalizeProvenance(input ProvenanceInput) ProvenanceInput {
-	agentID := normalizeCatalogID(input.AgentID, AgentUnknown)
-	sourceID := normalizeCatalogID(input.SourceKindID, SourceUnknown)
-	toolID := normalizeCatalogID(input.ToolID, ToolUnknown)
-	modelID := normalizeCatalogID(input.ModelID, ModelUnknown)
-	mcpClientID := normalizeCatalogID(input.MCPClientID, MCPClientNone)
-	if sourceID == SourceMCP && mcpClientID == MCPClientNone {
-		mcpClientID = MCPClientUnknown
-	}
-	mcpName := strings.TrimSpace(input.MCPClientName)
-	if mcpName == "" {
-		mcpName = displayName(mcpClientID)
-	}
-	return ProvenanceInput{
-		AgentID:          agentID,
-		SourceKindID:     sourceID,
-		ToolID:           toolID,
-		ModelID:          modelID,
-		ModelProvider:    strings.TrimSpace(input.ModelProvider),
-		MCPClientID:      mcpClientID,
-		MCPClientName:    mcpName,
-		MCPClientVersion: strings.TrimSpace(input.MCPClientVersion),
-		MCPTransport:     strings.TrimSpace(input.MCPTransport),
-	}
-}
-
-func normalizeCatalogID(value, fallback string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	if value == "" {
-		return fallback
-	}
-	var b strings.Builder
-	lastDash := false
-	for _, r := range value {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.' || r == '/' {
-			b.WriteRune(r)
-			lastDash = false
+// prepareProvenance preserves supplied identities. The existing catalog
+// explicitly represents missing information as unknown, and an inapplicable
+// MCP client as none. Neither value is a replacement for malformed input.
+func prepareProvenance(input ProvenanceInput) (ProvenanceInput, error) {
+	for _, id := range []string{input.AgentID, input.SourceKindID, input.ToolID, input.ModelID, input.MCPClientID} {
+		if id == "" {
 			continue
 		}
-		if !lastDash {
-			b.WriteByte('-')
-			lastDash = true
+		if !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+			return ProvenanceInput{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid provenance identity"}
 		}
 	}
-	normalized := strings.Trim(b.String(), "-")
-	if normalized == "" {
-		return fallback
+	if input.AgentID == "" {
+		input.AgentID = AgentUnknown
 	}
-	return normalized
+	if input.SourceKindID == "" {
+		input.SourceKindID = SourceUnknown
+	}
+	if input.ToolID == "" {
+		input.ToolID = ToolUnknown
+	}
+	if input.ModelID == "" {
+		input.ModelID = ModelUnknown
+	}
+	if input.MCPClientID == "" {
+		if input.SourceKindID == SourceMCP {
+			input.MCPClientID = MCPClientUnknown
+		} else {
+			input.MCPClientID = MCPClientNone
+		}
+	}
+	if input.SourceKindID == SourceMCP && input.MCPClientID == MCPClientNone {
+		return ProvenanceInput{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "MCP provenance requires an applicable client identity"}
+	}
+	return input, nil
 }
 
 func displayName(id string) string {
@@ -349,15 +276,3 @@ func agentKind(agentID string) string {
 	return "agent"
 }
 
-var getenv = func(key string) string {
-	return strings.TrimSpace(os.Getenv(key))
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
-}

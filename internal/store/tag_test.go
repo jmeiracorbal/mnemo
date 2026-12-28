@@ -346,7 +346,7 @@ func TestBlockedTagsNotStored(t *testing.T) {
 func TestMergeTags(t *testing.T) {
 	s := newTestStore(t)
 	sessMerge := newTestSession(t, s, "sess-merge", "mnemo")
-	provenance := ProvenanceInput{AgentID: AgentCursor, SourceKindID: SourceMCP, ToolID: ToolMemSave}
+	provenance := ProvenanceInput{AgentID: "cursor", SourceKindID: SourceMCP, ToolID: "mem_save"}
 
 	id1, _ := s.AddObservation(context.Background(), AddObservationParams{
 		SessionID:  sessMerge,

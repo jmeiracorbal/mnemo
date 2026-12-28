@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -27,12 +28,14 @@ func (s *Store) ApplyCommand(ctx context.Context, identity protocol.DeliveryIden
 		if decodeErr != nil {
 			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid protocol request"})
 		}
-		if err := request.Validate(); err != nil {
-			return nil, invalidCommand(err)
+		// A durable request needs a valid version and stable ledger key.
+		// Validate the operation only for a new reservation: catalog changes
+		// cannot invalidate an already committed result with identical bytes.
+		if request.Version != protocol.Version {
+			return nil, invalidCommand(request.Validate())
 		}
-		spec, ok := request.Operation.Spec()
-		if !ok || spec.Kind != protocol.KindCommand {
-			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "non-mutating operation on durable command channel"})
+		if strings.TrimSpace(request.RequestID) == "" {
+			return nil, invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "mutation requires a stable request_id"})
 		}
 		return transactional.applyCommand(ctx, request, payload)
 	})
@@ -78,6 +81,13 @@ func (s *Store) applyCommand(ctx context.Context, request protocol.Request, payl
 		}
 		if claimed != 1 {
 			return fmt.Errorf("unexpected command reservation count: %d", claimed)
+		}
+		if err := request.Validate(); err != nil {
+			return invalidCommand(err)
+		}
+		spec, ok := request.Operation.Spec()
+		if !ok || spec.Kind != protocol.KindCommand {
+			return invalidCommand(&protocol.Error{Code: protocol.CodeInvalidRequest, Message: "non-mutating operation on durable command channel"})
 		}
 
 		// A savepoint separates the domain mutation from its durable outcome.

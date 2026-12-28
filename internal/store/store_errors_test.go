@@ -258,7 +258,7 @@ func TestPersistenceErrorPropagation(t *testing.T) {
 		if res != nil {
 			t.Fatalf("expected nil result on failed transaction, got %+v", res)
 		}
-		obs, err := s.SessionObservations(ctx, sID, 10)
+		obs, err := observationsInSession(ctx, s, sID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -343,7 +343,7 @@ func TestSyncIDFailureAbortsMemoryWrites(t *testing.T) {
 	}
 	if id, err := s.AddObservation(ctx, AddObservationParams{
 		SessionID: sessionID, Project: "mnemo", Type: "note", Title: "new", Content: "new content",
-		Provenance: ProvenanceInput{AgentID: AgentCLI, SourceKindID: SourceCLI},
+		Provenance: ProvenanceInput{AgentID: AgentCLI, SourceKindID: "cli"},
 	}); id != 0 || !errors.Is(err, entropyErr) {
 		t.Fatalf("observation write returned %d (%v)", id, err)
 	}
@@ -391,7 +391,7 @@ func TestTransactionsRejectMissingHooks(t *testing.T) {
 		}
 	}
 	s.hooks = hooks
-	rows, err := s.SessionObservations(ctx, sessionID, 10)
+	rows, err := observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("unconfigured transaction left memory: %d (%v)", len(rows), err)
 	}
@@ -403,7 +403,7 @@ func TestMissingStoredProvenanceIsNotAnAbsentSession(t *testing.T) {
 	sessionID := "provenance-owner"
 	if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		return s.createSessionTx(ctx, tx, sessionID, "mnemo", t.TempDir(), ProvenanceInput{
-			AgentID: AgentCLI, SourceKindID: SourceCLI, ToolID: "provenance-test",
+			AgentID: AgentCLI, SourceKindID: "cli", ToolID: "provenance-test",
 		})
 	}); err != nil {
 		t.Fatal(err)

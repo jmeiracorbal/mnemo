@@ -78,3 +78,8 @@ For code changes, run `go test ./...`, `go build ./...`, and `git diff --check`.
 For a changed hook or setup flow, also follow the relevant guide's validation
 checklist. Report the exact files, user impact, minimal fix, and verification
 evidence; distinguish bugs, documentation issues, and design decisions.
+
+- Session resolution is controller-owned through `session.resolve`; no public operation binds a caller-selected stored session. Previously committed command results replay before validating the current operation catalog. New requests for retired operations are rejected durably.
+- Preserve supplied provenance identifiers. Missing optional catalog fields are represented explicitly; malformed identifiers are rejected and missing client identity is not inferred from agent identity.
+- Production persistence APIs and generated SQL must have actual production consumers. Tests inspect existing supported read paths; integration metadata has one authoritative source.
+- Omitted optional provenance catalog metadata does not erase recorded fields. Only explicitly supplied values update that identity. Agent event mappings contain only fields consumed by the corresponding integration.

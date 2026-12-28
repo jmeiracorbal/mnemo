@@ -29,13 +29,30 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive execution identity: %v", err)
 	}
-	sessionID, err := memory.ResolveMCPInstanceSession(context.Background(), project, t.TempDir(), "mcp-instance", 1)
+	request, err := protocol.NewRequest(protocol.OperationSessionResolve, "resolve-event-session", protocol.SessionResolveInput{
+		ProjectID: project, Directory: t.TempDir(), InstanceID: "mcp-instance",
+		PID: 1, AgentID: string(agent), NativeID: nativeID,
+	})
 	if err != nil {
-		t.Fatalf("create session: %v", err)
+		t.Fatal(err)
 	}
-	if err := memory.BindExecutionSession(context.Background(), project, agent, nativeID, sessionID); err != nil {
-		t.Fatalf("bind execution session: %v", err)
+	payload, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
 	}
+	raw, err := memory.ApplyCommand(context.Background(), protocol.NewDeliveryIdentity("resolve-event-delivery", payload), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response protocol.Response
+	if err := json.Unmarshal(raw, &response); err != nil || response.Error != nil {
+		t.Fatalf("resolve session: %s (%v)", raw, err)
+	}
+	var resolved protocol.SessionResolveOutput
+	if err := json.Unmarshal(response.Payload, &resolved); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := resolved.SessionID
 
 	cfg := events.Config{Port: freePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
 	controller, err := events.NewController(cfg, memory)
@@ -61,7 +78,7 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
+		observations, err := observationsInSession(context.Background(), memory, sessionID)
 		if err != nil {
 			t.Fatalf("list session observations: %v", err)
 		}
@@ -149,7 +166,7 @@ func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
 	if response.Error != nil { t.Fatal(response.Error) }
 	var created protocol.ObservationCreateOutput
 	if err := json.Unmarshal(response.Payload, &created); err != nil { t.Fatal(err) }
-	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
+	observations, err := observationsInSession(context.Background(), memory, sessionID)
 	if err != nil || len(observations) != 1 || observations[0].SyncID != created.Ref.SyncID {
 		t.Fatalf("controller did not persist observation in the resolved session: %+v, %v", observations, err)
 	}
@@ -238,4 +255,18 @@ func testStoreConfig(t testing.TB, dataDir string) store.Config {
 	}
 	cfg.DataDir = dataDir
 	return cfg
+}
+
+func observationsInSession(ctx context.Context, memory *store.Store, sessionID string) ([]store.Observation, error) {
+	archive, err := memory.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var observations []store.Observation
+	for _, observation := range archive.Observations {
+		if observation.SessionID == sessionID && !observation.IsDeleted {
+			observations = append(observations, observation)
+		}
+	}
+	return observations, nil
 }

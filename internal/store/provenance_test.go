@@ -3,16 +3,19 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	s := newTestStore(t)
 	provenance := ProvenanceInput{
-		AgentID:          AgentCodex,
+		AgentID:          "codex",
 		SourceKindID:     SourceMCP,
-		ToolID:           ToolMemSave,
+		ToolID:           "mem_save",
 		ModelID:          "gpt-5.1-codex",
 		ModelProvider:    "openai",
 		MCPClientID:      "codex",
@@ -60,7 +63,7 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	if obs.Provenance == nil {
 		t.Fatal("expected observation provenance")
 	}
-	if obs.Provenance.AgentID != AgentCodex || obs.Provenance.ToolID != ToolMemSave || obs.Provenance.ModelID != "gpt-5.1-codex" {
+	if obs.Provenance.AgentID != "codex" || obs.Provenance.ToolID != "mem_save" || obs.Provenance.ModelID != "gpt-5.1-codex" {
 		t.Fatalf("unexpected observation provenance: %+v", obs.Provenance)
 	}
 
@@ -81,18 +84,10 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 		if got == nil {
 			t.Fatal("expected provenance")
 		}
-		if got.AgentID != AgentCodex || got.SourceKindID != SourceMCP || got.ToolID != ToolMemSave {
+		if got.AgentID != "codex" || got.SourceKindID != SourceMCP || got.ToolID != "mem_save" {
 			t.Fatalf("unexpected provenance: %+v", got)
 		}
 	}
-	all, err := s.RecentObservations(context.Background(), "mnemo", "project", 10)
-	if err != nil {
-		t.Fatalf("all observations: %v", err)
-	}
-	if len(all) != 2 {
-		t.Fatalf("expected 2 all observations, got %d", len(all))
-	}
-	assertCodexProvenance(t, all[0].Provenance)
 	recent, err := s.RecentObservations(context.Background(), "mnemo", "project", 10)
 	if err != nil {
 		t.Fatalf("recent observations: %v", err)
@@ -100,15 +95,9 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	if len(recent) != 2 {
 		t.Fatalf("expected 2 recent observations, got %d", len(recent))
 	}
-	assertCodexProvenance(t, recent[0].Provenance)
-	sessionObs, err := s.SessionObservations(context.Background(), sProvenance, 10)
-	if err != nil {
-		t.Fatalf("session observations: %v", err)
+	for _, observation := range recent {
+		assertCodexProvenance(t, observation.Provenance)
 	}
-	if len(sessionObs) != 2 {
-		t.Fatalf("expected 2 session observations, got %d", len(sessionObs))
-	}
-	assertCodexProvenance(t, sessionObs[0].Provenance)
 	search, err := s.Search(context.Background(), "provenance", SearchOptions{Project: "mnemo", Scope: "project", Limit: 10})
 	if err != nil {
 		t.Fatalf("search observations: %v", err)
@@ -161,18 +150,10 @@ func TestProvenanceIsStoredInQueryableTables(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query observation provenance: %v", err)
 	}
-	if agentID != AgentCodex || sourceID != SourceMCP || toolID != ToolMemSave ||
+	if agentID != "codex" || sourceID != SourceMCP || toolID != "mem_save" ||
 		modelID != "gpt-5.1-codex" || provider != "openai" || clientVersion != "1.2.3" {
 		t.Fatalf("unexpected SQL provenance: agent=%s source=%s tool=%s model=%s provider=%s client=%s",
 			agentID, sourceID, toolID, modelID, provider, clientVersion)
-	}
-
-	counts, err := s.q.CountObservationsByAgent(context.Background())
-	if err != nil {
-		t.Fatalf("count observations by agent: %v", err)
-	}
-	if len(counts) != 1 || counts[0].AgentID != AgentCodex || counts[0].ObservationCount != 2 {
-		t.Fatalf("unexpected agent counts: %+v", counts)
 	}
 }
 
@@ -258,4 +239,111 @@ func TestProvenanceMigrationKeepsLegacyRowsWritable(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("add observation without provenance after migration: %v", err)
 	}
+}
+
+func TestProvenancePreservesSuppliedIdentitiesAndRejectsMalformedOnes(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	session := newTestSession(t, s, "provenance-identity", "mnemo")
+	for _, model := range []string{"Model:A", "model-a"} {
+		id, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: session, Project: "mnemo", Type: "note",
+			Title: model, Content: model, Strict: true,
+			Provenance: ProvenanceInput{AgentID: "codex", SourceKindID: SourceMCP, ToolID: "mem_save", ModelID: model},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		observation, err := s.GetObservation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if observation.Provenance == nil || observation.Provenance.ModelID != model ||
+			observation.Provenance.MCPClientID != MCPClientUnknown || observation.Provenance.MCPClientName != "Unknown" {
+			t.Fatalf("provenance identity substituted: %+v", observation.Provenance)
+		}
+	}
+	for _, invalid := range []string{" ", " bad-id", "bad\nidentity"} {
+		_, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: session, Project: "mnemo", Type: "note",
+			Title: "invalid", Content: "must not be stored",
+			Provenance: ProvenanceInput{AgentID: invalid},
+		})
+		var coded *protocol.Error
+		if !errors.As(err, &coded) || coded.Code != protocol.CodeInvalidRequest {
+			t.Fatalf("malformed provenance was accepted: %v", err)
+		}
+	}
+	count, err := s.ObsCount(ctx, session)
+	if err != nil || count != 2 {
+		t.Fatalf("invalid provenance left effects: %d (%v)", count, err)
+	}
+}
+
+// Catalog metadata updates are partial: omission is not an instruction to
+// erase known metadata. Exercise the real SQL through the observation path.
+func TestProvenanceCatalogPreservesOmittedMetadata(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	session := newTestSession(t, s, "catalog-metadata", "mnemo")
+	identity := ProvenanceInput{
+		AgentID: "codex", SourceKindID: SourceMCP, ToolID: "mem_save",
+		ModelID: "catalog-model", MCPClientID: "catalog-client",
+	}
+	write := func(title string, input ProvenanceInput) int64 {
+		t.Helper()
+		id, err := s.AddObservation(ctx, AddObservationParams{
+			SessionID: session, Project: "mnemo", Type: "note",
+			Title: title, Content: title, Strict: true, Provenance: input,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	check := func(id int64, want ProvenanceInput) {
+		t.Helper()
+		obs, err := s.GetObservation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := obs.Provenance
+		if p == nil || p.ModelID != want.ModelID || p.MCPClientID != want.MCPClientID ||
+			p.ModelProvider != want.ModelProvider || p.MCPClientName != want.MCPClientName ||
+			p.MCPClientVersion != want.MCPClientVersion || p.MCPClientTransport != want.MCPTransport {
+			t.Fatalf("unexpected catalog metadata: %+v, want %+v", p, want)
+		}
+	}
+	first := write("initial identity without metadata", identity)
+	check(first, identity)
+
+	complete := identity
+	complete.ModelProvider = "provider-a"
+	complete.MCPClientName = "client-a"
+	complete.MCPClientVersion = "1.0"
+	complete.MCPTransport = "stdio"
+	second := write("explicit catalog metadata", complete)
+	check(first, complete)
+	check(second, complete)
+
+	third := write("metadata omitted", identity)
+	check(first, complete)
+	check(second, complete)
+	check(third, complete)
+
+	update := identity
+	update.MCPClientVersion = "2.0"
+	update.ModelProvider = "provider-b"
+	fourth := write("explicit partial update", update)
+	complete.MCPClientVersion = update.MCPClientVersion
+	complete.ModelProvider = update.ModelProvider
+	for _, id := range []int64{first, second, third, fourth} {
+		check(id, complete)
+	}
+
+	other := identity
+	other.ModelID = "unrelated-model"
+	other.MCPClientID = "unrelated-client"
+	check(write("unrelated identity", other), other)
+	check(first, complete)
 }

@@ -13,42 +13,9 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
-// BindExecutionSession records the controller-owned session selected by an MCP
-// runtime for one native adapter execution identity. The controller derives the
-// opaque execution key itself so MCP clients never submit a hash. Rebinding is
-// intentional: a new MCP runtime for the same execution supersedes the prior
-// runtime's session.
-func (s *Store) BindExecutionSession(ctx context.Context, project string, agent agents.Agent, nativeID, sessionID string) error {
-	identity, err := agents.NewIdentity(agent, project, nativeID)
-	// These inputs can never become valid by retrying. They are typed so the
-	// durable command receives an outcome instead of being redelivered forever.
-	if err != nil {
-		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: fmt.Sprintf("derive execution identity: %v", err)}
-	}
-	if strings.TrimSpace(sessionID) == "" {
-		return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session id must not be empty"}
-	}
-	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
-		q := tx.writeQueries()
-		if err := requireActiveExecution(ctx, q, project, identity.Execution); err != nil {
-			return err
-		}
-		session, err := executionSessionPayload(ctx, q, project, sessionID)
-		if err != nil {
-			return err
-		}
-		if session.EndedAt.Valid {
-			return &protocol.Error{Code: protocol.CodeConflict, Message: "execution session is already closed"}
-		}
-		return q.BindExecutionSessionKey(ctx, dbgen.BindExecutionSessionKeyParams{
-			Project: project, ExecutionKey: identity.Execution, SessionID: sessionID,
-		})
-	})
-}
-
 // executionSessionPayload checks persisted ownership and deletion state at the
 // transaction boundary. Closed sessions may still receive delayed facts, but
-// live session resolution and binding require an open session.
+// live session resolution requires an open session.
 func executionSessionPayload(ctx context.Context, q readQueries, project, sessionID string) (dbgen.GetSessionPayloadRow, error) {
 	session, err := q.GetSessionPayload(ctx, sessionID)
 	if err == sql.ErrNoRows {

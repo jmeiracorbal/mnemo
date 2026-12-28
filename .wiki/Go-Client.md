@@ -38,3 +38,5 @@ For mutations, supply a stable logical request ID and retain it with the origina
 Use `CheckProjectOwnership` with the validated workspace and reference project IDs when comparing scopes after project consolidation. It delegates equivalence to the controller; existing `Create`, `Get`, `Update` and `Delete` signatures and logical request IDs are unchanged.
 
 See the [client API](https://github.com/jmeiracorbal/mnemo/blob/main/client/client.go) and [Public protocol](Public-Protocol). For typed extensions, exact content and conditional updates, see [Observation extensions](Observation-Extensions).
+
+The former `BindExecutionSession` client method has been removed. Use `ResolveSession` with the explicit native and MCP instance identities in `protocol.SessionResolveInput`. The controller owns session selection and transport ownership.

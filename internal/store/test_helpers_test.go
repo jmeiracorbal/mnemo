@@ -46,3 +46,17 @@ func testStoreConfig(t testing.TB, dataDir string) Config {
 	cfg.DataDir = dataDir
 	return cfg
 }
+
+func observationsInSession(ctx context.Context, memory *Store, sessionID string) ([]Observation, error) {
+	archive, err := memory.Export(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var observations []Observation
+	for _, observation := range archive.Observations {
+		if observation.SessionID == sessionID && !observation.IsDeleted {
+			observations = append(observations, observation)
+		}
+	}
+	return observations, nil
+}

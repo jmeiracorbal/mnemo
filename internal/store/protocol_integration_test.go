@@ -127,7 +127,7 @@ func TestPublicProtocolCreateGetRetryConflictAndProjectIsolation(t *testing.T) {
 	if !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
 		t.Fatalf("request ID collision error = %v, want conflict", err)
 	}
-	observations, err := memory.SessionObservations(context.Background(), "mnemo-protocol-project-alpha", 20)
+	observations, err := observationsInSession(context.Background(), memory, "mnemo-protocol-project-alpha")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	}
 	sessionID := "mnemo-protocol-" + input.ProjectID
 	for {
-		observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
+		observations, err := observationsInSession(context.Background(), memory, sessionID)
 		if err == nil && len(observations) == 1 {
 			break
 		}
@@ -224,7 +224,7 @@ func TestPublicProtocolLostReplyCannotDuplicateCommittedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retry after missing response: %v", err)
 	}
-	observations, err := memory.SessionObservations(context.Background(), sessionID, 10)
+	observations, err := observationsInSession(context.Background(), memory, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +245,8 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 		Type: "decision", Title: "Keep provenance",
 		Content: "The session and source of a memory must survive public creation.",
 		Provenance: protocol.Provenance{
-			AgentID: store.AgentCodex, SourceKindID: store.SourceMCP,
-			ToolID: store.ToolMemSave, MCPClientID: store.AgentCodex,
+			AgentID: "codex", SourceKindID: store.SourceMCP,
+			ToolID: "mem_save", MCPClientID: "codex",
 			MCPTransport: "stdio",
 		},
 	}
@@ -259,16 +259,16 @@ func TestPublicProtocolPreservesActualSessionAndProvenance(t *testing.T) {
 	if ref.ProjectID != project {
 		t.Fatalf("observation stored under incorrect project: %s", ref.String())
 	}
-	rows, err := memory.SessionObservations(context.Background(), sessionID, 10)
+	rows, err := observationsInSession(context.Background(), memory, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(rows) != 1 || rows[0].SyncID != ref.SyncID {
 		t.Fatalf("MCP session attribution lost: %+v", rows)
 	}
-	if rows[0].Provenance == nil || rows[0].Provenance.AgentID != store.AgentCodex ||
+	if rows[0].Provenance == nil || rows[0].Provenance.AgentID != "codex" ||
 		rows[0].Provenance.SourceKindID != store.SourceMCP ||
-		rows[0].Provenance.ToolID != store.ToolMemSave {
+		rows[0].Provenance.ToolID != "mem_save" {
 		t.Fatalf("MCP provenance lost: %+v", rows[0].Provenance)
 	}
 	retrieved, err := api.Get(ctx, ref)
@@ -371,7 +371,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	for {
 		complete := true
 		for nativeID, id := range sessions {
-			observations, err := memory.SessionObservations(context.Background(), id, 10)
+			observations, err := observationsInSession(context.Background(), memory, id)
 			if err != nil { t.Fatal(err) }
 			if len(observations) == 0 {
 				complete = false
@@ -600,7 +600,7 @@ func TestUpgradePreservesDurableWorkAcrossCommitAndRollback(t *testing.T) {
 			for project, ref := range map[string]protocol.ResourceRef{
 				committed.ProjectID: original, pending.ProjectID: pendingRef,
 			} {
-				rows, err := memory.SessionObservations(context.Background(), "mnemo-protocol-"+project, 10)
+				rows, err := observationsInSession(context.Background(), memory, "mnemo-protocol-"+project)
 				if err != nil || len(rows) != 1 || rows[0].SyncID != ref.SyncID {
 					t.Fatalf("project %s did not retain exactly one observation: %+v (%v)", project, rows, err)
 				}

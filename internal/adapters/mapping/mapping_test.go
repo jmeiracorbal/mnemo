@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
-	_ "github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents/mnemo-opencode"
 	_ "github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents/mnemo-pi"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/mapping"
 )
@@ -15,8 +14,6 @@ func TestAgentEventMappingsAreUnchanged(t *testing.T) {
 		native     string
 		normalized string
 	}{
-		{agents.AgentOpenCode, "session.created", "execution.started"},
-		{agents.AgentOpenCode, "session.compacted", "session.compacted"},
 		{agents.AgentPi, "session_start", "execution.started"},
 		{agents.AgentPi, "session_shutdown", "execution.closed"},
 		{agents.AgentPi, "session_compact", "session.compacted"},

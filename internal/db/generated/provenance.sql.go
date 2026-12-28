@@ -9,43 +9,6 @@ import (
 	"context"
 )
 
-const countObservationsByAgent = `-- name: CountObservationsByAgent :many
-SELECT COALESCE(p.agent_id, 'unknown') AS agent_id, COUNT(o.id) AS observation_count
-FROM observations o
-LEFT JOIN provenance_contexts p ON p.id = o.provenance_id
-WHERE o.is_deleted = 0
-GROUP BY COALESCE(p.agent_id, 'unknown')
-ORDER BY observation_count DESC, agent_id ASC
-`
-
-type CountObservationsByAgentRow struct {
-	AgentID          string `json:"agent_id"`
-	ObservationCount int64  `json:"observation_count"`
-}
-
-func (q *Queries) CountObservationsByAgent(ctx context.Context) ([]CountObservationsByAgentRow, error) {
-	rows, err := q.db.QueryContext(ctx, countObservationsByAgent)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CountObservationsByAgentRow{}
-	for rows.Next() {
-		var i CountObservationsByAgentRow
-		if err := rows.Scan(&i.AgentID, &i.ObservationCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getProvenanceContext = `-- name: GetProvenanceContext :one
 SELECT
   p.id,
@@ -204,9 +167,9 @@ const upsertMCPClient = `-- name: UpsertMCPClient :exec
 INSERT INTO mcp_clients (id, name, version, transport)
 VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT(id) DO UPDATE SET
-  name = excluded.name,
-  version = excluded.version,
-  transport = excluded.transport,
+  name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE mcp_clients.name END,
+  version = CASE WHEN excluded.version <> '' THEN excluded.version ELSE mcp_clients.version END,
+  transport = CASE WHEN excluded.transport <> '' THEN excluded.transport ELSE mcp_clients.transport END,
   is_deleted = 0
 `
 
@@ -231,7 +194,7 @@ const upsertModel = `-- name: UpsertModel :exec
 INSERT INTO models (id, provider, display_name)
 VALUES (?1, ?2, ?3)
 ON CONFLICT(id) DO UPDATE SET
-  provider = excluded.provider,
+  provider = CASE WHEN excluded.provider <> '' THEN excluded.provider ELSE models.provider END,
   display_name = excluded.display_name,
   is_deleted = 0
 `

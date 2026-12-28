@@ -16,7 +16,7 @@ The operation catalog classifies each operation as query, command or event. The 
 |---|---|
 | Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
 | Context | context.build |
-| Sessions and prompts | session.resolve, session.bind_execution, session.close, prompt.create |
+| Sessions and prompts | session.resolve, session.close, prompt.create |
 | Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
@@ -51,3 +51,7 @@ See [Go client](Go-Client), [Observation extensions](Observation-Extensions) and
 `project.ownership.check` is a read-only query accepting `project_id` and `reference_project_id`. It succeeds when both explicit namespaces have the same current owner, and otherwise returns a typed project mismatch. It does not authenticate a remote caller or grant access by itself.
 
 An authorized `project.merge` or `project.identity.migrate` persists the source-to-owner relation atomically with resource movement. Original resource references remain resolvable; scoped search and list results use the requested namespace, while unscoped queries and archive exports identify the current owner. A replay returns its originally committed outcome without modification. Existing command/event payloads retain their original encoding and identity.
+
+### Retired session binding operation
+
+`session.resolve` is the only public session resolution operation. The unused `session.bind_execution` operation has been removed from the catalog and Go client. Callers must provide native and/or MCP transport identity, not choose a stored session for rebinding. Previously committed request results replay unchanged with the same request ID and payload bytes. An unprocessed request for a retired operation receives a recorded permanent rejection; no obsolete execution path is retained.

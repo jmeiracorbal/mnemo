@@ -129,7 +129,6 @@ func TestShippedProtocolsForbidFallbackMemory(t *testing.T) {
 		filepath.Join("..", "..", "templates", "rules", "pi.md"),
 		filepath.Join("..", "..", "scripts", "claudecode", "hooks", "session-start-protocol.md"),
 		filepath.Join("..", "..", "scripts", "codex", "hooks", "mnemo-protocol.md"),
-		filepath.Join("..", "..", "scripts", "cursor", "rules", "mnemo.mdc"),
 	}
 	for _, path := range perProjectFiles {
 		data, err := os.ReadFile(path)

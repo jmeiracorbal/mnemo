@@ -157,7 +157,7 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 	if err != nil || count != 1 {
 		t.Fatalf("out-of-order event effect = %d (%v)", count, err)
 	}
-	rows, err := memory.SessionObservations(ctx, canonicalExecutionSessionID("execution"), 10)
+	rows, err := observationsInSession(ctx, memory, canonicalExecutionSessionID("execution"))
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("read recovered observation: %d (%v)", len(rows), err)
 	}

@@ -72,7 +72,6 @@ type readQueries interface {
 	ListRecentPrompts(ctx context.Context, arg dbgen.ListRecentPromptsParams) ([]dbgen.ListRecentPromptsRow, error)
 	ListRelatedObservationTags(ctx context.Context, arg dbgen.ListRelatedObservationTagsParams) ([]dbgen.ListRelatedObservationTagsRow, error)
 	ListRelatedSessionTags(ctx context.Context, arg dbgen.ListRelatedSessionTagsParams) ([]dbgen.ListRelatedSessionTagsRow, error)
-	ListSessionObservations(ctx context.Context, arg dbgen.ListSessionObservationsParams) ([]dbgen.ListSessionObservationsRow, error)
 	ListSessionTags(ctx context.Context, sessionID string) ([]string, error)
 	ListSessions(ctx context.Context, arg dbgen.ListSessionsParams) ([]dbgen.ListSessionsRow, error)
 	ListTagAggregates(ctx context.Context, project interface{}) ([]dbgen.ListTagAggregatesRow, error)

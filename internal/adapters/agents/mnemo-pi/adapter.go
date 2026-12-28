@@ -13,7 +13,7 @@ func init() {
 	mapping.Register(mapping.AgentEventMap{
 		Agent: agents.AgentPi,
 		Events: []mapping.EventMapping{
-			{NativeType: "session_start", MnemoType: "execution.started", PayloadContext: "directory", LifecycleAction: mapping.LifecycleActionStartSession},
+			{NativeType: "session_start", MnemoType: "execution.started", PayloadContext: "directory"},
 			{NativeType: "session_shutdown", MnemoType: "execution.closed"},
 			{NativeType: "session_compact", MnemoType: "session.compacted"},
 		},
