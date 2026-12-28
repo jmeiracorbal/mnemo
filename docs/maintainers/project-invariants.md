@@ -83,3 +83,5 @@ evidence; distinguish bugs, documentation issues, and design decisions.
 - Preserve supplied provenance identifiers. Missing optional catalog fields are represented explicitly; malformed identifiers are rejected and missing client identity is not inferred from agent identity.
 - Production persistence APIs and generated SQL must have actual production consumers. Tests inspect existing supported read paths; integration metadata has one authoritative source.
 - Omitted optional provenance catalog metadata does not erase recorded fields. Only explicitly supplied values update that identity. Agent event mappings contain only fields consumed by the corresponding integration.
+
+- Transport-only MCP sessions are unique among open, non-deleted sessions for the current project owner and instance ID. Verify concurrent durable commands against real SQLite, independent logical request IDs through the public protocol, and consolidation and closure semantics. Execution-bound sessions remain distinct on shared transports; reuse the existing durable transaction and resolution contract, not an additional lock, cache or binding path.
