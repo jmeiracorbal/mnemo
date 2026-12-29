@@ -1,36 +1,36 @@
-package store
+package domain
 
 import "testing"
 
 func TestSuggestTopicKeyNormalizesDeterministically(t *testing.T) {
-	got := SuggestTopicKey("Architecture", "  Auth Model  ", "ignored")
+	got := mustSuggest(t, "Architecture", "  Auth Model  ", "ignored").TopicKey
 	if got != "architecture/auth-model" {
 		t.Fatalf("expected architecture/auth-model, got %q", got)
 	}
 
-	fallback := SuggestTopicKey("bugfix", "", "Fix nil panic in auth middleware on empty token")
+	fallback := mustSuggest(t, "bugfix", "", "Fix nil panic in auth middleware on empty token").TopicKey
 	if fallback != "bug/fix-nil-panic-in-auth-middleware-on-empty" {
 		t.Fatalf("unexpected fallback topic key: %q", fallback)
 	}
 }
 
 func TestSuggestTopicKeyInfersFamilyFromTextWhenTypeIsGeneric(t *testing.T) {
-	bug := SuggestTopicKey("manual", "", "Fix regression in auth login flow")
+	bug := mustSuggest(t, "manual", "", "Fix regression in auth login flow").TopicKey
 	if bug != "bug/fix-regression-in-auth-login-flow" {
 		t.Fatalf("expected bug family inference, got %q", bug)
 	}
 
-	arch := SuggestTopicKey("", "ADR: Split API gateway boundary", "")
+	arch := mustSuggest(t, "", "ADR: Split API gateway boundary", "").TopicKey
 	if arch != "architecture/adr-split-api-gateway-boundary" {
 		t.Fatalf("expected architecture family inference, got %q", arch)
 	}
 }
 
 func TestSuggestTopicKeyEdgeCases(t *testing.T) {
-	if got := SuggestTopicKey("decision", "decision", ""); got != "decision/general" {
+	if got := mustSuggest(t, "decision", "decision", "").TopicKey; got != "decision/general" {
 		t.Fatalf("expected decision/general, got %q", got)
 	}
-	if got := SuggestTopicKey("bugfix", "bug-auth-panic", ""); got != "bug/auth-panic" {
+	if got := mustSuggest(t, "bugfix", "bug-auth-panic", "").TopicKey; got != "bug/auth-panic" {
 		t.Fatalf("expected bug/auth-panic, got %q", got)
 	}
 }
@@ -70,4 +70,13 @@ func TestInferTopicFamily(t *testing.T) {
 			}
 		})
 	}
+}
+
+func mustSuggest(t *testing.T, typ, title, content string) Suggestions {
+	t.Helper()
+	got, err := Suggest(typ, title, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }

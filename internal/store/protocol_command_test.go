@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -105,13 +105,13 @@ func TestNativeSessionResolveUsesCanonicalExecutionIdentity(t *testing.T) {
 	memory, err := New(testStoreConfig(t, t.TempDir()))
 	if err != nil { t.Fatal(err) }
 	t.Cleanup(func() { _ = memory.Close() })
-	const project = "project-pi-tool"
-	const nativeID = "pi-native-session"
+	const project = "project-external-tool"
+	const nativeID = "external-native-session"
 	input := protocol.SessionResolveInput{
-		ProjectID: project, AgentID: string(agents.AgentPi),
+		ProjectID: project, AgentID: "external-agent",
 		NativeID: nativeID, Directory: t.TempDir(),
 	}
-	request, err := protocol.NewRequest(protocol.OperationSessionResolve, "pi-resolve-1", input)
+	request, err := protocol.NewRequest(protocol.OperationSessionResolve, "external-resolve-1", input)
 	if err != nil { t.Fatal(err) }
 	body, err := json.Marshal(request)
 	if err != nil { t.Fatal(err) }
@@ -122,7 +122,7 @@ func TestNativeSessionResolveUsesCanonicalExecutionIdentity(t *testing.T) {
 	if response.Error != nil { t.Fatal(response.Error) }
 	var out protocol.SessionResolveOutput
 	if err := json.Unmarshal(response.Payload, &out); err != nil { t.Fatal(err) }
-	identity, err := agents.NewIdentity(agents.AgentPi, project, nativeID)
+	identity, err := domain.NewExecutionIdentity("external-agent", project, nativeID)
 	if err != nil { t.Fatal(err) }
 	if out.SessionID != "execution-"+identity.Execution {
 		t.Fatalf("native session = %q; want canonical execution session", out.SessionID)

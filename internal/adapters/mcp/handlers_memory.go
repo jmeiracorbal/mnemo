@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -69,7 +70,26 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		title, content, typ := input.Title, input.Content, input.Type
 		topicKey, tags, writeMode := input.TopicKey, input.Tags, input.WriteMode
 
-		suggestedTopicKey := suggestTopicKey(typ, title, content)
+		// Prepare feedback without changing the original durable request.
+		publicTitle, err := protocol.RedactCaptureText(title)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		publicType, err := protocol.RedactCaptureText(typ)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		suggestionContent := content
+		if input.ContentFormat == protocol.ContentJSON {
+			suggestionContent, err = protocol.PrepareJSONContent(content, writeMode)
+			if err != nil {
+				return mcp.NewToolResultError(err.Error()), nil
+			}
+		}
+		suggestions, err := domain.Suggest(typ, title, suggestionContent)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		session, err := runtime.resolveSession(ctx, s, project, directory, req)
 		if err != nil {
@@ -96,14 +116,12 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 			return mcp.NewToolResultError("Failed to save: " + err.Error()), nil
 		}
 
-		msg := fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", title, typ, ref.String())
-		if topicKey == "" && suggestedTopicKey != "" {
-			msg += fmt.Sprintf("\nSuggested topic_key: %s", suggestedTopicKey)
+		msg := fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", publicTitle, publicType, ref.String())
+		if topicKey == "" && suggestions.TopicKey != "" {
+			msg += fmt.Sprintf("\nSuggested topic_key: %s", suggestions.TopicKey)
 		}
-		if len(tags) == 0 {
-			if suggested := suggestTags(typ, title, content); len(suggested) > 0 {
-				msg += fmt.Sprintf("\nSuggested tags: %s", strings.Join(suggested, ", "))
-			}
+		if len(tags) == 0 && len(suggestions.Tags) > 0 {
+			msg += fmt.Sprintf("\nSuggested tags: %s", strings.Join(suggestions.Tags, ", "))
 		}
 		if truncated {
 			msg += fmt.Sprintf("\nWARNING: Content was truncated from %d to %d bytes. Consider splitting into smaller observations.", len(content), limits.MaxObservationLength)
@@ -119,14 +137,14 @@ func handleSuggestTopicKey() server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		typ, title, content := input.Type, input.Title, input.Content
-		topicKey := suggestTopicKey(typ, title, content)
-		if topicKey == "" {
-			return mcp.NewToolResultError("could not suggest topic_key from input"), nil
+		suggestions, err := domain.Suggest(typ, title, content)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		msg := fmt.Sprintf("Suggested topic_key: %s", topicKey)
-		if tags := suggestTags(typ, title, content); len(tags) > 0 {
-			msg += fmt.Sprintf("\nSuggested tags: %s", strings.Join(tags, ", "))
+		msg := fmt.Sprintf("Suggested topic_key: %s", suggestions.TopicKey)
+		if len(suggestions.Tags) > 0 {
+			msg += fmt.Sprintf("\nSuggested tags: %s", strings.Join(suggestions.Tags, ", "))
 		}
 		return mcp.NewToolResultText(msg), nil
 	}

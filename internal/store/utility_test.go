@@ -27,20 +27,6 @@ func TestUtilityHelpers(t *testing.T) {
 	if got := dedupeWindowExpression(20 * time.Second); got != "-1 minutes" {
 		t.Fatalf("expected minimum 1 minute window, got %q", got)
 	}
-
-	cases := map[string]string{
-		"write":   "file_change",
-		"patch":   "file_change",
-		"bash":    "command",
-		"read":    "file_read",
-		"glob":    "search",
-		"unknown": "tool_use",
-	}
-	for in, want := range cases {
-		if got := ClassifyTool(in); got != want {
-			t.Fatalf("ClassifyTool(%q): expected %q, got %q", in, want, got)
-		}
-	}
 }
 
 func TestTruncateUTF8(t *testing.T) {

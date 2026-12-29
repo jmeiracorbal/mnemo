@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
@@ -190,7 +191,7 @@ func (s *Store) Import(ctx context.Context, data *ExportData) (*ImportResult, er
 				SyncID:    sqlNullString(obs.SyncID),
 				SessionID: obs.SessionID, Type: obs.Type, Title: obs.Title, Content: obs.Content,
 				ToolName: sqlNullStringPtr(obs.ToolName),
-				Scope:    normalizeScope(obs.Scope), TopicKey: sqlNullString(normalizeTopicKey(derefString(obs.TopicKey))),
+				Scope:    normalizeScope(obs.Scope), TopicKey: sqlNullString(domain.NormalizeTopicKey(derefString(obs.TopicKey))),
 				NormalizedHash: sqlNullString(hash), RevisionCount: int64(maxInt(obs.RevisionCount, 1)),
 				DuplicateCount: int64(maxInt(obs.DuplicateCount, 1)), LastSeenAt: sqlNullStringPtr(obs.LastSeenAt),
 				CreatedAt: obs.CreatedAt, UpdatedAt: obs.UpdatedAt, IsDeleted: boolToInt64(obs.IsDeleted),

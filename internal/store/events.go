@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -41,6 +40,10 @@ func executionSessionPayload(ctx context.Context, q readQueries, project, sessio
 // transport observes a retryable error only when the fact is still pending.
 func (s *Store) ApplyDurableEvent(ctx context.Context, identity protocol.DeliveryIdentity, event protocol.Event) error {
 	meta := newDeliveryMetadata(protocol.DeliveryEvent, identity)
+	key, identityFault := event.ResolveExecutionKey()
+	if identityFault == nil {
+		event.ExecutionKey = key
+	}
 	payload, payloadErr := event.DecodePayload()
 	meta.operation = event.Type
 	var fault *protocol.DeliveryFault
@@ -50,9 +53,12 @@ func (s *Store) ApplyDurableEvent(ctx context.Context, identity protocol.Deliver
 	meta.project = diagnosticToken(event.ProjectID)
 	meta.execution = diagnosticToken(event.ExecutionKey)
 	_, err := s.applyDelivery(ctx, meta, func(transactional *Store) (json.RawMessage, error) {
-		if err := event.Validate(); err != nil || event.ID != identity.ID || strings.TrimSpace(event.ExecutionKey) == "" {
-			return nil, &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonInvalidEvent,
-				Cause: &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid canonical event"}}
+		if event.ID != identity.ID {
+			return nil, &protocol.DeliveryFault{Class: protocol.DeliveryPermanent, Reason: protocol.ReasonIdentityMismatch,
+				Cause: &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "event id does not match delivery id"}}
+		}
+		if identityFault != nil {
+			return nil, identityFault
 		}
 		if payloadErr != nil {
 			return nil, payloadErr
@@ -98,7 +104,7 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 		return err
 	}
 	if started, ok := payload.(protocol.ExecutionStartedPayload); ok {
-		_, err := s.ensureExecutionSessionTx(ctx, s.activeTx, agents.Identity{Project: event.ProjectID, Execution: event.ExecutionKey}, started.Directory, true)
+		_, err := s.ensureExecutionSessionTx(ctx, s.activeTx, domain.ExecutionIdentity{Project: event.ProjectID, Execution: event.ExecutionKey}, started.Directory, true)
 		return executionDeliveryError(err)
 	}
 	sessionID, err := q.GetExecutionSessionID(ctx, dbgen.GetExecutionSessionIDParams{
@@ -130,7 +136,7 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 	case protocol.EventAgentToolResult:
 		fact := payload.(protocol.AgentToolResultPayload)
 		p.Type, p.Title = "tool_use", "Tool used: "+fact.Tool
-		tool, err := redactCaptureText(fact.Tool)
+		tool, err := protocol.RedactCaptureText(fact.Tool)
 		if err != nil {
 			return eventObservationError(err)
 		}

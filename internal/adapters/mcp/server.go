@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -124,7 +125,7 @@ func (r *Runtime) resolveSession(ctx context.Context, s MemoryBackend, project, 
 		ProjectID: project, Directory: directory, InstanceID: r.instanceID, PID: r.pid,
 	}
 	if native {
-		input.AgentID = string(identity.Agent)
+		input.AgentID = identity.Agent
 		input.NativeID = identity.NativeID
 	}
 	// The controller resolves the session and its binding in one command.
@@ -148,26 +149,26 @@ func (r *Runtime) supportsSessionWrites() bool {
 
 // verifiedIdentity accepts a native identity only when the hook's signed
 // credential matches this exact call: agent, project, tool and arguments.
-func (r *Runtime) verifiedIdentity(adapter agents.CredentialAdapter, project string, req mcp.CallToolRequest) (agents.Identity, string, error) {
+func (r *Runtime) verifiedIdentity(adapter agents.CredentialAdapter, project string, req mcp.CallToolRequest) (domain.ExecutionIdentity, string, error) {
 	if r.verifier == nil {
-		return agents.Identity{}, "", fmt.Errorf("%s requires request authentication to be configured", r.agent)
+		return domain.ExecutionIdentity{}, "", fmt.Errorf("%s requires request authentication to be configured", r.agent)
 	}
 	argument := adapter.CredentialArgument()
 	arguments := req.GetArguments()
 	credential, ok := arguments[argument].(string)
 	if !ok || credential == "" {
-		return agents.Identity{}, "", fmt.Errorf("%s tool call has no credential from its hook; session-associated writes require it", r.agent)
+		return domain.ExecutionIdentity{}, "", fmt.Errorf("%s tool call has no credential from its hook; session-associated writes require it", r.agent)
 	}
 	claims, err := r.verifier.Verify(credential, requestauth.Request{
 		Agent: string(r.agent), Project: project, Action: req.Params.Name,
 		Arguments: arguments, Omit: []string{argument},
 	})
 	if err != nil {
-		return agents.Identity{}, "", fmt.Errorf("%s credential rejected: %w", r.agent, err)
+		return domain.ExecutionIdentity{}, "", fmt.Errorf("%s credential rejected: %w", r.agent, err)
 	}
-	identity, err := adapter.Identity(project, claims.Subject)
+	identity, err := domain.NewExecutionIdentity(string(adapter.Agent()), project, claims.Subject)
 	if err != nil {
-		return agents.Identity{}, "", err
+		return domain.ExecutionIdentity{}, "", err
 	}
 	return identity, claims.Nonce, nil
 }
@@ -184,7 +185,7 @@ func (r *Runtime) sessionTool(name string, opts ...mcp.ToolOption) mcp.Tool {
 
 // executionIdentity returns the native identity of the call, whether the agent
 // supplies one, and, for authenticated calls, the verified request nonce.
-func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (agents.Identity, bool, string, error) {
+func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (domain.ExecutionIdentity, bool, string, error) {
 	if adapter, ok := agents.CredentialAdapterFor(r.agent); ok {
 		identity, nonce, err := r.verifiedIdentity(adapter, project, req)
 		return identity, true, nonce, err
@@ -199,7 +200,7 @@ func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (ag
 		}
 		identity, err := adapter.ParseToolCall(call, project)
 		if err != nil {
-			return agents.Identity{}, true, "", err
+			return domain.ExecutionIdentity{}, true, "", err
 		}
 		return identity, true, "", nil
 	}
@@ -207,20 +208,20 @@ func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (ag
 		variable := adapter.NativeIDEnvironmentVariable()
 		nativeID := strings.TrimSpace(os.Getenv(variable))
 		if nativeID == "" {
-			return agents.Identity{}, true, "", fmt.Errorf("%s requires %s", r.agent, variable)
+			return domain.ExecutionIdentity{}, true, "", fmt.Errorf("%s requires %s", r.agent, variable)
 		}
-		identity, err := adapter.Identity(project, nativeID)
+		identity, err := domain.NewExecutionIdentity(string(adapter.Agent()), project, nativeID)
 		if err != nil {
-			return agents.Identity{}, true, "", err
+			return domain.ExecutionIdentity{}, true, "", err
 		}
 		return identity, true, "", nil
 	}
 	if r.agent != "" {
-		return agents.Identity{}, true, "", fmt.Errorf("%s has no verified MCP execution identity carrier; session-associated writes are unavailable", r.agent)
+		return domain.ExecutionIdentity{}, true, "", fmt.Errorf("%s has no verified MCP execution identity carrier; session-associated writes are unavailable", r.agent)
 	}
 	// Unclassified, explicitly configured MCP clients use the transport
 	// session contract. A known agent never falls back to this identity.
-	return agents.Identity{}, false, "", nil
+	return domain.ExecutionIdentity{}, false, "", nil
 }
 
 // requestIDNamespace scopes the identifiers derived from authenticated requests.

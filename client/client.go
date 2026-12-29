@@ -236,7 +236,6 @@ func (c *Client) MergeTags(ctx context.Context, requestID string, input protocol
 // using the existing Mnemo controller stream rather than a parallel bus.
 func (c *Client) PublishEvent(ctx context.Context, event protocol.Event) error {
 	if c == nil { return fmt.Errorf("mnemo client is nil") }
-	if err := event.Validate(); err != nil { return err }
 	config, err := events.LoadActiveConfig(c.dataDir)
 	if err != nil { return err }
 	return events.Publish(ctx, config, event)

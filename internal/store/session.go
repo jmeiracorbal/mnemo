@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/google/uuid"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -77,7 +77,7 @@ func insertMCPInstanceSession(ctx context.Context, q *dbgen.Queries, project, di
 // A new connection can start a successor to its predecessor's closed MCP
 // session (the established connection lifecycle); native-only closed sessions
 // cannot be reopened or replaced by this operation.
-func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity agents.Identity, directory, instanceID string, pid int) (string, error) {
+func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity domain.ExecutionIdentity, directory, instanceID string, pid int) (string, error) {
 	var sessionID string
 	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		q := tx.writeQueries()
@@ -358,7 +358,7 @@ func (s *Store) createSessionTx(ctx context.Context, tx WriteTransaction, id, pr
 	})
 }
 
-func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Identity, directory string) (string, error) {
+func (s *Store) ensureExecutionSession(ctx context.Context, identity domain.ExecutionIdentity, directory string) (string, error) {
 	var sessionID string
 	err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
 		var err error
@@ -370,7 +370,7 @@ func (s *Store) ensureExecutionSession(ctx context.Context, identity agents.Iden
 
 // A delayed start fact may confirm a historical session, but a live session
 // resolution must reject closed sessions. Neither operation reopens a session.
-func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx WriteTransaction, identity agents.Identity, directory string, historical bool) (string, error) {
+func (s *Store) ensureExecutionSessionTx(ctx context.Context, tx WriteTransaction, identity domain.ExecutionIdentity, directory string, historical bool) (string, error) {
 	q := tx.writeQueries()
 	if err := requireActiveExecution(ctx, q, identity.Project, identity.Execution); err != nil {
 		return "", err

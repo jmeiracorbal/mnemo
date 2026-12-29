@@ -188,3 +188,5 @@ layout in an isolated `HOME`.
 - Update user documentation whenever installation, hook or MCP behavior changes.
 
 Cursor project rules are embedded from `templates/rules/cursor.mdc` only. OpenCode's plugin is the authoritative source of its hook-to-event translation; only integrations consuming the event registry register a map. MCP provenance reports the configured metadata rather than deriving client identity from the agent identity.
+
+Agent adapters extract native identities from their verified carriers and pass explicit agent, project and native IDs to the canonical execution-identity constructor in internal/domain. They do not implement or override execution-key derivation. The registry controls adapter availability, not domain identity. A valid explicit agent identifier need not be registered in the receiving controller. Native and MCP integration entry points still require the appropriate registered adapter and verified carrier. NUL separators in identities are rejected to prevent ambiguous key encodings.

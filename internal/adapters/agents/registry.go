@@ -1,9 +1,6 @@
 package agents
 
-import (
-	"fmt"
-	"sync"
-)
+import "sync"
 
 var (
 	mu       sync.RWMutex
@@ -74,14 +71,4 @@ func CredentialAdapterFor(agent Agent) (CredentialAdapter, bool) {
 func Supports(agent Agent) bool {
 	a, ok := AdapterFor(agent)
 	return ok && a.Capabilities().NativeExecutionID
-}
-
-// NewIdentity creates a deterministic opaque execution key from the canonical
-// project ID, adapter identity and native agent execution ID.
-func NewIdentity(agent Agent, project, nativeID string) (Identity, error) {
-	a, ok := AdapterFor(agent)
-	if !ok {
-		return Identity{}, fmt.Errorf("unknown agent %q", agent)
-	}
-	return a.Identity(project, nativeID)
 }

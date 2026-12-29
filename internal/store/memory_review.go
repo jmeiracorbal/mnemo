@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -103,8 +104,8 @@ func (s *Store) SupersedeMemory(ctx context.Context, oldID, newID int64, reason 
 }
 
 func (s *readStore) PlanMemoryTopicConsolidation(ctx context.Context, fromTopic, toTopic, project, scope string) (*MemoryTopicConsolidationPlan, error) {
-	fromTopic = normalizeTopicKey(fromTopic)
-	toTopic = normalizeTopicKey(toTopic)
+	fromTopic = domain.NormalizeTopicKey(fromTopic)
+	toTopic = domain.NormalizeTopicKey(toTopic)
 	if fromTopic == "" {
 		return nil, fmt.Errorf("from topic must not be empty")
 	}
@@ -160,7 +161,7 @@ type memoryReviewCandidate struct {
 func (s *readStore) listMemoryReviewCandidates(ctx context.Context, opts MemoryReviewOptions) ([]memoryReviewCandidate, error) {
 	project := strings.TrimSpace(opts.Project)
 	scope := normalizeOptionalScope(opts.Scope)
-	topic := normalizeTopicKey(opts.TopicKey)
+	topic := domain.NormalizeTopicKey(opts.TopicKey)
 	rows, err := s.q.ListMemoryReviewCandidates(ctx, dbgen.ListMemoryReviewCandidatesParams{
 		Project: project, Scope: scope, TopicKey: topic,
 	})

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jmeiracorbal/mnemo/v2/client"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/internal/doctor"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
@@ -33,7 +33,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	}
 	defer func() { _ = seed.Close() }()
 	input := protocol.SessionResolveInput{
-		ProjectID: "local-project", AgentID: string(agents.AgentPi),
+		ProjectID: "local-project", AgentID: "pi",
 		NativeID: "native-doctor", Directory: home,
 	}
 	request, err := protocol.NewRequest(protocol.OperationSessionResolve, "seed-native", input)
@@ -72,7 +72,7 @@ func TestDoctorFixRepairsExecutionBindingsThroughController(t *testing.T) {
 	if err := seed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	identity, err := agents.NewIdentity(agents.AgentPi, input.ProjectID, input.NativeID)
+	identity, err := domain.NewExecutionIdentity("pi", input.ProjectID, input.NativeID)
 	if err != nil {
 		t.Fatal(err)
 	}

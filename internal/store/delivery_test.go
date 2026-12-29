@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -239,7 +239,7 @@ func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	s.cfg.MaxObservationLength = 200
-	identity, err := agents.NewIdentity(agents.AgentPi, "project", "native")
+	identity, err := domain.NewExecutionIdentity("pi", "project", "native")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,5 +349,68 @@ func TestEventObservationsUseSharedCaptureRules(t *testing.T) {
 	rows, err = observationsInSession(ctx, s, sessionID)
 	if err != nil || len(rows) != 4 {
 		t.Fatalf("permanent rejection changed observation count: %d (%v)", len(rows), err)
+	}
+}
+
+func TestDurableEventsResolveAndValidateCanonicalIdentity(t *testing.T) {
+	memory := newTestStore(t)
+	ctx := context.Background()
+	start := protocol.Event{
+		ID: "external-start", Type: protocol.EventExecutionStarted, ProjectID: "external-project",
+		AgentID: "external-agent", NativeID: "native-session", OccurredAt: time.Now().UTC(),
+		Payload: json.RawMessage(`{"directory":"/workspace"}`),
+	}
+	expected, err := domain.NewExecutionIdentity(start.AgentID, start.ProjectID, start.NativeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise Store without broker-side identity normalization or registration.
+	if err := applyTestEvent(t, memory, start); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := canonicalExecutionSessionID(expected.Execution)
+	if _, err := memory.GetSession(ctx, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	fact := start
+	fact.ID, fact.Type = "external-tool", protocol.EventAgentToolResult
+	fact.Payload = json.RawMessage(`{"tool":"read"}`)
+	if err := applyTestEvent(t, memory, fact); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTestEvent(t, memory, fact); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, agent, native, key string
+		reason protocol.DeliveryReason
+	}{
+		{"wrong-execution", start.AgentID, start.NativeID, "different-key", protocol.ReasonIdentityMismatch},
+		{"partial-identity", start.AgentID, "", expected.Execution, protocol.ReasonInvalidEvent},
+	} {
+		bad := fact
+		bad.ID, bad.AgentID, bad.NativeID, bad.ExecutionKey = tc.id, tc.agent, tc.native, tc.key
+		identity := testEventIdentity(t, bad)
+		if err := memory.ApplyDurableEvent(ctx, identity, bad); err != nil {
+			t.Fatalf("durable rejection failed: %v", err)
+		}
+		record := failureRecord(t, memory, protocol.DeliveryEvent, identity)
+		if record.Classification != string(protocol.DeliveryPermanent) || record.Reason != string(tc.reason) {
+			t.Fatalf("incorrect disposition: %+v", record)
+		}
+	}
+	unknown := fact
+	unknown.ID, unknown.Type = "external-unknown", "external.agent.delegated"
+	unknown.Payload = json.RawMessage(`{}`)
+	if err := applyTestEvent(t, memory, unknown); err != nil {
+		t.Fatalf("unknown event rejection failed: %v", err)
+	}
+	record := failureRecord(t, memory, protocol.DeliveryEvent, testEventIdentity(t, unknown))
+	if record.Classification != string(protocol.DeliveryPermanent) || record.Reason != string(protocol.ReasonUnsupportedEvent) || record.Operation != "unknown" {
+		t.Fatalf("unknown event was interpreted: %+v", record)
+	}
+	rows, err := observationsInSession(ctx, memory, sessionID)
+	if err != nil || len(rows) != 1 || rows[0].Provenance == nil || rows[0].Provenance.AgentID != start.AgentID {
+		t.Fatalf("canonical event effects changed: %+v (%v)", rows, err)
 	}
 }

@@ -1,24 +1,11 @@
 package agents
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 )
-
-const domain = "mnemo.execution.v1"
-
-// Identity is the only cross-agent input to the event controller. NativeID is
-// adapter-owned: it must come from the platform event, never a path or PID.
-type Identity struct {
-	Agent     Agent
-	Project   string
-	NativeID  string
-	Execution string
-}
 
 // Capabilities describes what an adapter's platform can provide today. Every
 // supported agent has an adapter; a missing platform feature is explicit here,
@@ -32,13 +19,12 @@ type Capabilities struct {
 type Adapter interface {
 	Agent() Agent
 	Capabilities() Capabilities
-	Identity(project, nativeID string) (Identity, error)
 }
 
 // HookAdapter is implemented only by integrations whose hook payload is JSON.
 type HookAdapter interface {
 	Adapter
-	ParseHook(payload []byte, project string) (Identity, error)
+	ParseHook(payload []byte, project string) (domain.ExecutionIdentity, error)
 }
 
 // ToolCall is the agent-neutral view of a single inbound MCP invocation.
@@ -54,7 +40,7 @@ type ToolCall struct {
 // MCP invocation. It must not infer identity from earlier invocations.
 type ToolCallAdapter interface {
 	Adapter
-	ParseToolCall(call ToolCall, project string) (Identity, error)
+	ParseToolCall(call ToolCall, project string) (domain.ExecutionIdentity, error)
 }
 
 // HookToolCall is what an agent's pre-tool hook reports about one tool call:
@@ -107,24 +93,20 @@ func (a BaseJSONAdapter) Capabilities() Capabilities {
 	return Capabilities{NativeExecutionID: true, JSONHookPayload: true}
 }
 
-func (a BaseJSONAdapter) Identity(project, nativeID string) (Identity, error) {
-	return DeriveIdentity(a.AgentType, project, nativeID)
-}
-
-func (a BaseJSONAdapter) ParseHook(payload []byte, project string) (Identity, error) {
+func (a BaseJSONAdapter) ParseHook(payload []byte, project string) (domain.ExecutionIdentity, error) {
 	var input map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &input); err != nil {
-		return Identity{}, fmt.Errorf("parse %s hook payload: %w", a.AgentType, err)
+		return domain.ExecutionIdentity{}, fmt.Errorf("parse %s hook payload: %w", a.AgentType, err)
 	}
 	raw, ok := input[a.Field]
 	if !ok {
-		return Identity{}, fmt.Errorf("%s hook payload requires %q", a.AgentType, a.Field)
+		return domain.ExecutionIdentity{}, fmt.Errorf("%s hook payload requires %q", a.AgentType, a.Field)
 	}
 	var nativeID string
 	if err := json.Unmarshal(raw, &nativeID); err != nil {
-		return Identity{}, fmt.Errorf("%s hook payload %q must be a string", a.AgentType, a.Field)
+		return domain.ExecutionIdentity{}, fmt.Errorf("%s hook payload %q must be a string", a.AgentType, a.Field)
 	}
-	return a.Identity(project, nativeID)
+	return domain.NewExecutionIdentity(string(a.AgentType), project, nativeID)
 }
 
 // BaseDirectAdapter provides a reusable base for agents that supply their
@@ -137,29 +119,4 @@ func (a BaseDirectAdapter) Agent() Agent { return a.AgentType }
 
 func (a BaseDirectAdapter) Capabilities() Capabilities {
 	return Capabilities{NativeExecutionID: true}
-}
-
-func (a BaseDirectAdapter) Identity(project, nativeID string) (Identity, error) {
-	return DeriveIdentity(a.AgentType, project, nativeID)
-}
-
-// DeriveIdentity computes the deterministic opaque execution key from the
-// project, agent type and native session identifier. Agent sub-packages use
-// this when building their concrete Identity implementations.
-func DeriveIdentity(agent Agent, project, nativeID string) (Identity, error) {
-	if strings.TrimSpace(project) == "" {
-		return Identity{}, errors.New("project id must not be empty")
-	}
-	if strings.TrimSpace(nativeID) == "" {
-		return Identity{}, fmt.Errorf("%s native execution id must not be empty", agent)
-	}
-	h := sha256.New()
-	_, _ = h.Write([]byte(domain))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(agent))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(project))
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(nativeID))
-	return Identity{Agent: agent, Project: project, NativeID: nativeID, Execution: hex.EncodeToString(h.Sum(nil))}, nil
 }

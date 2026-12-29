@@ -13,32 +13,6 @@ import (
 	_ "github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents/mnemo-pi"
 )
 
-func TestExecutionKeysRemainStable(t *testing.T) {
-	cases := []struct {
-		agent   agents.Agent
-		project string
-		native  string
-		want    string
-	}{
-		{agents.AgentCodex, "project-codex", "codex-session", "d35459bf7e66fce2fc9be610afe5ac283ccebdea92d0d764fd40424ec943e3dc"},
-		{agents.AgentClaudeCode, "project-claude", "claude-session", "5d71b91a4702cb6d9d60208e0bb64a868216e6db4d56db26dc7ca46018caa6ad"},
-		{agents.AgentCursor, "project-cursor", "conversation-1", "f22fac9b34f0d6f9b687824e0441cba06f17c7c9d2ffb0c6deff5418cffa6341"},
-		{agents.AgentOpenCode, "project-opencode", "opencode-1", "01470ab095fbaa0643282603b401f674c1cb7d3a126de31e1e1324ef7a5ad7b3"},
-		{agents.AgentPi, "project-pi", "pi-1", "3d3df5c8a8ae7b360a12a69270211896a1fb7184232fb98f6af584991cc50364"},
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.agent), func(t *testing.T) {
-			got, err := agents.NewIdentity(tc.agent, tc.project, tc.native)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Execution != tc.want || got.Agent != tc.agent || got.Project != tc.project || got.NativeID != tc.native {
-				t.Fatalf("execution identity changed: %+v", got)
-			}
-		})
-	}
-}
-
 func TestSupportsReflectsNativeIdentityCapabilities(t *testing.T) {
 	cases := map[agents.Agent]bool{
 		agents.AgentCodex:      true,
@@ -135,10 +109,13 @@ func TestCursorCredentialHookParsing(t *testing.T) {
 	if got.NativeID != "conversation-1" || got.Action != "mem_save" || got.Workspace != workspace || got.Arguments["title"] != "t" {
 		t.Fatalf("unexpected hook call: %+v", got)
 	}
-	identity, err := adapter.Identity("project-cursor", got.NativeID)
-	want, _ := agents.NewIdentity(agents.AgentCursor, "project-cursor", "conversation-1")
-	if err != nil || identity != want {
-		t.Fatalf("identity = %+v (%v), want %+v", identity, err, want)
+	hook, ok := agents.HookAdapterFor(agents.AgentCursor)
+	if !ok {
+		t.Fatal("Cursor lifecycle hook adapter is missing")
+	}
+	identity, err := hook.ParseHook([]byte(`{"conversation_id":"conversation-1"}`), "project-cursor")
+	if err != nil || identity.NativeID != got.NativeID || identity.Agent != string(adapter.Agent()) || identity.Execution != "f22fac9b34f0d6f9b687824e0441cba06f17c7c9d2ffb0c6deff5418cffa6341" {
+		t.Fatalf("inconsistent Cursor identity across hook formats: %+v (%v)", identity, err)
 	}
 }
 
