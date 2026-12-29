@@ -327,6 +327,13 @@ func checkJSONHookCommands(path, id, agent, okMessage string, eventCommands map[
 // even when its script is already absent.
 func checkRetiredHook(path, agent, event, command string) Check {
 	id := "runtime_files." + agent
+	owned, err := retiredStopHookOwned(command)
+	if err != nil {
+		return checkError(agent, id, "inspect obsolete hook: "+err.Error(), command)
+	}
+	if !owned {
+		return Check{}
+	}
 	if _, err := os.Lstat(command); err == nil {
 		return checkWarning(agent, id, "obsolete mnemo hook is installed; run mnemo setup refresh", command)
 	} else if !os.IsNotExist(err) {
@@ -345,7 +352,7 @@ func checkRetiredHook(path, agent, event, command string) Check {
 	}
 	hooks, _ := root["hooks"].(map[string]any)
 	items, _ := hooks[event].([]any)
-	if _, _, removed := withoutHookCommand(items, command); removed {
+	if _, removed := withoutHookCommand(items, command); removed {
 		return checkWarning(agent, id, "obsolete mnemo hook is registered; run mnemo setup refresh", path)
 	}
 	return Check{}

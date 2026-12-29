@@ -258,6 +258,9 @@ func codexCheckHookTrust(home string) Check {
 	if err != nil {
 		return checkError("codex", "runtime_files.codex", "parse Codex hooks: "+err.Error(), hooksPath)
 	}
+	if len(identities) > 1 {
+		return checkWarning("codex", "runtime_files.codex", "duplicate mnemo SessionStart hooks; run mnemo setup refresh", hooksPath)
+	}
 	if len(missingCommands) > 0 {
 		return Check{
 			ID:       "runtime_files.codex",
@@ -363,32 +366,27 @@ func codexMnemoHookIdentities(hooksPath, home string) ([]codexHookIdentity, []st
 // old positional trust before changing hooks, never authorize a shifted hook.
 func codexRemoveObsoleteRuntime(home string) ([]string, error) {
 	path := filepath.Join(home, ".codex", "hooks", "stop.sh")
+	owned, err := retiredStopHookOwned(path)
+	if err != nil || !owned {
+		return nil, err
+	}
 	removed, err := codexRemoveHookCommands(home, map[string]string{"Stop": path})
 	if err != nil {
 		return removed, err
 	}
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
-			return removed, nil
-		}
-		return removed, err
+	changed, err := removeRetiredStopHook(path)
+	if changed {
+		removed = append(removed, path)
 	}
-	return append(removed, path), nil
+	return removed, err
 }
 
 func codexRemoveHookCommands(home string, commands map[string]string) ([]string, error) {
 	hooksPath := filepath.Join(home, ".codex", "hooks.json")
 	configPath := filepath.Join(home, ".codex", "config.toml")
 	var removed []string
-	changed, err := removeHookCommands(hooksPath, commands, func(affected map[string][]hookPosition) error {
-		identities := map[string]bool{}
-		for event, positions := range affected {
-			for _, pos := range positions {
-				identity := codexHookTrustIdentity(hooksPath, event, pos.group, pos.handler)
-				identities[identity] = true
-			}
-		}
-		changed, err := removeCodexHookTrust(configPath, identities)
+	changed, err := reconcileHookCommands(hooksPath, commands, nil, func(affected map[string][]hookPosition) error {
+		changed, err := invalidateCodexHookTrust(hooksPath, affected)
 		if changed {
 			removed = append(removed, configPath)
 		}
@@ -398,6 +396,17 @@ func codexRemoveHookCommands(home string, commands map[string]string) ([]string,
 		removed = append(removed, hooksPath)
 	}
 	return removed, err
+}
+
+func invalidateCodexHookTrust(hooksPath string, affected map[string][]hookPosition) (bool, error) {
+	identities := map[string]bool{}
+	for event, positions := range affected {
+		for _, pos := range positions {
+			identity := codexHookTrustIdentity(hooksPath, event, pos.group, pos.handler)
+			identities[identity] = true
+		}
+	}
+	return removeCodexHookTrust(filepath.Join(filepath.Dir(hooksPath), "config.toml"), identities)
 }
 
 func removeCodexHookTrust(path string, identities map[string]bool) (bool, error) {

@@ -192,7 +192,9 @@ Cursor project rules are embedded from `templates/rules/cursor.mdc` only. OpenCo
 Agent adapters extract native identities from their verified carriers and pass explicit agent, project and native IDs to the canonical execution-identity constructor in internal/domain. They do not implement or override execution-key derivation. The registry controls adapter availability, not domain identity. A valid explicit agent identifier need not be registered in the receiving controller. Native and MCP integration entry points still require the appropriate registered adapter and verified carrier. NUL separators in identities are rejected to prevent ambiguous key encodings.
 
 Codex and Cursor do not need a no-op Stop hook. Setup refresh and uninstall
-remove the previously managed stop command and script while preserving other
-hooks. Codex trust is positional: removed or shifted positions must be reviewed
-again, never automatically assigned to another command. Submitting a session
-summary only persists memory; it does not close the controller-owned session.
+remove the previously managed stop command and script only when the file is
+missing or matches the retired asset's SHA-256. Custom files and symlinks are
+preserved. Active hooks are reconciled by managed command, not concatenated.
+Codex trust is positional: changed positions must be reviewed again, never
+automatically assigned to another command. Submitting a session summary only
+persists memory; it does not close the controller-owned session.

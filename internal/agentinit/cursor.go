@@ -89,10 +89,10 @@ func cursorUninstallConfig(home string) ([]string, error) {
 
 	hooksPath := filepath.Join(home, ".cursor", "hooks.json")
 	hooksDir := filepath.Join(home, ".cursor", "hooks")
-	changed, err = removeHookCommands(hooksPath, map[string]string{
+	changed, err = reconcileHookCommands(hooksPath, map[string]string{
 		"beforeSubmitPrompt": filepath.Join(hooksDir, "before-submit-prompt.sh"),
 		"preToolUse":         filepath.Join(hooksDir, "pre-tool-use.sh"),
-	}, nil)
+	}, nil, nil)
 	paths, err = appendChanged(hooksPath, changed, err)
 	removed = append(removed, paths...)
 	return removed, err
@@ -112,21 +112,34 @@ func cursorRemoveObsoleteRuntime(home string) ([]string, error) {
 	hooksDir := filepath.Join(home, ".cursor", "hooks")
 	hooksPath := filepath.Join(home, ".cursor", "hooks.json")
 	stopPath := filepath.Join(hooksDir, "stop.sh")
-	changed, err := removeHookCommands(hooksPath, map[string]string{"stop": stopPath}, nil)
-	removed, err := appendChanged(hooksPath, changed, err)
+	var removed []string
+	owned, err := retiredStopHookOwned(stopPath)
 	if err != nil {
 		return removed, err
 	}
-	for _, path := range []string{stopPath, filepath.Join(hooksDir, "session-start-protocol.md")} {
-		if err := os.Remove(path); err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
+	if owned {
+		changed, err := reconcileHookCommands(hooksPath, map[string]string{"stop": stopPath}, nil, nil)
+		paths, err := appendChanged(hooksPath, changed, err)
+		removed = append(removed, paths...)
+		if err != nil {
 			return removed, err
 		}
-		removed = append(removed, path)
+		changed, err = removeRetiredStopHook(stopPath)
+		if changed {
+			removed = append(removed, stopPath)
+		}
+		if err != nil {
+			return removed, err
+		}
 	}
-	return removed, nil
+	path := filepath.Join(hooksDir, "session-start-protocol.md")
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return removed, nil
+		}
+		return removed, err
+	}
+	return append(removed, path), nil
 }
 
 func cursorCheckRuntime(home string) Check {
@@ -174,17 +187,25 @@ func cursorCredentialHookProblem(hooksPath, command string) string {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return "parse hooks config JSON: " + err.Error()
 	}
+	count := 0
 	for _, entry := range root.Hooks["preToolUse"] {
 		if entry["command"] != command {
 			continue
 		}
+		count++
 		if entry["matcher"] != cursorCredentialTools {
 			return "preToolUse hook matcher does not select the credential tools; run mnemo setup refresh"
 		}
 		if entry["failClosed"] != true {
 			return "preToolUse hook is not failClosed; run mnemo setup refresh"
 		}
-		return ""
 	}
-	return "preToolUse credential hook missing; run mnemo setup refresh"
+	switch count {
+	case 0:
+		return "preToolUse credential hook missing; run mnemo setup refresh"
+	case 1:
+		return ""
+	default:
+		return "duplicate preToolUse credential hooks; run mnemo setup refresh"
+	}
 }

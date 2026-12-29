@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/jsonmerge"
 )
 
 func removeMCPServer(path, rootKey, serverName string) (bool, error) {
@@ -56,29 +59,60 @@ type hookPosition struct {
 	handler int
 }
 
-func removeHookCommands(path string, eventCommands map[string]string, invalidate func(map[string][]hookPosition) error) (bool, error) {
+// reconcileHookCommands is the single reconciliation path for Codex and
+// Cursor managed hooks. A nil desired configuration removes the commands.
+func reconcileHookCommands(path string, commands map[string]string, desired map[string]any, invalidate func(map[string][]hookPosition) error) (bool, error) {
 	return updateJSONFile(path, func(root map[string]any) (bool, error) {
-		hooks, ok := root["hooks"].(map[string]any)
-		if !ok {
-			return false, nil
+		hooks, _ := root["hooks"].(map[string]any)
+		if hooks == nil {
+			if _, exists := root["hooks"]; exists {
+				return false, fmt.Errorf("invalid hooks object in %s", path)
+			}
+			hooks = map[string]any{}
 		}
+		want, _ := desired["hooks"].(map[string]any)
 		changed := false
 		affected := map[string][]hookPosition{}
-		for event, command := range eventCommands {
-			items, ok := hooks[event].([]any)
-			if !ok {
+		for event, command := range commands {
+			items, _ := hooks[event].([]any)
+			if _, exists := hooks[event]; exists && items == nil {
+				return false, fmt.Errorf("invalid %s hooks in %s", event, path)
+			}
+			target, _ := want[event].([]any)
+			// Leave an already canonical single registration in its current
+			// position, including its existing trust and neighboring hooks.
+			if len(target) == 1 {
+				count, exact := 0, false
+				for _, item := range items {
+					if containsCommand(item, command) {
+						count++
+						exact = exact || reflect.DeepEqual(item, target[0])
+					}
+				}
+				if count == 1 && exact {
+					continue
+				}
+			}
+			kept, removed := withoutHookCommand(items, command)
+			if !removed && len(target) == 0 {
 				continue
 			}
-			kept, positions, removed := withoutHookCommand(items, command)
-			if !removed {
+			kept = append(kept, target...)
+			if reflect.DeepEqual(items, kept) {
 				continue
 			}
 			changed = true
-			affected[event] = positions
+			affected[event] = changedHookPositions(items, kept)
 			if len(kept) == 0 {
 				delete(hooks, event)
 			} else {
 				hooks[event] = kept
+			}
+		}
+		for key, value := range desired {
+			if key != "hooks" && !reflect.DeepEqual(root[key], value) {
+				root[key] = value
+				changed = true
 			}
 		}
 		if !changed {
@@ -86,8 +120,10 @@ func removeHookCommands(path string, eventCommands map[string]string, invalidate
 		}
 		if len(hooks) == 0 {
 			delete(root, "hooks")
+		} else {
+			root["hooks"] = hooks
 		}
-		if invalidate != nil {
+		if invalidate != nil && len(affected) > 0 {
 			if err := invalidate(affected); err != nil {
 				return false, err
 			}
@@ -97,12 +133,11 @@ func removeHookCommands(path string, eventCommands map[string]string, invalidate
 }
 
 // withoutHookCommand removes only matching commands, not their siblings or
-// matcher metadata. Positions refer to the original nested configuration.
-func withoutHookCommand(items []any, command string) ([]any, []hookPosition, bool) {
+// matcher metadata. The original items are left untouched for trust comparison.
+func withoutHookCommand(items []any, command string) ([]any, bool) {
 	kept := make([]any, 0, len(items))
-	var affected []hookPosition
 	changed := false
-	for groupIndex, item := range items {
+	for _, item := range items {
 		group, ok := item.(map[string]any)
 		if !ok {
 			kept = append(kept, item)
@@ -118,39 +153,104 @@ func withoutHookCommand(items []any, command string) ([]any, []hookPosition, boo
 			continue
 		}
 		remaining := make([]any, 0, len(handlers))
-		removed := false
-		for handlerIndex, handler := range handlers {
+		for _, handler := range handlers {
 			entry, _ := handler.(map[string]any)
-			match := entry["command"] == command
-			if match || groupIndex != len(kept) || handlerIndex != len(remaining) {
-				affected = append(affected, hookPosition{group: groupIndex, handler: handlerIndex})
-			}
-			if match {
-				removed = true
+			if entry["command"] == command {
 				changed = true
 				continue
 			}
 			remaining = append(remaining, handler)
 		}
-		if !removed {
+		if len(remaining) == len(handlers) {
 			kept = append(kept, item)
 			continue
 		}
 		if len(remaining) == 0 {
 			continue
 		}
-		group["hooks"] = remaining
-		kept = append(kept, group)
+		copied := make(map[string]any, len(group))
+		for key, value := range group {
+			copied[key] = value
+		}
+		copied["hooks"] = remaining
+		kept = append(kept, copied)
 	}
-	return kept, affected, changed
+	return kept, changed
+}
+
+// Trust belongs to the handler and its matcher metadata at an exact
+// position. Compare both old and new positions, including new positions
+// which may have stale trust left in the agent's configuration.
+func changedHookPositions(before, after []any) []hookPosition {
+	old, next := hookTrustEntries(before), hookTrustEntries(after)
+	var affected []hookPosition
+	for pos, entry := range old {
+		if replacement, ok := next[pos]; !ok || !reflect.DeepEqual(entry, replacement) {
+			affected = append(affected, pos)
+		}
+	}
+	for pos := range next {
+		if _, ok := old[pos]; !ok {
+			affected = append(affected, pos)
+		}
+	}
+	return affected
+}
+
+type hookTrustEntry struct {
+	matcher map[string]any
+	handler any
+}
+
+func hookTrustEntries(items []any) map[hookPosition]hookTrustEntry {
+	entries := map[hookPosition]hookTrustEntry{}
+	for groupIndex, item := range items {
+		group, _ := item.(map[string]any)
+		handlers, _ := group["hooks"].([]any)
+		matcher := make(map[string]any, len(group))
+		for key, value := range group {
+			if key != "hooks" {
+				matcher[key] = value
+			}
+		}
+		for handlerIndex, handler := range handlers {
+			entries[hookPosition{group: groupIndex, handler: handlerIndex}] = hookTrustEntry{matcher: matcher, handler: handler}
+		}
+	}
+	return entries
+}
+
+// managedHookCommands derives ownership from the actual generated snippets.
+// Each managed event contains a single command, flat or in a matcher group.
+func managedHookCommands(hooks map[string]any) (map[string]string, error) {
+	commands := make(map[string]string, len(hooks))
+	for event, raw := range hooks {
+		items, ok := raw.([]any)
+		if !ok || len(items) != 1 {
+			return nil, fmt.Errorf("invalid generated hook group for %s", event)
+		}
+		entry, ok := items[0].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("invalid generated hook for %s", event)
+		}
+		if handlers, nested := entry["hooks"].([]any); nested {
+			if len(handlers) != 1 {
+				return nil, fmt.Errorf("invalid generated hook handlers for %s", event)
+			}
+			entry, _ = handlers[0].(map[string]any)
+		}
+		command, _ := entry["command"].(string)
+		if command == "" {
+			return nil, fmt.Errorf("missing generated hook command for %s", event)
+		}
+		commands[event] = command
+	}
+	return commands, nil
 }
 
 func updateJSONFile(path string, mutate func(map[string]any) (bool, error)) (bool, error) {
 	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
 	var root map[string]any
@@ -172,12 +272,7 @@ func updateJSONFile(path string, mutate func(map[string]any) (bool, error)) (boo
 		}
 		return true, nil
 	}
-	out, err := json.MarshalIndent(root, "", "  ")
-	if err != nil {
-		return false, err
-	}
-	out = append(out, '\n')
-	if err := os.WriteFile(path, out, 0644); err != nil {
+	if err := jsonmerge.WriteValue(path, root); err != nil {
 		return false, err
 	}
 	return true, nil

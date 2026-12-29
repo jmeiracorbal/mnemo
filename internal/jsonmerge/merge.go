@@ -39,16 +39,9 @@ func MergeValue(filePath string, patch any) (changed bool, err error) {
 // entries are replaced instead of deep-merged. The file is written only when
 // the final result differs from its current content.
 func MergeValueReplacing(filePath string, patch any, replace ...[]string) (changed bool, err error) {
-	// If filePath is a symlink, resolve it so we write to the real file and
-	// do not replace the symlink with a regular file (e.g. dotfiles setups).
-	if fi, statErr := os.Lstat(filePath); statErr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		resolved, evalErr := filepath.EvalSymlinks(filePath)
-		if evalErr != nil {
-			return false, fmt.Errorf("resolve symlink %s: %w", filePath, evalErr)
-		}
-		filePath = resolved
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		return false, fmt.Errorf("stat %s: %w", filePath, statErr)
+	filePath, err = resolvePath(filePath)
+	if err != nil {
+		return false, err
 	}
 
 	// Read existing content.
@@ -86,13 +79,48 @@ func MergeValueReplacing(filePath string, patch any, replace ...[]string) (chang
 		}
 	}
 
+	if err := writeAtomically(filePath, mergedBytes); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// WriteValue replaces the complete JSON value atomically, without merging
+// arrays or retaining keys which the caller has explicitly removed.
+func WriteValue(filePath string, value any) error {
+	path, err := resolvePath(filePath)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal result: %w", err)
+	}
+	return writeAtomically(path, append(data, '\n'))
+}
+
+func resolvePath(filePath string) (string, error) {
+	// Preserve dotfile symlinks; replace their target, not the symlink.
+	if fi, err := os.Lstat(filePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(filePath)
+		if err != nil {
+			return "", fmt.Errorf("resolve symlink %s: %w", filePath, err)
+		}
+		return resolved, nil
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("stat %s: %w", filePath, err)
+	}
+	return filePath, nil
+}
+
+func writeAtomically(filePath string, data []byte) (err error) {
 	// Write atomically: temp file in the same directory, then rename.
 	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
-		return false, fmt.Errorf("mkdir: %w", err)
+		return fmt.Errorf("mkdir: %w", err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(filePath), ".mnemo-jsonmerge-*")
 	if err != nil {
-		return false, fmt.Errorf("tempfile: %w", err)
+		return fmt.Errorf("tempfile: %w", err)
 	}
 	tmpName := tmp.Name()
 	defer func() {
@@ -103,17 +131,17 @@ func MergeValueReplacing(filePath string, patch any, replace ...[]string) (chang
 			}
 		}
 	}()
-	if _, err = tmp.Write(mergedBytes); err != nil {
+	if _, err = tmp.Write(data); err != nil {
 		tmp.Close()
-		return false, fmt.Errorf("write temp: %w", err)
+		return fmt.Errorf("write temp: %w", err)
 	}
 	if err = tmp.Close(); err != nil {
-		return false, fmt.Errorf("close temp: %w", err)
+		return fmt.Errorf("close temp: %w", err)
 	}
 	if err = os.Rename(tmpName, filePath); err != nil {
-		return false, fmt.Errorf("rename: %w", err)
+		return fmt.Errorf("rename: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
 // deletePath removes keys from target and prunes objects it leaves empty.
