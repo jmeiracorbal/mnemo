@@ -121,8 +121,9 @@ def verify(binary, root, provider):
            "OPENCODE_PASSWORD": password, "OPENCODE_DISABLE_MODELS_FETCH": "true",
            "OPENCODE_DISABLE_CLAUDE_CODE": "true", "OPENCODE_DISABLE_PROJECT_CONFIG": "true"}
     Path(env["HOME"]).mkdir()
-    version = subprocess.check_output([binary, "--version"], env=env, text=True, timeout=30).strip()
-    require(version == VERSION, f"unexpected OpenCode version: {version}")
+    version_output = subprocess.check_output([binary, "--version"], env=env, text=True, timeout=30).strip()
+    require(version_output == f"opencode v{VERSION}", f"unexpected OpenCode version: {version_output}")
+    version = VERSION
     auth = base64.b64encode(f"opencode:{password}".encode()).decode()
 
     def api(path, payload=None, *, post=False, timeout=90):
