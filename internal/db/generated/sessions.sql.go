@@ -31,12 +31,20 @@ const closeMCPInstanceSessions = `-- name: CloseMCPInstanceSessions :exec
 UPDATE sessions
 SET ended_at = datetime('now')
 WHERE mcp_instance_id = ?1
+  AND (mcp_pid = ?2 OR ?2 IS NULL)
+  AND (id = ?3 OR ?3 IS NULL)
   AND ended_at IS NULL
   AND is_deleted = 0
 `
 
-func (q *Queries) CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, closeMCPInstanceSessions, mcpInstanceID)
+type CloseMCPInstanceSessionsParams struct {
+	McpInstanceID     sql.NullString `json:"mcp_instance_id"`
+	ExpectedPid       sql.NullInt64  `json:"expected_pid"`
+	ExpectedSessionID sql.NullString `json:"expected_session_id"`
+}
+
+func (q *Queries) CloseMCPInstanceSessions(ctx context.Context, arg CloseMCPInstanceSessionsParams) error {
+	_, err := q.db.ExecContext(ctx, closeMCPInstanceSessions, arg.McpInstanceID, arg.ExpectedPid, arg.ExpectedSessionID)
 	return err
 }
 
@@ -258,16 +266,18 @@ func (q *Queries) InsertSessionTag(ctx context.Context, arg InsertSessionTagPara
 }
 
 const listOpenMCPInstanceSessions = `-- name: ListOpenMCPInstanceSessions :many
-SELECT DISTINCT mcp_instance_id, mcp_pid FROM sessions
+SELECT mcp_instance_id, mcp_pid, id FROM sessions
 WHERE mcp_instance_id IS NOT NULL
   AND mcp_pid IS NOT NULL
   AND ended_at IS NULL
   AND is_deleted = 0
+ORDER BY mcp_instance_id, mcp_pid, id
 `
 
 type ListOpenMCPInstanceSessionsRow struct {
 	McpInstanceID sql.NullString `json:"mcp_instance_id"`
 	McpPid        sql.NullInt64  `json:"mcp_pid"`
+	ID            string         `json:"id"`
 }
 
 func (q *Queries) ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMCPInstanceSessionsRow, error) {
@@ -279,7 +289,7 @@ func (q *Queries) ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMC
 	items := []ListOpenMCPInstanceSessionsRow{}
 	for rows.Next() {
 		var i ListOpenMCPInstanceSessionsRow
-		if err := rows.Scan(&i.McpInstanceID, &i.McpPid); err != nil {
+		if err := rows.Scan(&i.McpInstanceID, &i.McpPid, &i.ID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

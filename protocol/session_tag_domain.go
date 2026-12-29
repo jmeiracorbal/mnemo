@@ -1,6 +1,10 @@
 package protocol
 
-import "time"
+import (
+	"encoding/hex"
+	"strings"
+	"time"
+)
 
 // Typed session and tag contracts are independent of transport and SQLite.
 
@@ -21,7 +25,49 @@ type SessionResolveOutput struct {
 }
 
 type SessionCloseInput struct {
-	InstanceID string `json:"instance_id"`
+	InstanceID     string   `json:"instance_id"`
+	ExpectedPID    *int     `json:"expected_pid,omitempty"`
+	ObservedTokens []string `json:"observed_tokens,omitempty"`
+}
+
+// Validate requires an explicit owner. Guarded closure also requires the
+// observed positive PID and opaque session tokens returned by the inventory.
+func (input SessionCloseInput) Validate() error {
+	if strings.TrimSpace(input.InstanceID) == "" {
+		return &Error{Code: CodeInvalidRequest, Message: "instance_id is required"}
+	}
+	if input.ExpectedPID == nil && len(input.ObservedTokens) == 0 {
+		return nil
+	}
+	if input.ExpectedPID == nil || *input.ExpectedPID <= 0 || len(input.ObservedTokens) == 0 {
+		return &Error{Code: CodeInvalidRequest, Message: "guarded closure requires expected_pid and observed_tokens"}
+	}
+	seen := make(map[string]bool, len(input.ObservedTokens))
+	for _, token := range input.ObservedTokens {
+		decoded, err := hex.DecodeString(token)
+		if err != nil || len(decoded) != 32 || token != hex.EncodeToString(decoded) || seen[token] {
+			return &Error{Code: CodeInvalidRequest, Message: "invalid or duplicated observed session token"}
+		}
+		seen[token] = true
+	}
+	return nil
+}
+
+// MCPInstance identifies an open transport and its recorded process ID.
+// A non-positive PID is not evidence that a process has exited.
+// CloseRequestID identifies the observed open session set for a guarded
+// session.close request; it is stable across repeated reads and restarts.
+// ObservedTokens are opaque ownership tokens, not database or session IDs.
+// The detector forwards them unchanged; only the controller interprets them.
+type MCPInstance struct {
+	InstanceID     string   `json:"instance_id"`
+	PID            int      `json:"pid"`
+	CloseRequestID string   `json:"close_request_id"`
+	ObservedTokens []string `json:"observed_tokens"`
+}
+
+type MCPInstancesListOutput struct {
+	Instances []MCPInstance `json:"instances"`
 }
 
 type SessionIDInput struct {

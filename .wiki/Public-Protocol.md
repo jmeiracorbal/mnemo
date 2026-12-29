@@ -16,7 +16,7 @@ The operation catalog classifies each operation as query, command or event. The 
 |---|---|
 | Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
 | Context | context.build |
-| Sessions and prompts | session.resolve, session.close, prompt.create |
+| Sessions and prompts | session.resolve, session.close, session.mcp_instances.list, prompt.create |
 | Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
@@ -55,3 +55,7 @@ An authorized `project.merge` or `project.identity.migrate` persists the source-
 ### Retired session binding operation
 
 `session.resolve` is the only public session resolution operation. The unused `session.bind_execution` operation has been removed from the catalog and Go client. Callers must provide native and/or MCP transport identity, not choose a stored session for rebinding. Previously committed request results replay unchanged with the same request ID and payload bytes. An unprocessed request for a retired operation receives a recorded permanent rejection; no obsolete execution path is retained.
+
+### Open MCP instances
+
+`session.mcp_instances.list` is a read-only installation-wide query without input payload. It returns `{"instances":[{"instance_id":"...","pid":123,"close_request_id":"...","observed_tokens":["..."]}]}`: distinct recorded instance/PID pairs associated with open, non-deleted transport-owned sessions and a recorded PID. A transport may own sessions in several projects. Native-only and closed sessions are excluded. The query reports recorded ownership, not process liveness. Each close_request_id is an opaque stable identity of the observed open session set for that instance and PID. Repeated reads and controller restarts preserve it while the set is unchanged. Orphan detection ignores non-positive PIDs. An exited process is reported with the supplied close_request_id and session.close input containing instance_id, expected_pid and observed_tokens. Tokens bind individual observed sessions to the recorded owner without exposing session IDs. The transaction verifies the request identity and closes only observed sessions still matching that instance and PID. Sessions added after observation or already closed are unaffected; later observations can close any remaining orphaned sessions. A normal transport close supplies instance_id without expected_pid or observed_tokens and closes all sessions of that instance. Later session sets receive distinct request identities; previously confirmed outcomes replay without new mutations.

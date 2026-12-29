@@ -188,6 +188,16 @@ func (s *readStore) executeQuery(ctx context.Context, request protocol.Request) 
 		checked, err := s.checkExecutionBindings(ctx)
 		if err != nil { return nil, err }
 		result = checked
+	case protocol.OperationSessionMCPInstancesList:
+		if len(request.Payload) != 0 {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session.mcp_instances.list takes no payload"}
+			break
+		}
+		instances, err := s.listOpenMCPInstances(ctx)
+		if err != nil {
+			return nil, err
+		}
+		result = protocol.MCPInstancesListOutput{Instances: instances}
 	case protocol.OperationSessionExists, protocol.OperationSessionObservationCount, protocol.OperationSessionProjectObservationCount:
 		var input protocol.SessionIDInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil || input.SessionID == "" {
@@ -489,11 +499,7 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid session.close input"}
 			break
 		}
-		if input.InstanceID == "" {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "instance_id is required"}
-			break
-		}
-		if err := s.CloseMCPInstanceSessions(ctx, input.InstanceID); err != nil { return nil, err }
+		if err := s.closeMCPInstanceSessions(ctx, request.RequestID, input); err != nil { return nil, err }
 		result = struct{}{}
 	case protocol.OperationExecutionBindingsRepair:
 		var input *protocol.ExecutionBindingsRepairInput

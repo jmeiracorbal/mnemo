@@ -14,7 +14,7 @@ type Querier interface {
 	BindExecutionSessionKey(ctx context.Context, arg BindExecutionSessionKeyParams) error
 	ClaimDeliveryFailure(ctx context.Context, arg ClaimDeliveryFailureParams) (int64, error)
 	ClaimProcessedMCPCommand(ctx context.Context, arg ClaimProcessedMCPCommandParams) (int64, error)
-	CloseMCPInstanceSessions(ctx context.Context, mcpInstanceID sql.NullString) error
+	CloseMCPInstanceSessions(ctx context.Context, arg CloseMCPInstanceSessionsParams) error
 	CompleteDeliveryFailure(ctx context.Context, arg CompleteDeliveryFailureParams) (int64, error)
 	CompleteProcessedMCPCommand(ctx context.Context, arg CompleteProcessedMCPCommandParams) (int64, error)
 	CopyObservationTag(ctx context.Context, arg CopyObservationTagParams) (int64, error)
