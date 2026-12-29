@@ -77,6 +77,18 @@ jobs:
           trap 'rm -rf "$state_dir"' EXIT
           MNEMO_TEST_STATE_DIR="$state_dir" PATH="$PWD/tests/fixtures/agent-integrations:$PATH" bun test tests/agent_integrations.test.ts
 
+      - name: Capture OpenCode MCP carrier (v2.6.7)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          set -eu
+          probe_dir=$(mktemp -d "$RUNNER_TEMP/mnemo-opencode.XXXXXX")
+          trap 'rm -rf "$probe_dir"' EXIT
+          curl --fail --location --retry 2 --output "$probe_dir/opencode.tar.gz" https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-linux-x64.tar.gz
+          echo "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217  $probe_dir/opencode.tar.gz" | sha256sum --check
+          tar -xzf "$probe_dir/opencode.tar.gz" -C "$probe_dir"
+          go test -tags opencode_carrier -v -timeout 5m ./tests/opencode -run '^TestOpenCodeCarrier$' -count=1 -args -opencode-bin "$probe_dir/opencode"
+
       - name: Test
         run: go test ./...
 
