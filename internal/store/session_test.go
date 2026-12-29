@@ -1,7 +1,11 @@
 package store
 
-import "context"
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
+)
 
 func TestStatsProjectsOrderedByMostRecentObservation(t *testing.T) {
 	s := newTestStore(t)
@@ -193,7 +197,7 @@ func TestResolveMCPInstanceSessionOwnsSessionLifecycle(t *testing.T) {
 		t.Fatal("different MCP instances must not share a session")
 	}
 
-	if err := s.CloseMCPInstanceSessions(context.Background(), "instance-a"); err != nil {
+	if err := s.closeMCPInstanceSessions(context.Background(), "close-instance-a", protocol.SessionCloseInput{InstanceID: "instance-a"}); err != nil {
 		t.Fatalf("close instance sessions: %v", err)
 	}
 	closed, err := s.GetSession(context.Background(), first)

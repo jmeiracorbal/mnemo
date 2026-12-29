@@ -187,7 +187,18 @@ func (c *Client) ResolveSession(ctx context.Context, requestID string, input pro
 }
 
 func (c *Client) CloseSession(ctx context.Context, requestID string, input protocol.SessionCloseInput) error {
+	if err := input.Validate(); err != nil { return err }
 	return c.invoke(ctx, protocol.OperationSessionClose, requestID, input, nil)
+}
+
+// ListOpenMCPInstances reads installation-wide open transport ownership
+// through the controller, without exposing database rows to the caller.
+func (c *Client) ListOpenMCPInstances(ctx context.Context) ([]protocol.MCPInstance, error) {
+	var output protocol.MCPInstancesListOutput
+	if err := c.invoke(ctx, protocol.OperationSessionMCPInstancesList, "", nil, &output); err != nil {
+		return nil, err
+	}
+	return output.Instances, nil
 }
 
 func (c *Client) SessionExists(ctx context.Context, sessionID string) (bool, error) {

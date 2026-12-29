@@ -83,12 +83,15 @@ VALUES (sqlc.arg('id'), sqlc.arg('project'), sqlc.arg('directory'), sqlc.narg('m
 UPDATE sessions
 SET ended_at = datetime('now')
 WHERE mcp_instance_id = sqlc.arg('mcp_instance_id')
+  AND (mcp_pid = sqlc.narg('expected_pid') OR sqlc.narg('expected_pid') IS NULL)
+  AND (id = sqlc.narg('expected_session_id') OR sqlc.narg('expected_session_id') IS NULL)
   AND ended_at IS NULL
   AND is_deleted = 0;
 
 -- name: ListOpenMCPInstanceSessions :many
-SELECT DISTINCT mcp_instance_id, mcp_pid FROM sessions
+SELECT mcp_instance_id, mcp_pid, id FROM sessions
 WHERE mcp_instance_id IS NOT NULL
   AND mcp_pid IS NOT NULL
   AND ended_at IS NULL
-  AND is_deleted = 0;
+  AND is_deleted = 0
+ORDER BY mcp_instance_id, mcp_pid, id;

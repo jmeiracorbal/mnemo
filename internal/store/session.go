@@ -15,7 +15,7 @@ import (
 // ResolveMCPInstanceSession returns this MCP instance's open session for a
 // project, creating it on the first write. The opaque instance ID is generated
 // by the MCP server at startup; mcpPID is never used for identity or lookup,
-// only by CloseOrphanedMCPSessions to detect a server that already exited.
+// only by the controller's session lifecycle contract for orphan detection.
 func (s *Store) ResolveMCPInstanceSession(ctx context.Context, project, directory, instanceID string, mcpPID int) (string, error) {
 	if strings.TrimSpace(project) == "" {
 		return "", fmt.Errorf("project id must not be empty")
@@ -130,38 +130,57 @@ func (s *Store) resolveMCPExecutionSession(ctx context.Context, identity domain.
 	return sessionID, err
 }
 
-// CloseMCPInstanceSessions closes every still-open session owned by an MCP
-// instance when its stdio connection terminates.
-func (s *Store) CloseMCPInstanceSessions(ctx context.Context, instanceID string) error {
-	if strings.TrimSpace(instanceID) == "" {
-		return fmt.Errorf("MCP instance id must not be empty")
+// closeMCPInstanceSessions is the single transport-owned session closure.
+// Guarded closure affects only observed sessions still owned by the instance
+// and PID. Normal transport closure affects all open sessions of the instance.
+func (s *Store) closeMCPInstanceSessions(ctx context.Context, requestID string, input protocol.SessionCloseInput) error {
+	if err := input.Validate(); err != nil {
+		return err
+	}
+	params := dbgen.CloseMCPInstanceSessionsParams{
+		McpInstanceID: sql.NullString{String: input.InstanceID, Valid: true},
+	}
+	if input.ExpectedPID != nil {
+		expectedID, err := domain.OrphanCloseRequestID(input.InstanceID, int64(*input.ExpectedPID), input.ObservedTokens)
+		if err != nil {
+			return err
+		}
+		if requestID != expectedID {
+			return &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "request_id does not match observed MCP sessions"}
+		}
+		params.ExpectedPid = sql.NullInt64{Int64: int64(*input.ExpectedPID), Valid: true}
 	}
 	return s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
-		return tx.writeQueries().CloseMCPInstanceSessions(ctx, sql.NullString{String: instanceID, Valid: true})
+		q := tx.writeQueries()
+		if input.ExpectedPID == nil {
+			return q.CloseMCPInstanceSessions(ctx, params)
+		}
+		rows, err := tx.queries().ListOpenMCPInstanceSessions(ctx)
+		if err != nil {
+			return err
+		}
+		observed := make(map[string]bool, len(input.ObservedTokens))
+		for _, token := range input.ObservedTokens {
+			observed[token] = true
+		}
+		for _, row := range rows {
+			if row.McpInstanceID.String != input.InstanceID || row.McpPid.Int64 != int64(*input.ExpectedPID) {
+				continue
+			}
+			token, err := domain.OrphanSessionToken(row.McpInstanceID.String, row.McpPid.Int64, row.ID)
+			if err != nil {
+				return err
+			}
+			if !observed[token] {
+				continue
+			}
+			params.ExpectedSessionID = sql.NullString{String: row.ID, Valid: true}
+			if err := q.CloseMCPInstanceSessions(ctx, params); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
-}
-
-// CloseOrphanedMCPSessions closes open sessions whose MCP server process no
-// longer exists. A server normally closes its sessions when its stdio
-// connection ends; this covers servers that were killed or exited while the
-// controller was unavailable. A live PID, even if reused by another process,
-// keeps the session open. It returns the number of MCP instances closed.
-func (s *Store) CloseOrphanedMCPSessions(ctx context.Context, alive func(pid int) bool) (int, error) {
-	rows, err := s.q.ListOpenMCPInstanceSessions(ctx)
-	if err != nil {
-		return 0, err
-	}
-	closed := 0
-	for _, row := range rows {
-		if alive(int(row.McpPid.Int64)) {
-			continue
-		}
-		if err := s.CloseMCPInstanceSessions(ctx, row.McpInstanceID.String); err != nil {
-			return closed, err
-		}
-		closed++
-	}
-	return closed, nil
 }
 
 func (s *Store) EndSession(ctx context.Context, id string, summary string) error {
@@ -179,6 +198,43 @@ func (s *Store) EndSession(ctx context.Context, id string, summary string) error
 		}
 		return nil
 	})
+}
+
+// listOpenMCPInstances projects existing transport ownership into the public
+// read contract. The caller evaluates process liveness outside persistence.
+func (s *readStore) listOpenMCPInstances(ctx context.Context) ([]protocol.MCPInstance, error) {
+	rows, err := s.q.ListOpenMCPInstanceSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instances := make([]protocol.MCPInstance, 0)
+	// SQL orders ownership pairs and session IDs, keeping the token sequence
+	// and durable request identity stable across repeated observations.
+	for i := 0; i < len(rows); {
+		row := rows[i]
+		var tokens []string
+		j := i
+		for j < len(rows) && rows[j].McpInstanceID == row.McpInstanceID && rows[j].McpPid == row.McpPid {
+			token, err := domain.OrphanSessionToken(rows[j].McpInstanceID.String, rows[j].McpPid.Int64, rows[j].ID)
+			if err != nil {
+				return nil, err
+			}
+			tokens = append(tokens, token)
+			j++
+		}
+		requestID, err := domain.OrphanCloseRequestID(row.McpInstanceID.String, row.McpPid.Int64, tokens)
+		if err != nil {
+			return nil, err
+		}
+		instances = append(instances, protocol.MCPInstance{
+			InstanceID:     row.McpInstanceID.String,
+			PID:            int(row.McpPid.Int64),
+			CloseRequestID: requestID,
+			ObservedTokens: tokens,
+		})
+		i = j
+	}
+	return instances, nil
 }
 
 func (s *readStore) GetSession(ctx context.Context, id string) (*Session, error) {

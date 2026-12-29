@@ -10,14 +10,17 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jmeiracorbal/mnemo/v2/client"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
-	"github.com/jmeiracorbal/mnemo/v2/internal/sessionreaper"
 	"github.com/jmeiracorbal/mnemo/v2/internal/procstate"
+	"github.com/jmeiracorbal/mnemo/v2/internal/sessionreaper"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 )
 
 const configurationPollInterval = 500 * time.Millisecond
 const controllerLifecycleTimeout = 60 * time.Second
+
+var _ sessionreaper.SessionLifecycle = (*client.Client)(nil)
 
 // runController owns every generation of the installation controller. Native
 // managers own the process; a configuration restart closes and reconstructs
@@ -53,20 +56,11 @@ func runControllerGeneration(parent context.Context, storeConfig store.Config, c
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
 	go func() { done <- controller.Run(ctx) }()
-	reaped := make(chan struct{})
-	go func() {
-		defer close(reaped)
-		sessionreaper.Reaper{
-			Store: memory,
-			Alive: func(pid int) bool { return events.UpgradeMaintenance(cfg) || procstate.Alive(pid) },
-			Interval: orphanedSessionSweepInterval,
-			Log: os.Stderr,
-		}.Run(ctx)
-	}()
+	var reaped chan struct{}
 	defer func() {
 		cancel()
+		if reaped != nil { <-reaped }
 		if done != nil { result = errors.Join(result, <-done) }
-		<-reaped
 		controller.Close()
 		result = errors.Join(result, memory.Close())
 		state := controller.State()
@@ -87,6 +81,19 @@ func runControllerGeneration(parent context.Context, storeConfig store.Config, c
 	case <-parent.Done():
 		return next, false, nil
 	}
+
+	api, err := client.New(storeConfig.DataDir)
+	if err != nil { return next, false, err }
+	reaped = make(chan struct{})
+	go func() {
+		defer close(reaped)
+		sessionreaper.Reaper{
+			Lifecycle: api,
+			Alive: procstate.Alive,
+			Interval: orphanedSessionSweepInterval,
+			Log: os.Stderr,
+		}.Run(ctx)
+	}()
 
 	ticker := time.NewTicker(configurationPollInterval)
 	defer ticker.Stop()

@@ -63,6 +63,7 @@ type readQueries interface {
 	ListObservationIDsByTopic(ctx context.Context, arg dbgen.ListObservationIDsByTopicParams) ([]int64, error)
 	ListObservationPage(ctx context.Context, arg dbgen.ListObservationPageParams) (string, error)
 	ListObservationProjects(ctx context.Context) ([]string, error)
+	ListOpenMCPInstanceSessions(ctx context.Context) ([]dbgen.ListOpenMCPInstanceSessionsRow, error)
 	ListObservationTags(ctx context.Context, observationID int64) ([]string, error)
 	ListOrphanObservationIDs(ctx context.Context, sessionID string) ([]int64, error)
 	ListOrphanPromptIDs(ctx context.Context, sessionID string) ([]int64, error)

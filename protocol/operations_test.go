@@ -2,13 +2,14 @@ package protocol
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
 func TestPublicOperationCatalogIsUniqueAndClosed(t *testing.T) {
 	specs := Operations()
-	if len(specs) != 42 {
-		t.Fatalf("catalog operations = %d, want 42", len(specs))
+	if len(specs) != 43 {
+		t.Fatalf("catalog operations = %d, want 43", len(specs))
 	}
 	seen := map[Operation]bool{}
 	for _, spec := range specs {
@@ -61,5 +62,39 @@ func TestPublicOperationMutationIdentity(t *testing.T) {
 		if err := req.Validate(); err != nil {
 			t.Fatalf("valid catalog request %s rejected: %v", spec.Name, err)
 		}
+	}
+}
+
+func TestSessionCloseInputRequiresCompleteObservedOwnership(t *testing.T) {
+	pid, invalidPID := 42, 0
+	token := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name string
+		input SessionCloseInput
+		valid bool
+	}{
+		{"ordinary", SessionCloseInput{InstanceID: "instance"}, true},
+		{"guarded", SessionCloseInput{InstanceID: "instance", ExpectedPID: &pid, ObservedTokens: []string{token}}, true},
+		{"missing instance", SessionCloseInput{}, false},
+		{"missing tokens", SessionCloseInput{InstanceID: "instance", ExpectedPID: &pid}, false},
+		{"missing PID", SessionCloseInput{InstanceID: "instance", ObservedTokens: []string{token}}, false},
+		{"unknown PID", SessionCloseInput{InstanceID: "instance", ExpectedPID: &invalidPID, ObservedTokens: []string{token}}, false},
+		{"invalid token", SessionCloseInput{InstanceID: "instance", ExpectedPID: &pid, ObservedTokens: []string{"bad"}}, false},
+		{"duplicate token", SessionCloseInput{InstanceID: "instance", ExpectedPID: &pid, ObservedTokens: []string{token, token}}, false},
+		{"noncanonical token", SessionCloseInput{InstanceID: "instance", ExpectedPID: &pid, ObservedTokens: []string{strings.ToUpper(token)}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.input.Validate()
+			if tc.valid {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var coded *Error
+			if !errors.As(err, &coded) || coded.Code != CodeInvalidRequest {
+				t.Fatalf("incomplete closure accepted: %v", err)
+			}
+		})
 	}
 }

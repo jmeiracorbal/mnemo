@@ -35,6 +35,7 @@ const (
 	OperationContextBuild Operation = "context.build"
 	OperationSessionResolve Operation = "session.resolve"
 	OperationSessionClose Operation = "session.close"
+	OperationSessionMCPInstancesList Operation = "session.mcp_instances.list"
 	OperationDeliveryFailuresCheck Operation = "delivery.failures.check"
 	OperationExecutionBindingsCheck Operation = "execution.bindings.check"
 	OperationExecutionBindingsRepair Operation = "execution.bindings.repair"
@@ -80,6 +81,7 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationContextBuild, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationSessionResolve, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionClose, Kind: KindCommand, RequiresPayload: true},
+	{Name: OperationSessionMCPInstancesList, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationDeliveryFailuresCheck, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationExecutionBindingsCheck, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationExecutionBindingsRepair, Kind: KindCommand, RequiresPayload: true},

@@ -30,7 +30,8 @@ func TestComponentDependencies(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-json=ImportPath,Standard,Imports,Deps",
 		"./internal/domain/...", "./protocol/...", "./internal/store/...",
-		"./client/...", "./internal/events/...", "./internal/adapters/...")
+		"./client/...", "./internal/events/...", "./internal/adapters/...",
+		"./internal/sessionreaper/...")
 	output, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -58,7 +59,7 @@ func TestComponentDependencies(t *testing.T) {
 	internal := func(path string) string { return modulePath + "/internal/" + path }
 	persistence := []string{internal("store"), internal("db"), modulePath + "/database", "modernc.org/sqlite"}
 	transport := []string{"github.com/jmeiracorbal/go-events", "github.com/nats-io/nats.go", "github.com/nats-io/nats-server", "github.com/mark3labs/mcp-go"}
-	integrations := []string{internal("adapters"), internal("agentinit"), internal("doctor")}
+	integrations := []string{internal("adapters"), internal("agentinit"), internal("doctor"), internal("sessionreaper")}
 
 	reject := func(t *testing.T, imports []string, forbidden ...string) {
 		t.Helper()
@@ -89,7 +90,7 @@ func TestComponentDependencies(t *testing.T) {
 		internal("domain"), modulePath + "/protocol", internal("store"),
 		modulePath + "/client", internal("events"), internal("adapters/agents"),
 		internal("adapters/mcp"), internal("adapters/native"), internal("adapters/toolargs"),
-		internal("adapters/mapping"),
+		internal("adapters/mapping"), internal("sessionreaper"),
 	} {
 		if _, ok := packages[root]; !ok {
 			t.Fatalf("missing architecture boundary: %s", root)
@@ -123,7 +124,7 @@ func TestComponentDependencies(t *testing.T) {
 			t.Run(path, func(t *testing.T) {
 				reject(t, p.Deps, integrations...)
 				reject(t, p.Deps, transport...)
-				reject(t, p.Deps, internal("events"), modulePath+"/client")
+				reject(t, p.Deps, internal("events"), modulePath+"/client", internal("procstate"))
 			})
 		case within(path, internal("events")), within(path, modulePath+"/client"):
 			t.Run(path, func(t *testing.T) {
@@ -138,12 +139,34 @@ func TestComponentDependencies(t *testing.T) {
 					reject(t, p.Imports, transport...)
 				}
 			})
+		case within(path, internal("sessionreaper")):
+			t.Run(path, func(t *testing.T) {
+				// The detector consumes contracts only. The composition root
+				// injects the client and process-liveness implementation.
+				rejectSQLAccess(t, p)
+				for _, dependency := range p.Imports {
+					if !packages[dependency].Standard &&
+						!within(dependency, modulePath+"/protocol") &&
+						!within(dependency, internal("sessionreaper")) {
+						t.Errorf("session reaper directly imports non-contract package: %s", dependency)
+					}
+				}
+				for _, dependency := range p.Deps {
+					if !packages[dependency].Standard &&
+						!within(dependency, modulePath+"/protocol") &&
+						!within(dependency, internal("domain")) &&
+						!within(dependency, internal("sessionreaper")) &&
+						!within(dependency, "github.com/google/uuid") {
+						t.Errorf("session reaper depends on non-contract package: %s", dependency)
+					}
+				}
+			})
 		case within(path, internal("adapters")):
 			t.Run(path, func(t *testing.T) {
 				// Input adapters can invoke the public client and existing
 				// doctor diagnostics, but never implement storage or broker
 				// operations themselves.
-				reject(t, p.Deps, internal("store"))
+				reject(t, p.Deps, internal("store"), internal("sessionreaper"))
 				reject(t, p.Imports, persistence...)
 				reject(t, p.Imports, "database/sql")
 				reject(t, p.Imports, internal("events"), "github.com/jmeiracorbal/go-events", "github.com/nats-io/nats.go", "github.com/nats-io/nats-server")
