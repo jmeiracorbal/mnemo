@@ -108,6 +108,19 @@ func TestDurableBrokerRejectsMalformedAndRecoversOutOfOrderFacts(t *testing.T) {
 			acked("MNEMO_EVENTS", "mnemo-controller", badSequence)
 	})
 
+	// Broker correlation and native identity consistency are independent
+	// checks. Both must commit a permanent disposition before ACK.
+	badNativeBody := []byte(`{"id":"wrong-native-key","type":"execution.started","project":"project","agent":"external-agent","native_id":"native","execution_key":"wrong-key","payload":{"directory":"/workspace"},"occurred_at":"2026-12-26T00:00:00Z"}`)
+	badNative, badNativeSequence := publish("mnemo.events.project", "wrong-native-key", badNativeBody)
+	wrongSubjectBody := []byte(`{"id":"wrong-subject","type":"execution.started","project":"project","execution_key":"execution","payload":{"directory":"/workspace"},"occurred_at":"2026-12-26T00:00:00Z"}`)
+	wrongSubject, wrongSubjectSequence := publish("mnemo.events.other", "wrong-subject", wrongSubjectBody)
+	wait(func() bool {
+		return recorded(protocol.DeliveryEvent, badNative, protocol.DeliveryPermanent, protocol.ReasonIdentityMismatch) &&
+			recorded(protocol.DeliveryEvent, wrongSubject, protocol.DeliveryPermanent, protocol.ReasonIdentityMismatch) &&
+			acked("MNEMO_EVENTS", "mnemo-controller", badNativeSequence) &&
+			acked("MNEMO_EVENTS", "mnemo-controller", wrongSubjectSequence)
+	})
+
 	body := []byte(`{"id":"before-start","type":"workspace.file_changed","project":"project","execution_key":"execution","payload":{"path":"file.go","action":"modified","detail":"\u003cprivate\u003eBROKER_SECRET\u003c/private\u003e"},"occurred_at":"2026-12-26T00:00:00Z"}`)
 	pending, pendingSequence := publish("mnemo.events.project", "before-start", body)
 	wait(func() bool {

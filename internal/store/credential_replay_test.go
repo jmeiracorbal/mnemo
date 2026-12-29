@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -28,7 +27,7 @@ func TestReplayedWriteDoesNotDuplicateMemory(t *testing.T) {
 	resolve := func(key, instance string) (string, error) {
 		return api.ResolveSession(ctx, key, protocol.SessionResolveInput{
 			ProjectID: project, Directory: directory, InstanceID: instance, PID: os.Getpid(),
-			AgentID: string(agents.AgentCursor), NativeID: nativeID,
+			AgentID: "cursor", NativeID: nativeID,
 		})
 	}
 	write := func(sessionID string) (protocol.ResourceRef, error) {

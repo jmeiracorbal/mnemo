@@ -4,6 +4,7 @@ package mnemo_pi
 import (
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/mapping"
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func init() {
@@ -13,9 +14,9 @@ func init() {
 	mapping.Register(mapping.AgentEventMap{
 		Agent: agents.AgentPi,
 		Events: []mapping.EventMapping{
-			{NativeType: "session_start", MnemoType: "execution.started", PayloadContext: "directory"},
-			{NativeType: "session_shutdown", MnemoType: "execution.closed"},
-			{NativeType: "session_compact", MnemoType: "session.compacted"},
+			{NativeType: "session_start", MnemoType: protocol.EventExecutionStarted, PayloadContext: "directory"},
+			{NativeType: "session_shutdown", MnemoType: protocol.EventExecutionClosed},
+			{NativeType: "session_compact", MnemoType: protocol.EventSessionCompacted},
 		},
 	})
 }

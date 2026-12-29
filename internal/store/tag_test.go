@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 )
 
 func TestAddObservationWithTags(t *testing.T) {
@@ -186,80 +188,6 @@ func TestUpdateObservationOmittedTagsPreserved(t *testing.T) {
 	}
 }
 
-func TestSuggestTags(t *testing.T) {
-	cases := []struct {
-		typ     string
-		title   string
-		content string
-		wantTag string
-	}{
-		{"bugfix", "fix auth crash", "nil pointer in auth handler", "bug"},
-		{"architecture", "database design", "chose sqlite over postgres", "architecture"},
-		{"decision", "api versioning", "decided to use semver for api", "decision"},
-		{"config", "ci pipeline", "set up github actions for ci", "config"},
-	}
-
-	for _, tc := range cases {
-		tags := SuggestTags(tc.typ, tc.title, tc.content)
-		if len(tags) == 0 {
-			t.Errorf("SuggestTags(%q, %q, ...) returned no tags", tc.typ, tc.title)
-			continue
-		}
-		found := false
-		for _, tag := range tags {
-			if tag == tc.wantTag {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("SuggestTags(%q, %q, ...) = %v, want tag %q", tc.typ, tc.title, tags, tc.wantTag)
-		}
-	}
-}
-
-func TestSuggestTagsNoBlockedTags(t *testing.T) {
-	// Generic fallback ("topic") must not appear in suggestions.
-	tags := SuggestTags("", "some observation", "general content without matching keywords")
-	for _, tag := range tags {
-		if isBlockedTag(tag) {
-			t.Errorf("SuggestTags returned blocked tag %q: %v", tag, tags)
-		}
-	}
-}
-
-func TestNormalizeTag(t *testing.T) {
-	cases := []struct {
-		input string
-		want  string
-	}{
-		{"auth", "auth"},
-		{"  Auth  ", "auth"},
-		{"BACKEND", "backend"},
-		{"some thing", "some-thing"},
-		{"foo--bar", "foo-bar"},
-		{"", ""},
-		{"   ", ""},
-		{"-leading", "leading"},
-		{"trailing-", "trailing"},
-		// single-char tags are dropped
-		{"a", ""},
-		// alias resolution
-		{"authentication", "auth"},
-		{"AUTHORIZATION", "auth"},
-		{"database", "db"},
-		{"testing", "test"},
-		{"deployment", "deploy"},
-		{"configuration", "config"},
-	}
-	for _, tc := range cases {
-		got := normalizeTag(tc.input)
-		if got != tc.want {
-			t.Errorf("normalizeTag(%q) = %q, want %q", tc.input, got, tc.want)
-		}
-	}
-}
-
 func TestObservationTagLimit(t *testing.T) {
 	s := newTestStore(t)
 	sessTagLimit := newTestSession(t, s, "sess-tag-limit", "mnemo")
@@ -282,8 +210,8 @@ func TestObservationTagLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetObservation: %v", err)
 	}
-	if len(obs.Tags) > maxTagsPerObservation {
-		t.Errorf("stored %d tags, want at most %d", len(obs.Tags), maxTagsPerObservation)
+	if len(obs.Tags) > domain.MaxTagsPerObservation {
+		t.Errorf("stored %d tags, want at most %d", len(obs.Tags), domain.MaxTagsPerObservation)
 	}
 }
 
@@ -302,8 +230,8 @@ func TestSessionTagLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
-	if len(sess.Tags) > maxTagsPerSession {
-		t.Errorf("stored %d session tags, want at most %d", len(sess.Tags), maxTagsPerSession)
+	if len(sess.Tags) > domain.MaxTagsPerSession {
+		t.Errorf("stored %d session tags, want at most %d", len(sess.Tags), domain.MaxTagsPerSession)
 	}
 }
 
@@ -421,7 +349,7 @@ func TestMergeTagsLegacyAlias(t *testing.T) {
 		t.Fatalf("AddObservation: %v", err)
 	}
 
-	// Seed a legacy tag directly in the DB to bypass normalizeTag alias.
+	// Seed a legacy tag directly in the DB to bypass domain.NormalizeTag alias.
 	if _, err := s.db.Exec(`INSERT OR IGNORE INTO observation_tags (observation_id, tag) VALUES (?, ?)`, id, "database"); err != nil {
 		t.Fatalf("seed legacy tag: %v", err)
 	}
@@ -517,27 +445,6 @@ func TestSetSessionTagsPersistsAndLoads(t *testing.T) {
 	// both should be present since they normalize differently.
 	if !tagSet["back-end"] {
 		t.Errorf("expected tag 'back-end', got: %v", sess.Tags)
-	}
-}
-
-func TestSuggestTagsNoSubstringMatch(t *testing.T) {
-	// "decision" as type should not suggest "ci" (substring of "decision")
-	tags := SuggestTags("decision", "some decision about architecture", "we decided to use X")
-	for _, tag := range tags {
-		if tag == "ci" {
-			t.Errorf("SuggestTags incorrectly suggested 'ci' from 'decision' via substring match")
-		}
-	}
-}
-
-func TestSuggestTagsExactTokenMatch(t *testing.T) {
-	tags := SuggestTags("bugfix", "ci pipeline fix", "the ci job was failing due to missing env")
-	tagSet := make(map[string]bool)
-	for _, tag := range tags {
-		tagSet[tag] = true
-	}
-	if !tagSet["ci"] {
-		t.Errorf("expected 'ci' tag when 'ci' appears as a whole word, got: %v", tags)
 	}
 }
 

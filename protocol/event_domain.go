@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 )
 
 const (
@@ -40,6 +41,9 @@ func NewEvent(eventType, project, executionKey string, payload any) (Event, erro
 	return event, event.Validate()
 }
 
+// Validate checks the structural envelope before publication. A successful
+// publish confirms transport acceptance, not application of the event.
+// The receiver resolves identity and decodes the event-specific payload.
 func (e Event) Validate() error {
 	if strings.TrimSpace(e.ID) == "" || strings.TrimSpace(e.Type) == "" || !validResourceToken(e.ProjectID) {
 		return &Error{Code: CodeInvalidRequest, Message: "event id, type and Mnemo project_id are required"}
@@ -51,6 +55,30 @@ func (e Event) Validate() error {
 		return &Error{Code: CodeInvalidRequest, Message: "event payload and occurred_at must be valid"}
 	}
 	return nil
+}
+
+// ResolveExecutionKey validates the event contract and resolves its canonical
+// execution key. A supplied key may stand alone; if native identity is also
+// supplied, both native fields are required and the supplied key must agree.
+// The original event and encoded delivery remain unchanged.
+func (e Event) ResolveExecutionKey() (string, *DeliveryFault) {
+	invalid := func(reason DeliveryReason, cause error) (string, *DeliveryFault) {
+		return "", &DeliveryFault{Class: DeliveryPermanent, Reason: reason, Cause: cause}
+	}
+	if err := e.Validate(); err != nil {
+		return invalid(ReasonInvalidEvent, err)
+	}
+	if e.AgentID == "" && e.NativeID == "" {
+		return e.ExecutionKey, nil
+	}
+	identity, err := domain.NewExecutionIdentity(e.AgentID, e.ProjectID, e.NativeID)
+	if err != nil {
+		return invalid(ReasonInvalidEvent, &Error{Code: CodeInvalidRequest, Message: "invalid native execution identity"})
+	}
+	if e.ExecutionKey != "" && e.ExecutionKey != identity.Execution {
+		return invalid(ReasonIdentityMismatch, &Error{Code: CodeInvalidRequest, Message: "execution identity does not match supplied key"})
+	}
+	return identity.Execution, nil
 }
 
 type ExecutionStartedPayload struct {

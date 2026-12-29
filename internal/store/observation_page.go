@@ -10,6 +10,7 @@ import (
 	"time"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -82,7 +83,7 @@ func (s *readStore) readObservationPage(ctx context.Context, input protocol.Obse
 	}
 	cursorToken := input.Cursor
 	input.Cursor = ""
-	input.Tags = normalizeTagList(input.Tags)
+	input.Tags = domain.NormalizeTagList(input.Tags)
 	input.ExtensionFilters = nil
 	queryJSON, err := json.Marshal(struct {
 		Input protocol.ObservationListInput `json:"input"`

@@ -10,14 +10,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	goevents "github.com/jmeiracorbal/go-events"
 	goeventsnats "github.com/jmeiracorbal/go-events/adapters/nats"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -436,24 +435,17 @@ func (c *Controller) handleEvent(ctx context.Context, delivery goevents.Event) e
 		ID: wire.ID, Type: wire.Type, ProjectID: wire.Project, ExecutionKey: wire.ExecutionKey,
 		AgentID: wire.Agent, NativeID: wire.NativeID, Payload: wire.Payload, OccurredAt: wire.OccurredAt,
 	}
-	if err := event.Validate(); err != nil {
-		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
-	}
+	// Only the broker-specific correlation belongs to this boundary.
 	if event.ID != delivery.ID || delivery.Topic != c.cfg.publishSubject(event.ProjectID) {
 		return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
 	}
-	if event.AgentID != "" || event.NativeID != "" {
-		identity, err := agents.NewIdentity(agents.Agent(event.AgentID), event.ProjectID, event.NativeID)
-		if err != nil {
-			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonInvalidEvent, "")
-		}
-		if event.ExecutionKey != "" && event.ExecutionKey != identity.Execution {
-			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, protocol.ReasonIdentityMismatch, "")
-		}
-		event.ExecutionKey = identity.Execution
-	}
 	if event.Type == protocol.EventHealthProbe {
-		return nil // Probe verifies the broker acknowledgment without writing memory.
+		// The probe never reaches Store, so validate its identity using the
+		// same contract before authorizing an acknowledgment.
+		if _, fault := event.ResolveExecutionKey(); fault != nil {
+			return c.rejectDelivery(ctx, protocol.DeliveryEvent, deliveryIdentity, fault.Reason, "")
+		}
+		return nil
 	}
 	return retryDelivery(c.store.ApplyDurableEvent(ctx, deliveryIdentity, event))
 }

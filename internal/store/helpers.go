@@ -5,22 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// nonAlnumRe matches one or more non-alphanumeric characters.
-var nonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
-
-// privateTagRegex matches <private>...</private> tags and their contents.
-var privateTagRegex = regexp.MustCompile(`(?is)<private>.*?</private>`)
-
-func stripPrivateTags(s string) string {
-	result := privateTagRegex.ReplaceAllString(s, "[REDACTED]")
-	return strings.TrimSpace(result)
-}
 
 // sanitizeFTS wraps each word in quotes so FTS5 doesn't choke on special chars.
 func sanitizeFTS(query string) string {
@@ -51,31 +39,6 @@ func normalizeOptionalScope(scope string) string {
 		return ""
 	}
 	return normalizeScope(scope)
-}
-
-func normalizeTopicKey(topic string) string {
-	v := strings.TrimSpace(strings.ToLower(topic))
-	if v == "" {
-		return ""
-	}
-	v = strings.Join(strings.Fields(v), "-")
-	if len(v) > 120 {
-		v = v[:120]
-	}
-	return v
-}
-
-func normalizeTopicSegment(s string) string {
-	v := strings.ToLower(strings.TrimSpace(s))
-	if v == "" {
-		return ""
-	}
-	v = nonAlnumRe.ReplaceAllString(v, " ")
-	v = strings.Join(strings.Fields(v), "-")
-	if len(v) > 100 {
-		v = v[:100]
-	}
-	return v
 }
 
 func truncate(s string, max int) string {
@@ -117,15 +80,6 @@ func newSyncID(entropy io.Reader, prefix string) (string, error) {
 		return "", fmt.Errorf("generate sync ID: %w", err)
 	}
 	return prefix + "-" + hex.EncodeToString(b[:]), nil
-}
-
-func hasAny(text string, words ...string) bool {
-	for _, w := range words {
-		if strings.Contains(text, w) {
-			return true
-		}
-	}
-	return false
 }
 
 // Now returns the current time formatted for SQLite.

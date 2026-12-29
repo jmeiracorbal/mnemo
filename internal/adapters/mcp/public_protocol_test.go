@@ -297,3 +297,62 @@ func TestMCPRejectsMalformedArgumentsBeforeDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPSuggestionsDoNotExposePrivateText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
+	for _, tc := range []struct {
+		name, tool, title, content, format string
+		wantError bool
+	}{
+		{"suggest", "mem_suggest_topic_key", "Public note", "ordinary <private>panic postgres secret</private> prose", "", false},
+		{"save", "mem_save", "Public note <private>secret</private>", "ordinary <private>panic postgres secret</private> prose", "", false},
+		{"save JSON", "mem_save", "Public note", `{"text":"ordinary \u003cprivate\u003epanic postgres secret\u003c/private\u003e prose"}`, "json", false},
+		{"invalid suggestion", "mem_suggest_topic_key", "Public note", "<private>secret", "", true},
+		{"invalid save", "mem_save", "Public note", "<private>secret", "", true},
+		{"invalid JSON", "mem_save", "Public note", `{"text":"\u003cprivate\u003esecret"}`, "json", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+			args := map[string]any{
+				"project": "project-1", "directory": dir, "type": "manual",
+				"title": tc.title, "content": tc.content,
+			}
+			if tc.format != "" {
+				args["content_format"] = tc.format
+			}
+			handler := handleSuggestTopicKey()
+			if tc.tool == "mem_save" {
+				handler = handleSave(backend, runtime)
+			}
+			result, err := handler(context.Background(), makeProtocolToolRequest(t, tc.tool, args))
+			if err != nil || result == nil || result.IsError != tc.wantError {
+				t.Fatalf("unexpected result: %+v (%v)", result, err)
+			}
+			var message strings.Builder
+			for _, item := range result.Content {
+				if content, ok := item.(gomcp.TextContent); ok {
+					message.WriteString(content.Text)
+				}
+			}
+			if strings.Contains(message.String(), "secret") || strings.Contains(message.String(), "postgres") || strings.Contains(message.String(), "panic") {
+				t.Fatal("private text influenced tool feedback")
+			}
+			if tc.wantError {
+				if backend.requestID != "" || !strings.Contains(message.String(), "unresolved private markers") {
+					t.Fatal("ambiguous private text was not rejected before dispatch")
+				}
+				return
+			}
+			if !strings.Contains(message.String(), "Suggested topic_key: topic/public-note") {
+				t.Fatalf("unexpected public topic suggestion: %q", message.String())
+			}
+			if tc.tool == "mem_save" && (backend.created.Content != tc.content || backend.created.Title != tc.title) {
+				t.Fatal("suggestion preparation modified the durable request")
+			}
+		})
+	}
+}

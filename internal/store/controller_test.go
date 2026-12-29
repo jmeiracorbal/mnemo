@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -23,15 +23,15 @@ func TestControllerAppliesEventExactlyOnceAfterExecutionBinding(t *testing.T) {
 	t.Cleanup(func() { _ = memory.Close() })
 
 	project := "project-events"
-	agent := agents.AgentCodex
+	agent := "codex"
 	nativeID := "codex-session"
-	identity, err := agents.NewIdentity(agent, project, nativeID)
+	identity, err := domain.NewExecutionIdentity(agent, project, nativeID)
 	if err != nil {
 		t.Fatalf("derive execution identity: %v", err)
 	}
 	request, err := protocol.NewRequest(protocol.OperationSessionResolve, "resolve-event-session", protocol.SessionResolveInput{
 		ProjectID: project, Directory: t.TempDir(), InstanceID: "mcp-instance",
-		PID: 1, AgentID: string(agent), NativeID: nativeID,
+		PID: 1, AgentID: agent, NativeID: nativeID,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestControllerDerivesExecutionKeyFromNativeIdentity(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = controller.Run(ctx) }()
-	event := protocol.Event{ID: "pi-start", Type: protocol.EventExecutionStarted, ProjectID: "project-pi", AgentID: string(agents.AgentPi), NativeID: "native-pi-session", Payload: []byte(`{"directory":"/tmp/pi-project"}`), OccurredAt: time.Now().UTC()}
+	event := protocol.Event{ID: "external-start", Type: protocol.EventExecutionStarted, ProjectID: "project-external", AgentID: "external-agent", NativeID: "native-external-session", Payload: []byte(`{"directory":"/tmp/external-project"}`), OccurredAt: time.Now().UTC()}
 	if err := events.Publish(context.Background(), cfg, event); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestControllerExecutesMCPMutationsThroughDurableCommands(t *testing.T) {
 
 func mustExecution(t *testing.T, event protocol.Event) string {
 	t.Helper()
-	identity, err := agents.NewIdentity(agents.Agent(event.AgentID), event.ProjectID, event.NativeID)
+	identity, err := domain.NewExecutionIdentity(event.AgentID, event.ProjectID, event.NativeID)
 	if err != nil {
 		t.Fatal(err)
 	}

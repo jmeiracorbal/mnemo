@@ -47,3 +47,28 @@ func TestRejectsWorkspaceMismatchBeforeDispatch(t *testing.T) {
 		t.Fatalf("expected workspace mismatch, got %v", err)
 	}
 }
+
+func TestNativeSuggestionsDoNotExposePrivateText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"type": "manual", "title": "Public note", "content": "ordinary prose"}
+	invoke := func() (string, error) {
+		return Invoke(context.Background(), nil, "project-1", dir, "pi", "native-session", "mem_suggest_topic_key", args)
+	}
+	want, err := invoke()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args["content"] = "ordinary <private>panic postgres secret</private> prose"
+	got, err := invoke()
+	if err != nil || got != want {
+		t.Fatalf("private input influenced suggestions: %q (%v)", got, err)
+	}
+	args["content"] = "<private>secret"
+	got, err = invoke()
+	if err == nil || !strings.Contains(err.Error(), "unresolved private markers") || got != "" {
+		t.Fatal("ambiguous private text produced suggestions")
+	}
+}

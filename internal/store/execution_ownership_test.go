@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -19,7 +19,7 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 	local := newTestSession(t, s, "local-instance", "local")
 	foreign := newTestSession(t, s, "foreign-instance", "foreign")
 	const native = "native-event"
-	identity, err := agents.NewIdentity(agents.AgentPi, "local", native)
+	identity, err := domain.NewExecutionIdentity("pi", "local", native)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestDurableEventsRejectInvalidPersistedExecutionOwnership(t *testing.T) {
 func TestExecutionBindingRepairIsConservativeAndReplayable(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
-	identity, err := agents.NewIdentity(agents.AgentPi, "local", "native-repair")
+	identity, err := domain.NewExecutionIdentity("pi", "local", "native-repair")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestExplicitExecutionResolutionPreservesOwnershipAndDeliveryHistory(t *test
 			if err := s.EndSession(context.Background(), "mnemo-protocol-local", ""); err != nil {
 				t.Fatal(err)
 			}
-			identity, err := agents.NewIdentity(agents.AgentPi, "local", "native-resolution")
+			identity, err := domain.NewExecutionIdentity("pi", "local", "native-resolution")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -369,7 +369,7 @@ func TestInactiveExecutionProjectCannotBeResurrectedByDelivery(t *testing.T) {
 	const project = "inactive"
 	const native = "inactive-native"
 	session := newTestSession(t, s, "inactive-instance", project)
-	identity, err := agents.NewIdentity(agents.AgentPi, project, native)
+	identity, err := domain.NewExecutionIdentity("pi", project, native)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestNativeSessionResolveRejectsInvalidPersistedOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := newTestSession(t, s, "connection", tc.project)
-			identity, err := agents.NewIdentity(agents.AgentPi, "local", "native")
+			identity, err := domain.NewExecutionIdentity("pi", "local", "native")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -479,7 +479,7 @@ func TestNativeSessionResolveRejectsInvalidPersistedOwnership(t *testing.T) {
 			}
 			input := protocol.SessionResolveInput{
 				ProjectID: "local", Directory: t.TempDir(), InstanceID: "connection",
-				AgentID: string(agents.AgentPi), NativeID: "native",
+				AgentID: "pi", NativeID: "native",
 			}
 			request := mustPublicRequest(t, protocol.OperationSessionResolve, "resolve-invalid", input)
 			raw, err := applyTestCommand(s, "resolve-invalid", request)

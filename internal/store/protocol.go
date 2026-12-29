@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 )
 
 // protocolFailure serializes a typed public error, not an internal RPC error.
@@ -468,8 +468,8 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		var sessionID string
 		var err error
 		if nativeIdentity {
-			var identity agents.Identity
-			identity, err = agents.NewIdentity(agents.Agent(input.AgentID), input.ProjectID, input.NativeID)
+			var identity domain.ExecutionIdentity
+			identity, err = domain.NewExecutionIdentity(input.AgentID, input.ProjectID, input.NativeID)
 			if err != nil {
 				return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid native execution identity"}
 			}
@@ -524,7 +524,7 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		input.ProjectID = owner
 		observations, sessions, err := s.MergeTags(ctx, input.ProjectID, input.From, input.To)
 		if err != nil { return nil, err }
-		result = protocol.TagMergeOutput{Observations: observations, Sessions: sessions, CanonicalTo: NormalizeTag(input.To)}
+		result = protocol.TagMergeOutput{Observations: observations, Sessions: sessions, CanonicalTo: domain.NormalizeTag(input.To)}
 	case protocol.OperationPromptCreate:
 		var input protocol.PromptCreateInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil || input.ProjectID == "" || input.SessionID == "" || input.Content == "" {

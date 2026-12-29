@@ -14,7 +14,6 @@ import (
 	goevents "github.com/jmeiracorbal/go-events"
 	goeventsnats "github.com/jmeiracorbal/go-events/adapters/nats"
 	"github.com/jmeiracorbal/mnemo/v2/client"
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/db/recovery"
 	"github.com/jmeiracorbal/mnemo/v2/internal/events"
 	"github.com/jmeiracorbal/mnemo/v2/internal/store"
@@ -295,7 +294,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	input := func(nativeID, instanceID string) protocol.SessionResolveInput {
 		result := protocol.SessionResolveInput{
 			ProjectID: project, Directory: directory,
-			AgentID: string(agents.AgentOpenCode), NativeID: nativeID,
+			AgentID: "opencode", NativeID: nativeID,
 			InstanceID: instanceID,
 		}
 		if instanceID != "" {
@@ -356,7 +355,7 @@ func TestMCPExecutionResolutionIsAtomicAcrossSharedTransport(t *testing.T) {
 	for _, nativeID := range []string{"native-b", "native-a"} {
 		event := protocol.Event{
 			ID: "start-"+nativeID, Type: protocol.EventExecutionStarted, ProjectID: project,
-			AgentID: string(agents.AgentOpenCode), NativeID: nativeID, OccurredAt: time.Now().UTC(),
+			AgentID: "opencode", NativeID: nativeID, OccurredAt: time.Now().UTC(),
 		}
 		event.Payload, err = json.Marshal(map[string]string{"directory": directory})
 		if err != nil { t.Fatal(err) }

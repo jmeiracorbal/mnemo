@@ -8,94 +8,9 @@ import (
 	"time"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 )
-
-var tagAliases = map[string]string{
-	"authentication": "auth",
-	"authorization":  "auth",
-	"database":       "db",
-	"databases":      "db",
-	"configuration":  "config",
-	"configurations": "config",
-	"deployment":     "deploy",
-	"deployments":    "deploy",
-	"testing":        "test",
-	"tests":          "test",
-	"errors":         "error",
-	"panics":         "panic",
-	"sessions":       "session",
-	"memories":       "memory",
-	"migrations":     "migration",
-	"caching":        "cache",
-	"caches":         "cache",
-	"performances":   "performance",
-	"securities":     "security",
-	"refactoring":    "refactor",
-	"syncing":        "sync",
-	"bugs":           "bug",
-	"fixes":          "bug",
-	"fix":            "bug",
-	"apis":           "api",
-	"configs":        "config",
-	"incidents":      "incident",
-	"patterns":       "pattern",
-	"decisions":      "decision",
-}
-
-var blockedTags = map[string]bool{
-	"topic":   true,
-	"general": true,
-	"other":   true,
-	"misc":    true,
-	"stuff":   true,
-	"thing":   true,
-	"things":  true,
-	"item":    true,
-	"items":   true,
-	"note":    true,
-	"notes":   true,
-	"update":  true,
-	"change":  true,
-}
-
-const (
-	maxTagsPerObservation = 10
-	maxTagsPerSession     = 5
-)
-
-func isBlockedTag(tag string) bool {
-	return blockedTags[tag]
-}
-
-func normalizeTagBase(s string) string {
-	v := strings.TrimSpace(strings.ToLower(s))
-	if v == "" {
-		return ""
-	}
-	v = nonAlnumRe.ReplaceAllString(v, "-")
-	v = strings.Trim(v, "-")
-	if len(v) < 2 {
-		return ""
-	}
-	if len(v) > 50 {
-		v = v[:50]
-	}
-	return v
-}
-
-func normalizeTag(s string) string {
-	v := normalizeTagBase(s)
-	if v == "" {
-		return ""
-	}
-	if canonical, ok := tagAliases[v]; ok {
-		return canonical
-	}
-	return v
-}
-
-// NormalizeTag is the exported equivalent of normalizeTag.
-func NormalizeTag(s string) string { return normalizeTag(s) }
 
 func (s *readStore) ListTags(ctx context.Context, project string) ([]TagInfo, error) {
 	rows, err := s.q.ListTagAggregates(ctx, project)
@@ -159,7 +74,7 @@ func (s *readStore) TagStats(ctx context.Context, project string, opts TagStatsO
 }
 
 func (s *readStore) RelatedTags(ctx context.Context, project, tag string, opts RelatedTagsOptions) ([]RelatedTag, error) {
-	tag = NormalizeTag(tag)
+	tag = domain.NormalizeTag(tag)
 	if tag == "" {
 		return nil, fmt.Errorf("tag must not be empty")
 	}
@@ -258,15 +173,15 @@ func (s *Store) MergeTags(ctx context.Context, project, fromTag, toTag string) (
 	if strings.TrimSpace(project) == "" {
 		return 0, 0, fmt.Errorf("project is required for tag merge")
 	}
-	from := normalizeTagBase(fromTag)
-	to := normalizeTag(toTag)
+	from := domain.NormalizeTagBase(fromTag)
+	to := domain.NormalizeTag(toTag)
 	if from == "" || to == "" {
 		return 0, 0, fmt.Errorf("both from and to tags must be non-empty after normalization")
 	}
 	if from == to {
 		return 0, 0, fmt.Errorf("from and to tags are identical after normalization: %q", to)
 	}
-	if isBlockedTag(to) {
+	if domain.IsBlockedTag(to) {
 		return 0, 0, fmt.Errorf("target tag %q is blocked (too generic)", to)
 	}
 
@@ -317,11 +232,11 @@ func (s *Store) setTagsForObservationTx(ctx context.Context, tx WriteTransaction
 	seen := make(map[string]bool)
 	count := 0
 	for _, tag := range tags {
-		norm := normalizeTag(tag)
-		if norm == "" || isBlockedTag(norm) || seen[norm] {
+		norm := domain.NormalizeTag(tag)
+		if norm == "" || domain.IsBlockedTag(norm) || seen[norm] {
 			continue
 		}
-		if count >= maxTagsPerObservation {
+		if count >= domain.MaxTagsPerObservation {
 			break
 		}
 		seen[norm] = true
@@ -385,11 +300,11 @@ func (s *Store) setTagsForSessionTx(ctx context.Context, tx WriteTransaction, se
 	seen := make(map[string]bool)
 	count := 0
 	for _, raw := range tags {
-		tag := normalizeTag(raw)
-		if tag == "" || isBlockedTag(tag) || seen[tag] {
+		tag := domain.NormalizeTag(raw)
+		if tag == "" || domain.IsBlockedTag(tag) || seen[tag] {
 			continue
 		}
-		if count >= maxTagsPerSession {
+		if count >= domain.MaxTagsPerSession {
 			break
 		}
 		seen[tag] = true
@@ -435,4 +350,3 @@ func (s *readStore) loadTagsForSearchResults(ctx context.Context, results []Sear
 	}
 	return nil
 }
-

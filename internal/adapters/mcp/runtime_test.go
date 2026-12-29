@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
@@ -49,7 +50,7 @@ func TestRuntimeUsesCodexToolCallSessionIdentity(t *testing.T) {
 	if !binds {
 		t.Fatal("Codex tools/call identity did not require an execution binding")
 	}
-	want, err := agents.NewIdentity(agents.AgentCodex, "project-codex", "codex-session")
+	want, err := domain.NewExecutionIdentity(string(agents.AgentCodex), "project-codex", "codex-session")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestRuntimeUsesClaudeCodeEnvironmentSessionIdentity(t *testing.T) {
 	if !binds {
 		t.Fatal("Claude Code environment carrier did not require an execution binding")
 	}
-	want, err := agents.NewIdentity(agents.AgentClaudeCode, "project-claude", "claude-session")
+	want, err := domain.NewExecutionIdentity(string(agents.AgentClaudeCode), "project-claude", "claude-session")
 	if err != nil {
 		t.Fatal(err)
 	}

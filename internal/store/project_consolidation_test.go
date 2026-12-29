@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -18,7 +18,7 @@ func TestProjectConsolidationPreservesExecutionAndDurableIdentityAcrossRestart(t
 	for _, project := range []string{source, destination, final} {
 		if err := s.EnsureProject(ctx, project, project); err != nil { t.Fatal(err) }
 	}
-	identity, err := agents.NewIdentity(agents.AgentPi, source, "native-execution")
+	identity, err := domain.NewExecutionIdentity("pi", source, "native-execution")
 	if err != nil { t.Fatal(err) }
 	directory := t.TempDir()
 	sessionID, err := s.resolveMCPExecutionSession(ctx, identity, directory, "connection", 0)

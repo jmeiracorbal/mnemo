@@ -14,3 +14,7 @@ The normative repository rules live in [project-invariants.md](https://github.co
 - Verify distinct behavior, not artificial coverage targets. Remove obsolete mocks when production no longer exercises them.
 
 A rule does not imply every desired guarantee is already implemented. See [Durable events](Durable-Events) for current cancellation semantics and [Testing strategy](Testing-Strategy) for verification.
+- Pure topic, tag and learning rules live in `internal/domain`; their consumers use that package directly. Do not duplicate normalization or import persistence merely to compute suggestions.
+- Production dependency boundaries are enforced by `TestComponentDependencies` in the ordinary Go test suite. Domain and protocol remain transport-independent; Store does not import adapters, client or transport; public client and controller do not import concrete persistence or integrations. Adapters use the public client, not direct persistence or broker APIs. Shared argument parsing remains independent of transport and storage.
+
+Topic and tag suggestions must validate and redact private regions in every input field before classification or token extraction. The domain owns paired-marker redaction; the protocol maps privacy failures and prepares declared JSON content using that same rule. MCP save feedback uses public title/type and prepared JSON content without changing the original durable request. Ambiguous regions produce no suggestions.

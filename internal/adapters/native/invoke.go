@@ -10,8 +10,8 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/client"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/agents"
 	"github.com/jmeiracorbal/mnemo/v2/internal/adapters/toolargs"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
-	"github.com/jmeiracorbal/mnemo/v2/internal/store"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -23,7 +23,10 @@ func Invoke(ctx context.Context, api *client.Client,
 	if err := projectmarker.Validate(project, directory); err != nil {
 		return "", err
 	}
-	if _, err := agents.NewIdentity(agents.Agent(agent), project, nativeID); err != nil {
+	if _, ok := agents.AdapterFor(agents.Agent(agent)); !ok {
+		return "", fmt.Errorf("unknown agent %q", agent)
+	}
+	if _, err := domain.NewExecutionIdentity(agent, project, nativeID); err != nil {
 		return "", err
 	}
 	// Project and directory are explicit transport metadata validated above.
@@ -72,11 +75,13 @@ func Invoke(ctx context.Context, api *client.Client,
 	case "mem_suggest_topic_key":
 		input, err := toolargs.Suggestion(args)
 		if err != nil { return "", err }
-		topicKey := store.SuggestTopicKey(input.Type, input.Title, input.Content)
-		if topicKey == "" { return "", fmt.Errorf("could not suggest topic_key from input") }
+		suggestions, err := domain.Suggest(input.Type, input.Title, input.Content)
+		if err != nil {
+			return "", &protocol.Error{Code: protocol.CodePrivacyRestricted, Message: err.Error()}
+		}
 		return jsonText(map[string]any{
-			"topic_key": topicKey,
-			"suggested_tags": store.SuggestTags(input.Type, input.Title, input.Content),
+			"topic_key": suggestions.TopicKey,
+			"suggested_tags": suggestions.Tags,
 		})
 	case "mem_context":
 		input, err := toolargs.Context(args)
@@ -130,13 +135,17 @@ func Invoke(ctx context.Context, api *client.Client,
 	case "mem_save":
 		input, requestID, err := toolargs.Create(args, project)
 		if err != nil { return "", err }
+		publicTitle, err := protocol.RedactCaptureText(input.Title)
+		if err != nil { return "", err }
+		publicType, err := protocol.RedactCaptureText(input.Type)
+		if err != nil { return "", err }
 		sessionID, err := resolve()
 		if err != nil { return "", err }
 		input.SessionID = sessionID
 		input.Provenance = provenance
 		ref, err := api.Create(ctx, requestID, input)
 		if err != nil { return "", err }
-		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", input.Title, input.Type, ref.String()), nil
+		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", publicTitle, publicType, ref.String()), nil
 	case "mem_save_prompt":
 		content, err := toolargs.RequiredString(args, "content")
 		if err != nil { return "", err }

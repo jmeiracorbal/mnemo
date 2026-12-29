@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -49,7 +50,7 @@ func (s *Store) addObservationTx(ctx context.Context, tx WriteTransaction, p Add
 	title, content := *prepared.title, *prepared.content
 	scope := normalizeScope(p.Scope)
 	normHash := hashNormalized(content)
-	topicKey := normalizeTopicKey(p.TopicKey)
+	topicKey := domain.NormalizeTopicKey(p.TopicKey)
 
 	q := tx.writeQueries()
 	sessionProject, err := s.sessionProjectTx(ctx, tx, p.SessionID)
@@ -164,8 +165,8 @@ func (s *readStore) recentObservations(ctx context.Context, project, scope strin
 	if limit <= 0 {
 		limit = s.cfg.MaxContextResults
 	}
-	tags := normalizeTagList(opts.Tags)
-	preferTags := normalizeTagList(opts.PreferTags)
+	tags := domain.NormalizeTagList(opts.Tags)
+	preferTags := domain.NormalizeTagList(opts.PreferTags)
 	rows, err := s.q.ListRecentObservations(ctx, dbgen.ListRecentObservationsParams{
 		TopicKey: strings.TrimSpace(opts.TopicKey), PreferTagsJson: jsonStrings(preferTags),
 		Project: project, Scope: normalizeOptionalScope(scope), TagCount: len(tags),
@@ -254,7 +255,7 @@ func (s *Store) UpdateObservation(ctx context.Context, id int64, p UpdateObserva
 			scope = normalizeScope(*p.Scope)
 		}
 		if p.TopicKey != nil {
-			topicKey = normalizeTopicKey(*p.TopicKey)
+			topicKey = domain.NormalizeTopicKey(*p.TopicKey)
 		}
 
 		if err := q.UpdateObservationFields(ctx, dbgen.UpdateObservationFieldsParams{
@@ -400,9 +401,9 @@ func (s *readStore) Search(ctx context.Context, query string, opts SearchOptions
 func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limit int) ([]SearchResult, error) {
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
-	tags := normalizeTagList(opts.Tags)
+	tags := domain.NormalizeTagList(opts.Tags)
 	rows, err := s.q.SearchObservationsByFilter(ctx, dbgen.SearchObservationsByFilterParams{
-		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)),
+		PreferTagsJson: jsonStrings(domain.NormalizeTagList(opts.PreferTags)),
 		Type:           opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
@@ -433,9 +434,9 @@ func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOpti
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	ftsQuery := sanitizeFTS(query)
-	tags := normalizeTagList(opts.Tags)
+	tags := domain.NormalizeTagList(opts.Tags)
 	rows, err := s.q.SearchObservationsFTS(ctx, dbgen.SearchObservationsFTSParams{
-		PreferTagsJson: jsonStrings(normalizeTagList(opts.PreferTags)), FtsQuery: ftsQuery,
+		PreferTagsJson: jsonStrings(domain.NormalizeTagList(opts.PreferTags)), FtsQuery: ftsQuery,
 		Type: opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
@@ -590,17 +591,6 @@ func validateSessionProjectPtrMatch(sessionProject string, providedProject *stri
 	return validateSessionProjectMatch(sessionProject, *providedProject)
 }
 
-func normalizeTagList(raw []string) []string {
-	seen := make(map[string]bool)
-	var out []string
-	for _, r := range raw {
-		if n := normalizeTag(r); n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	return out
-}
 
 func (s *Store) getObservationTx(ctx context.Context, tx WriteTransaction, id int64) (*Observation, error) {
 	q := tx.writeQueries()
