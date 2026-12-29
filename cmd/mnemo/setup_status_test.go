@@ -73,9 +73,8 @@ func TestBuildSetupStatusReportWarnsOnMissingMCPProvenanceEnv(t *testing.T) {
 		t.Fatalf("install instructions: %v", err)
 	}
 	writeFile(t, filepath.Join(home, ".codex", "config.toml"), "[mcp_servers.mnemo]\ncommand = \"mnemo\"\nargs = [\"mcp\", \"--tools=agent\"]\n")
-	writeFile(t, filepath.Join(home, ".codex", "hooks.json"), `{"hooks":{"SessionStart":[],"Stop":[]}}`)
+	writeFile(t, filepath.Join(home, ".codex", "hooks.json"), `{"hooks":{"SessionStart":[]}}`)
 	writeExecutable(t, filepath.Join(home, ".codex", "hooks", "session-start.sh"))
-	writeExecutable(t, filepath.Join(home, ".codex", "hooks", "stop.sh"))
 	writeFile(t, filepath.Join(home, ".codex", "hooks", "mnemo-protocol.md"), "protocol")
 
 	report := buildSetupStatusReport(setupStatusOptions{Agent: "codex", Home: home})
@@ -190,10 +189,7 @@ func appendCodexHookTrustForStatus(t *testing.T, home string) {
 	content += fmt.Sprintf(`
 [hooks.state.%q]
 trusted_hash = "sha256:test-session-start"
-
-[hooks.state.%q]
-trusted_hash = "sha256:test-stop"
-`, hooksPath+":session_start:0:0", hooksPath+":stop:0:0")
+`, hooksPath+":session_start:0:0")
 	writeFile(t, configPath, content)
 }
 

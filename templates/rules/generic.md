@@ -45,12 +45,8 @@ When running as a subagent, end your response with:
 
 Omit only if the task produced no learnings worth retaining.
 
-### SESSION CLOSE
+### SESSION SUMMARY
 
-`mem_session_summary` is not optional. It is the final step of every session.
-Call it before any response that signals completion ("done", "listo", "ready", "finished", "completed").
-Fields: Goal, Discoveries, Accomplished, Next Steps, Relevant Files.
+When session-associated tools are available, call `mem_session_summary` before a completion response, before context compaction when supported, or before saying goodbye. Submit a concise summary even if no work was completed. Include Goal, Instructions (if relevant), Discoveries, Accomplished, Next Steps and Relevant Files.
 
-If nothing was accomplished: call it anyway with Goal and Next Steps.
-If the user says goodbye: call it before responding.
-No session ends without `mem_session_summary`.
+Saving a summary records memory; it does not start, close or otherwise manage the session. Mnemo's controller owns session identity and lifecycle. If session-associated writes are unavailable or rejected, report the limitation; do not infer identity or create an alternative memory store.

@@ -59,7 +59,7 @@ func TestRefreshSetupWritesCodexFiles(t *testing.T) {
 		t.Fatalf("unexpected hooks config:\n%s", hooks)
 	}
 	assertExecutable(t, filepath.Join(home, ".codex", "hooks", "session-start.sh"))
-	assertExecutable(t, filepath.Join(home, ".codex", "hooks", "stop.sh"))
+	assertMissing(t, filepath.Join(home, ".codex", "hooks", "stop.sh"))
 	if got := readTestFile(t, filepath.Join(home, ".codex", "hooks", "mnemo-protocol.md")); !strings.Contains(got, "mnemo — Persistent Memory Protocol") {
 		t.Fatalf("unexpected protocol: %q", got)
 	}

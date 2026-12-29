@@ -9,34 +9,34 @@ import (
 )
 
 func removeMCPServer(path, rootKey, serverName string) (bool, error) {
-	return updateJSONFile(path, func(root map[string]any) bool {
+	return updateJSONFile(path, func(root map[string]any) (bool, error) {
 		servers, ok := root[rootKey].(map[string]any)
 		if !ok {
-			return false
+			return false, nil
 		}
 		if _, ok := servers[serverName]; !ok {
-			return false
+			return false, nil
 		}
 		delete(servers, serverName)
 		if len(servers) == 0 {
 			delete(root, rootKey)
 		}
-		return true
+		return true, nil
 	})
 }
 
 func removeNestedMCPServer(path, rootKey, nestedKey, serverName string) (bool, error) {
-	return updateJSONFile(path, func(root map[string]any) bool {
+	return updateJSONFile(path, func(root map[string]any) (bool, error) {
 		parent, ok := root[rootKey].(map[string]any)
 		if !ok {
-			return false
+			return false, nil
 		}
 		servers, ok := parent[nestedKey].(map[string]any)
 		if !ok {
-			return false
+			return false, nil
 		}
 		if _, ok := servers[serverName]; !ok {
-			return false
+			return false, nil
 		}
 		delete(servers, serverName)
 		if len(servers) == 0 {
@@ -45,44 +45,107 @@ func removeNestedMCPServer(path, rootKey, nestedKey, serverName string) (bool, e
 		if len(parent) == 0 {
 			delete(root, rootKey)
 		}
-		return true
+		return true, nil
 	})
 }
 
-func removeHookCommands(path string, eventCommands map[string]string) (bool, error) {
-	return updateJSONFile(path, func(root map[string]any) bool {
+// hookPosition identifies a command in a Codex matcher group. Trust is
+// indexed by these positions, so removed or shifted positions must be invalidated.
+type hookPosition struct {
+	group   int
+	handler int
+}
+
+func removeHookCommands(path string, eventCommands map[string]string, invalidate func(map[string][]hookPosition) error) (bool, error) {
+	return updateJSONFile(path, func(root map[string]any) (bool, error) {
 		hooks, ok := root["hooks"].(map[string]any)
 		if !ok {
-			return false
+			return false, nil
 		}
 		changed := false
+		affected := map[string][]hookPosition{}
 		for event, command := range eventCommands {
 			items, ok := hooks[event].([]any)
 			if !ok {
 				continue
 			}
-			kept := make([]any, 0, len(items))
-			for _, item := range items {
-				if containsCommand(item, command) {
-					changed = true
-					continue
-				}
-				kept = append(kept, item)
+			kept, positions, removed := withoutHookCommand(items, command)
+			if !removed {
+				continue
 			}
+			changed = true
+			affected[event] = positions
 			if len(kept) == 0 {
 				delete(hooks, event)
 			} else {
 				hooks[event] = kept
 			}
 		}
+		if !changed {
+			return false, nil
+		}
 		if len(hooks) == 0 {
 			delete(root, "hooks")
 		}
-		return changed
+		if invalidate != nil {
+			if err := invalidate(affected); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
 	})
 }
 
-func updateJSONFile(path string, mutate func(map[string]any) bool) (bool, error) {
+// withoutHookCommand removes only matching commands, not their siblings or
+// matcher metadata. Positions refer to the original nested configuration.
+func withoutHookCommand(items []any, command string) ([]any, []hookPosition, bool) {
+	kept := make([]any, 0, len(items))
+	var affected []hookPosition
+	changed := false
+	for groupIndex, item := range items {
+		group, ok := item.(map[string]any)
+		if !ok {
+			kept = append(kept, item)
+			continue
+		}
+		handlers, nested := group["hooks"].([]any)
+		if !nested {
+			if group["command"] == command {
+				changed = true
+				continue
+			}
+			kept = append(kept, item)
+			continue
+		}
+		remaining := make([]any, 0, len(handlers))
+		removed := false
+		for handlerIndex, handler := range handlers {
+			entry, _ := handler.(map[string]any)
+			match := entry["command"] == command
+			if match || groupIndex != len(kept) || handlerIndex != len(remaining) {
+				affected = append(affected, hookPosition{group: groupIndex, handler: handlerIndex})
+			}
+			if match {
+				removed = true
+				changed = true
+				continue
+			}
+			remaining = append(remaining, handler)
+		}
+		if !removed {
+			kept = append(kept, item)
+			continue
+		}
+		if len(remaining) == 0 {
+			continue
+		}
+		group["hooks"] = remaining
+		kept = append(kept, group)
+	}
+	return kept, affected, changed
+}
+
+func updateJSONFile(path string, mutate func(map[string]any) (bool, error)) (bool, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return false, nil
@@ -99,8 +162,9 @@ func updateJSONFile(path string, mutate func(map[string]any) bool) (bool, error)
 	if root == nil {
 		root = map[string]any{}
 	}
-	if !mutate(root) {
-		return false, nil
+	changed, err := mutate(root)
+	if err != nil || !changed {
+		return false, err
 	}
 	if len(root) == 0 {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

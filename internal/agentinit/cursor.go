@@ -64,7 +64,6 @@ func cursorConfigSnippets(home, mnemoBin string) []ConfigSnippet {
 						"command":    filepath.Join(hooksDir, "pre-tool-use.sh"),
 						"failClosed": true,
 					}},
-					"stop": []any{map[string]any{"command": filepath.Join(hooksDir, "stop.sh")}},
 				},
 			}),
 		},
@@ -75,7 +74,6 @@ func cursorRuntimeAssets(_ string) []assetTarget {
 	return []assetTarget{
 		{Asset: "scripts/cursor/hooks/before-submit-prompt.sh", Path: filepath.Join(".cursor", "hooks", "before-submit-prompt.sh"), Mode: 0755},
 		{Asset: "scripts/cursor/hooks/pre-tool-use.sh", Path: filepath.Join(".cursor", "hooks", "pre-tool-use.sh"), Mode: 0755},
-		{Asset: "scripts/cursor/hooks/stop.sh", Path: filepath.Join(".cursor", "hooks", "stop.sh"), Mode: 0755},
 	}
 }
 
@@ -94,8 +92,7 @@ func cursorUninstallConfig(home string) ([]string, error) {
 	changed, err = removeHookCommands(hooksPath, map[string]string{
 		"beforeSubmitPrompt": filepath.Join(hooksDir, "before-submit-prompt.sh"),
 		"preToolUse":         filepath.Join(hooksDir, "pre-tool-use.sh"),
-		"stop":               filepath.Join(hooksDir, "stop.sh"),
-	})
+	}, nil)
 	paths, err = appendChanged(hooksPath, changed, err)
 	removed = append(removed, paths...)
 	return removed, err
@@ -110,16 +107,26 @@ func cursorCheckMCP(home string) Check {
 	return checkJSONMCPWithEnv(path, "mcp_config.cursor", "cursor", "env", "mcpServers", "mnemo")
 }
 
-// Remove the retired managed session protocol during refresh and uninstall.
+// Remove retired managed resources during refresh and uninstall.
 func cursorRemoveObsoleteRuntime(home string) ([]string, error) {
-	path := filepath.Join(home, ".cursor", "hooks", "session-start-protocol.md")
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
+	hooksDir := filepath.Join(home, ".cursor", "hooks")
+	hooksPath := filepath.Join(home, ".cursor", "hooks.json")
+	stopPath := filepath.Join(hooksDir, "stop.sh")
+	changed, err := removeHookCommands(hooksPath, map[string]string{"stop": stopPath}, nil)
+	removed, err := appendChanged(hooksPath, changed, err)
+	if err != nil {
+		return removed, err
 	}
-	return []string{path}, nil
+	for _, path := range []string{stopPath, filepath.Join(hooksDir, "session-start-protocol.md")} {
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return removed, err
+		}
+		removed = append(removed, path)
+	}
+	return removed, nil
 }
 
 func cursorCheckRuntime(home string) Check {
@@ -129,7 +136,6 @@ func cursorCheckRuntime(home string) Check {
 		hooksPath,
 		filepath.Join(hooksDir, "before-submit-prompt.sh"),
 		filepath.Join(hooksDir, "pre-tool-use.sh"),
-		filepath.Join(hooksDir, "stop.sh"),
 	}
 	check := checkFiles("cursor", "runtime_files.cursor", "Cursor global hooks installed", paths, true)
 	if check.Status != "ok" {
@@ -138,10 +144,12 @@ func cursorCheckRuntime(home string) Check {
 	if pathExists(filepath.Join(hooksDir, "session-start-protocol.md")) {
 		return checkWarning("cursor", "runtime_files.cursor", "obsolete Cursor session protocol is installed", hooksDir)
 	}
+	if retired := checkRetiredHook(hooksPath, "cursor", "stop", filepath.Join(hooksDir, "stop.sh")); retired.ID != "" {
+		return retired
+	}
 	check = checkJSONHookCommands(hooksPath, "runtime_files.cursor", "cursor", "Cursor global hooks installed", map[string][]string{
 		"beforeSubmitPrompt": {filepath.Join(hooksDir, "before-submit-prompt.sh")},
 		"preToolUse":         {filepath.Join(hooksDir, "pre-tool-use.sh")},
-		"stop":               {filepath.Join(hooksDir, "stop.sh")},
 	})
 	if check.Status != "ok" {
 		return check

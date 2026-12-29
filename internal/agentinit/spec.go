@@ -157,6 +157,8 @@ var agentSpecs = []AgentSpec{
 		Hooks: []HookSpec{{
 			RuntimeAssets: codexRuntimeAssets,
 			Check:         codexCheckRuntime,
+			Install:       codexRemoveObsoleteRuntime,
+			Remove:        codexRemoveObsoleteRuntime,
 		}},
 		Legacy:   LegacySpec{Check: codexCheckLegacy, Remove: codexRemoveLegacy},
 		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true, SessionLifecycle: true},
