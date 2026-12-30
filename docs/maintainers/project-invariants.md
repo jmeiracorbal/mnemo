@@ -23,6 +23,9 @@ those integrations. Do not add a second registration path.
   `database/target_schema.sql`; never edit an existing migration.
 - The binary version is the single consistency boundary. The MCP server
   reports the build-injected binary version, never a separate constant.
+- A release becomes publicly visible only after candidate CI, complete local
+  asset validation and remote draft verification. No build job publishes
+  individual release assets. Installation examples do not pin concrete tags.
 
 ## Architecture and implementation boundaries
 

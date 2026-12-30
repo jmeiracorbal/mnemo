@@ -10,7 +10,7 @@ curl -sSf https://raw.githubusercontent.com/jmeiracorbal/mnemo/main/install.sh |
 ```
 
 
-The unpinned installer selects the latest published stable release. To pin a version, set MNEMO_VERSION to an existing tag with release assets. Choose a tag on the [releases page](https://github.com/jmeiracorbal/mnemo/releases).
+The unpinned installer selects the latest published stable release. To pin a version, set MNEMO_VERSION to an existing tag with release assets. Choose a tag on the [releases page](https://github.com/jmeiracorbal/mnemo/releases). A release is published only after all supported binary and checksum assets have been verified.
 
 
 ```bash

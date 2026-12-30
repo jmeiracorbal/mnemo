@@ -4,19 +4,27 @@ on:
   push:
     tags:
       - 'v*'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/workflows/release/**'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
     name: Verify release candidate
-    permissions:
-      contents: read
+    if: github.ref_type == 'tag'
     uses: ./.github/workflows/ci.yml
 
   scripts:
-    needs: verify
+    name: Package scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,17 +34,19 @@ jobs:
           tar -czf mnemo-scripts.tar.gz scripts/
           shasum -a 256 mnemo-scripts.tar.gz > mnemo-scripts.tar.gz.sha256
 
-      - name: Upload scripts archive
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
+          name: release-scripts
+          if-no-files-found: error
+          overwrite: true
+          path: |
             mnemo-scripts.tar.gz
             mnemo-scripts.tar.gz.sha256
 
-  release:
-    needs: scripts
+  binaries:
+    name: Build (${{ matrix.goos }}-${{ matrix.goarch }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - goos: darwin
@@ -60,26 +70,72 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build
+      - name: Build and checksum
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
+          RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
         run: |
-          go build \
-            -ldflags="-X main.version=${{ github.ref_name }}" \
-            -o mnemo-${{ matrix.goos }}-${{ matrix.goarch }} \
-            ./cmd/mnemo/
+          set -euo pipefail
+          asset="mnemo-${GOOS}-${GOARCH}"
+          go build -ldflags="-X main.version=${RELEASE_VERSION}" -o "$asset" ./cmd/mnemo/
+          shasum -a 256 "$asset" > "$asset.sha256"
 
-      - name: Checksum
-        run: |
-          shasum -a 256 mnemo-${{ matrix.goos }}-${{ matrix.goarch }} \
-            > mnemo-${{ matrix.goos }}-${{ matrix.goarch }}.sha256
-
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v4
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
+          name: release-binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          if-no-files-found: error
+          overwrite: true
+          path: |
             mnemo-${{ matrix.goos }}-${{ matrix.goarch }}
             mnemo-${{ matrix.goos }}-${{ matrix.goarch }}.sha256
+
+  validate:
+    name: Validate release assets
+    needs: [scripts, binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify complete artifact set
+        run: bash .github/workflows/release/scripts/release.sh validate release-assets
+
+  publish:
+    name: Publish verified release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, validate]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tagged commit belongs to main
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          git fetch --no-tags origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$(git rev-parse HEAD)"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload draft, verify remote assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash .github/workflows/release/scripts/release.sh publish release-assets "$RELEASE_TAG"

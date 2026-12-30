@@ -12,7 +12,7 @@
 #
 # Environment overrides:
 #   MNEMO_AGENT=cursor bash install.sh
-#   MNEMO_VERSION=v2.1.1 bash install.sh
+#   MNEMO_VERSION: select an existing tag from https://github.com/jmeiracorbal/mnemo/releases
 #   MNEMO_DRY_RUN=true bash install.sh
 
 set -e
