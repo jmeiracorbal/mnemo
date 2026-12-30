@@ -107,7 +107,7 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		truncated := writeMode != protocol.WriteExact && len(content) > limits.MaxObservationLength
 
 		input.Provenance = provenance
-		if _, supplied := args["request_id"]; !supplied {
+		if requestID == "" {
 			requestID = session.requestID("mem_save")
 		}
 		written, err := s.WriteSession(ctx, requestID, protocol.SessionWriteInput{Session: session.Session, Observation: &input})
@@ -168,6 +168,9 @@ func handleUpdate(s MemoryBackend) server.ToolHandlerFunc {
 		if writeMode != protocol.WriteExact && changes.Content != nil {
 			limits, err = s.Limits(ctx)
 			if err != nil { return mcp.NewToolResultError("Failed to read observation limits: " + err.Error()), nil }
+		}
+		if requestID == "" {
+			requestID = uuid.NewString()
 		}
 		obs, err := s.Update(ctx, requestID, input)
 		if err != nil { return mcp.NewToolResultError("Failed to update memory: " + err.Error()), nil }

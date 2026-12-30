@@ -122,6 +122,9 @@ func Invoke(ctx context.Context, api *client.Client,
 		if err := api.CheckProjectOwnership(ctx, protocol.ProjectOwnershipCheckInput{ProjectID: project, ReferenceProjectID: input.Ref.ProjectID}); err != nil {
 			return "", err
 		}
+		if requestID == "" {
+			requestID = uuid.NewString()
+		}
 		updated, err := api.Update(ctx, requestID, input)
 		if err != nil { return "", err }
 		return jsonText(updated)
@@ -139,6 +142,9 @@ func Invoke(ctx context.Context, api *client.Client,
 		publicType, err := protocol.RedactCaptureText(input.Type)
 		if err != nil { return "", err }
 		input.Provenance = provenance
+		if requestID == "" {
+			requestID = uuid.NewString()
+		}
 		written, err := api.WriteSession(ctx, requestID, protocol.SessionWriteInput{Session: session, Observation: &input})
 		if err != nil { return "", err }
 		ref := written.Observation.Ref

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
@@ -17,17 +18,30 @@ func (s *Store) protocolResolveSession(ctx context.Context, input protocol.Sessi
 	if err := input.Validate(); err != nil {
 		return "", err
 	}
+	var id string
+	var err error
 	if input.AgentID != "" {
-		identity, err := domain.NewExecutionIdentity(input.AgentID, input.ProjectID, input.NativeID)
-		if err != nil {
+		identity, identityErr := domain.NewExecutionIdentity(input.AgentID, input.ProjectID, input.NativeID)
+		if identityErr != nil {
 			return "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid native execution identity"}
 		}
 		if input.InstanceID != "" {
-			return s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
+			id, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
+		} else {
+			id, err = s.ensureExecutionSession(ctx, identity, input.Directory)
 		}
-		return s.ensureExecutionSession(ctx, identity, input.Directory)
+	} else {
+		id, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
 	}
-	return s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
+	if err != nil {
+		return "", err
+	}
+	// A resolved session is mandatory. A corrupt stored identity must not
+	// become a standalone observation or a successful lifecycle outcome.
+	if strings.TrimSpace(id) == "" {
+		return "", errors.New("controller resolved an empty session identity")
+	}
+	return id, nil
 }
 
 // protocolSessionWrite runs only after ApplyCommand has reserved the durable

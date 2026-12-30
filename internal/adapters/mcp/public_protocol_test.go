@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -364,5 +365,57 @@ func TestMCPSuggestionsDoNotExposePrivateText(t *testing.T) {
 				t.Fatal("suggestion preparation modified the durable request")
 			}
 		})
+	}
+}
+
+func TestMCPSaveUsesFinalAuthenticatedRequestIdentity(t *testing.T) {
+	dataDir := t.TempDir()
+	if _, err := requestauth.EnsureKey(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	_, first, signer, request := credentialRuntimeAt(t, dataDir)
+	_, second, _, _ := credentialRuntimeAt(t, dataDir)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"title": "Title", "content": "Content", "project": "project-1", "directory": dir}
+	call := request("mem_save", signedArgs(t, signer, "native-session", "project-1", "mem_save", args))
+	var ids []string
+	for _, runtime := range []*Runtime{first, second} {
+		backend := &recordingProtocolBackend{}
+		result, err := handleSave(backend, runtime)(context.Background(), call)
+		if err != nil || result == nil || result.IsError || backend.requestID == "" {
+			t.Fatalf("authenticated save failed: %+v (%v)", result, err)
+		}
+		ids = append(ids, backend.requestID)
+	}
+	if ids[0] != ids[1] {
+		t.Fatalf("authenticated request identity changed between transports: %v", ids)
+	}
+}
+
+func TestMCPAssignsOptionalRequestIDsForUnauthenticatedWrites(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
+	backend := &recordingProtocolBackend{}
+	for _, tool := range []string{"mem_save", "mem_update"} {
+		args := map[string]any{"project": "project-1", "directory": dir, "title": "Title", "content": "Content"}
+		handler := handleSave(backend, runtime)
+		if tool == "mem_update" {
+			args["ref"] = "mnemo://project-1/observations/obs-recorder"
+			handler = handleUpdate(backend)
+		}
+		previous := ""
+		for range 2 {
+			result, err := handler(context.Background(), makeProtocolToolRequest(t, tool, args))
+			if err != nil || result == nil || result.IsError || backend.requestID == "" || backend.requestID == previous {
+				t.Fatalf("%s did not assign a fresh request ID: %+v (%v)", tool, result, err)
+			}
+			previous = backend.requestID
+		}
 	}
 }
