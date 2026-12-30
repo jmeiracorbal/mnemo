@@ -27,7 +27,8 @@ identity to the call itself, and the MCP server accepts it only if it is signed.
    `_mnemo_credential`.
 3. The MCP server (`MNEMO_AGENT=cursor`) loads the key at startup, verifies the
    credential against the exact agent, project, tool and arguments, then derives
-   the identity with the adapter and sends `session.resolve`.
+   the identity with the adapter and sends `session.write` with the verified
+   execution, transport ownership and one typed memory mutation.
 
 The credential binds agent, project, native ID, tool, a digest of the
 arguments, a timestamp (30 s window) and a one-time nonce. A value supplied by
@@ -55,18 +56,16 @@ single-use per process. Two processes could both accept one credential within
 its 30 s window. Writes therefore take their idempotency key from the verified
 nonce and the operation (`mem_save`, `mem_save_prompt`, `mem_session_summary`,
 `mem_capture_passive`), never from the token text, so a replay reaches the
-controller with the same key and creates no second memory. `session.resolve`
-keeps a fresh key: resolving is idempotent and must not skip transport
-ownership. A `request_id` supplied explicitly to `mem_save` is used as given.
+controller with the same key and creates no second memory. A `request_id`
+supplied explicitly to `mem_save` is used as given.
 
-Known limitation: resolving the session and writing are separate controller
-commands. If the first process closed and a second one replays the credential,
-the write is rejected (`request_id_reuse`) but the second process has already
-resolved a successor session, which stays empty and open until that process
-closes. Removing it needs resolution and write in one controller transaction,
-a separate architectural decision. The controller integration test checks
-that replay does not duplicate memory or move the original observation;
-the successor's remaining open is not a required behavior.
+The durable command reserves the request identity before resolving the session.
+An identical request replays its committed outcome. A replay from another
+transport changes the command payload and is rejected as `request_id_reuse`
+before any session resolution or rebinding. It cannot create an empty successor,
+including after the first transport closed. A new valid request may establish
+a successor according to the same controller-owned lifecycle. A rejected
+mutation rolls back session creation and binding together with the memory write.
 
 It protects against a model that invents or copies an identity, a prompt
 injection that does the same, and a hook that does not run (the call is then

@@ -91,9 +91,9 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		session, err := runtime.resolveSession(ctx, s, project, directory, req)
+		session, err := runtime.sessionWriteContext(project, directory, req)
 		if err != nil {
-			return mcp.NewToolResultError("No active session: " + err.Error()), nil
+			return mcp.NewToolResultError("Invalid execution identity: " + err.Error()), nil
 		}
 		provenance := mcpProvenance("mem_save")
 
@@ -106,16 +106,16 @@ func handleSave(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc {
 		}
 		truncated := writeMode != protocol.WriteExact && len(content) > limits.MaxObservationLength
 
-		input.SessionID = session.ID
 		input.Provenance = provenance
 		if _, supplied := args["request_id"]; !supplied {
 			requestID = session.requestID("mem_save")
 		}
-		ref, err := s.Create(ctx, requestID, input)
+		written, err := s.WriteSession(ctx, requestID, protocol.SessionWriteInput{Session: session.Session, Observation: &input})
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save: " + err.Error()), nil
 		}
 
+		ref := written.Observation.Ref
 		msg := fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", publicTitle, publicType, ref.String())
 		if topicKey == "" && suggestions.TopicKey != "" {
 			msg += fmt.Sprintf("\nSuggested topic_key: %s", suggestions.TopicKey)
@@ -211,15 +211,17 @@ func handleSavePrompt(s MemoryBackend, runtime *Runtime) server.ToolHandlerFunc 
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		session, err := runtime.resolveSession(ctx, s, project, directory, req)
+		session, err := runtime.sessionWriteContext(project, directory, req)
 		if err != nil {
-			return mcp.NewToolResultError("No active session: " + err.Error()), nil
+			return mcp.NewToolResultError("Invalid execution identity: " + err.Error()), nil
 		}
 		provenance := mcpProvenance("mem_save_prompt")
 
-		err = s.CreatePrompt(ctx, session.requestID("mem_save_prompt"), protocol.PromptCreateInput{
-			SessionID: session.ID, ProjectID: project, Content: content,
-			Provenance: provenance,
+		_, err = s.WriteSession(ctx, session.requestID("mem_save_prompt"), protocol.SessionWriteInput{
+			Session: session.Session,
+			Prompt: &protocol.PromptCreateInput{
+				ProjectID: project, Content: content, Provenance: provenance,
+			},
 		})
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save prompt: " + err.Error()), nil

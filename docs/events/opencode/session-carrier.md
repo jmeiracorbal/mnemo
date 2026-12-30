@@ -18,8 +18,8 @@ This is a platform-specific contract, not an MCP-standard identity. The
 empirical regression below checks the published runtime against this contract.
 Older versions or callers without that metadata cannot perform
 session-associated writes. Mnemo never substitutes a hook's last session.
-The controller combines this verified identity and MCP transport ownership
-in one `session.resolve` command.
+The controller combines this verified identity, MCP transport ownership and
+memory mutation in one durable `session.write` command.
 
 ## Empirical regression
 

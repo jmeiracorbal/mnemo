@@ -20,6 +20,22 @@ type SessionResolveInput struct {
 	NativeID string `json:"native_id,omitempty"`
 }
 
+// Validate requires an explicit native execution, a transport instance, or
+// both. A partially supplied identity never selects a transport-only session.
+func (input SessionResolveInput) Validate() error {
+	if strings.TrimSpace(input.ProjectID) == "" || strings.TrimSpace(input.Directory) == "" {
+		return &Error{Code: CodeInvalidRequest, Message: "project_id and directory are required"}
+	}
+	mcpIdentity := strings.TrimSpace(input.InstanceID) != ""
+	nativeIdentity := strings.TrimSpace(input.AgentID) != "" && strings.TrimSpace(input.NativeID) != ""
+	if (input.AgentID != "" || input.NativeID != "") && !nativeIdentity ||
+		(input.InstanceID != "" && !mcpIdentity) ||
+		(!mcpIdentity && (!nativeIdentity || input.PID != 0)) {
+		return &Error{Code: CodeInvalidRequest, Message: "session identity requires complete native identity, MCP instance identity, or both"}
+	}
+	return nil
+}
+
 type SessionResolveOutput struct {
 	SessionID string `json:"session_id"`
 }

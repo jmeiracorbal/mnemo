@@ -46,11 +46,10 @@ func Invoke(ctx context.Context, api *client.Client,
 		data, err := json.MarshalIndent(value, "", "  ")
 		return string(data), err
 	}
-	// Only session-associated tools invoke resolve, after decoding their input.
-	resolve := func() (string, error) {
-		return api.ResolveSession(ctx, uuid.NewString(), protocol.SessionResolveInput{
-			ProjectID: project, Directory: directory, AgentID: agent, NativeID: nativeID,
-		})
+	// Native callers provide identity; the controller resolves it inside a
+	// durable memory write, never in a preceding mutation.
+	session := protocol.SessionResolveInput{
+		ProjectID: project, Directory: directory, AgentID: agent, NativeID: nativeID,
 	}
 	provenance := protocol.Provenance{AgentID: agent, SourceKindID: "agent_adapter", ToolID: tool}
 	switch tool {
@@ -139,44 +138,39 @@ func Invoke(ctx context.Context, api *client.Client,
 		if err != nil { return "", err }
 		publicType, err := protocol.RedactCaptureText(input.Type)
 		if err != nil { return "", err }
-		sessionID, err := resolve()
-		if err != nil { return "", err }
-		input.SessionID = sessionID
 		input.Provenance = provenance
-		ref, err := api.Create(ctx, requestID, input)
+		written, err := api.WriteSession(ctx, requestID, protocol.SessionWriteInput{Session: session, Observation: &input})
 		if err != nil { return "", err }
+		ref := written.Observation.Ref
 		return fmt.Sprintf("Memory saved: %q (%s)\nReference: %s", publicTitle, publicType, ref.String()), nil
 	case "mem_save_prompt":
 		content, err := toolargs.RequiredString(args, "content")
 		if err != nil { return "", err }
-		sessionID, err := resolve()
-		if err != nil { return "", err }
-		if err := api.CreatePrompt(ctx, uuid.NewString(), protocol.PromptCreateInput{
-			ProjectID: project, SessionID: sessionID, Content: content, Provenance: provenance,
+		if _, err := api.WriteSession(ctx, uuid.NewString(), protocol.SessionWriteInput{
+			Session: session,
+			Prompt: &protocol.PromptCreateInput{ProjectID: project, Content: content, Provenance: provenance},
 		}); err != nil { return "", err }
 		return fmt.Sprintf("Prompt saved: %q", content), nil
 	case "mem_session_summary":
 		content, err := toolargs.RequiredString(args, "content")
 		if err != nil { return "", err }
-		sessionID, err := resolve()
-		if err != nil { return "", err }
-		_, err = api.Create(ctx, uuid.NewString(), protocol.ObservationCreateInput{
-			ProjectID: project, SessionID: sessionID, Type: "session_summary",
-			Title: fmt.Sprintf("Session summary: %s", project),
-			Content: content, Provenance: provenance,
+		_, err = api.WriteSession(ctx, uuid.NewString(), protocol.SessionWriteInput{
+			Session: session,
+			Observation: &protocol.ObservationCreateInput{
+				ProjectID: project, Type: "session_summary",
+				Title: fmt.Sprintf("Session summary: %s", project),
+				Content: content, Provenance: provenance,
+			},
 		})
 		if err != nil { return "", err }
 		return fmt.Sprintf("Session summary saved for project %q", project), nil
 	case "mem_capture_passive":
 		input, err := toolargs.Passive(args, project, "pi-extension")
 		if err != nil { return "", err }
-		sessionID, err := resolve()
-		if err != nil { return "", err }
-		input.SessionID = sessionID
 		input.Provenance = provenance
-		value, err := api.CapturePassive(ctx, uuid.NewString(), input)
+		written, err := api.WriteSession(ctx, uuid.NewString(), protocol.SessionWriteInput{Session: session, Passive: &input})
 		if err != nil { return "", err }
-		return jsonText(value)
+		return jsonText(written.Passive)
 	default:
 		return "", fmt.Errorf("unknown native Mnemo tool %q", tool)
 	}

@@ -23,17 +23,19 @@ func handleSessionSummary(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		session, err := runtime.resolveSession(ctx, s, project, directory, req)
+		session, err := runtime.sessionWriteContext(project, directory, req)
 		if err != nil {
-			return mcp.NewToolResultError("No active session: " + err.Error()), nil
+			return mcp.NewToolResultError("Invalid execution identity: " + err.Error()), nil
 		}
 		provenance := mcpProvenance("mem_session_summary")
 
-		_, err = s.Create(ctx, session.requestID("mem_session_summary"), protocol.ObservationCreateInput{
-			SessionID: session.ID, ProjectID: project, Type: "session_summary",
-			Title: fmt.Sprintf("Session summary: %s", project),
-			Content: content,
-			Provenance: provenance,
+		_, err = s.WriteSession(ctx, session.requestID("mem_session_summary"), protocol.SessionWriteInput{
+			Session: session.Session,
+			Observation: &protocol.ObservationCreateInput{
+				ProjectID: project, Type: "session_summary",
+				Title: fmt.Sprintf("Session summary: %s", project),
+				Content: content, Provenance: provenance,
+			},
 		})
 		if err != nil {
 			return mcp.NewToolResultError("Failed to save session summary: " + err.Error()), nil
@@ -55,18 +57,20 @@ func handleCapturePassive(s MemoryBackend, runtime *Runtime) server.ToolHandlerF
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 
-		session, err := runtime.resolveSession(ctx, s, project, directory, req)
+		session, err := runtime.sessionWriteContext(project, directory, req)
 		if err != nil {
-			return mcp.NewToolResultError("No active session: " + err.Error()), nil
+			return mcp.NewToolResultError("Invalid execution identity: " + err.Error()), nil
 		}
 
-		input.SessionID = session.ID
 		input.Provenance = mcpProvenance("mem_capture_passive")
-		result, err := s.CapturePassive(ctx, session.requestID("mem_capture_passive"), input)
+		written, err := s.WriteSession(ctx, session.requestID("mem_capture_passive"), protocol.SessionWriteInput{
+			Session: session.Session, Passive: &input,
+		})
 		if err != nil {
 			return mcp.NewToolResultError("Passive capture failed: " + err.Error()), nil
 		}
 
+		result := written.Passive
 		msg := fmt.Sprintf(
 			"Passive capture complete: extracted=%d saved=%d duplicates=%d",
 			result.Extracted, result.Saved, result.Duplicates,

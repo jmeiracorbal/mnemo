@@ -12,13 +12,10 @@ import (
 type MemoryBackend interface {
 	Search(context.Context, protocol.ObservationSearchInput) ([]protocol.ObservationMatch, error)
 	ListObservations(context.Context, protocol.ObservationListInput) (protocol.ObservationListOutput, error)
-	ResolveSession(context.Context, string, protocol.SessionResolveInput) (string, error)
+	WriteSession(context.Context, string, protocol.SessionWriteInput) (protocol.SessionWriteOutput, error)
 	CloseSession(context.Context, string, protocol.SessionCloseInput) error
-	Create(context.Context, string, protocol.ObservationCreateInput) (protocol.ResourceRef, error)
 	Update(context.Context, string, protocol.ObservationUpdateInput) (protocol.Observation, error)
 	Delete(context.Context, string, protocol.ResourceRef) error
-	CreatePrompt(context.Context, string, protocol.PromptCreateInput) error
-	CapturePassive(context.Context, string, protocol.CapturePassiveInput) (protocol.CapturePassiveOutput, error)
 	Context(context.Context, protocol.ContextBuildInput) (string, error)
 	ListTags(context.Context, string) ([]protocol.TagInfo, error)
 	TagStats(context.Context, protocol.TagStatsInput) ([]protocol.TagInfo, error)
