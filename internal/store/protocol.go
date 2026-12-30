@@ -461,38 +461,21 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 	case protocol.OperationSessionResolve:
 		var input protocol.SessionResolveInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid session.resolve input"}
-			break
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid session.resolve input"}
 		}
-		if input.ProjectID == "" || input.Directory == "" {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id and directory are required"}
-			break
-		}
-		mcpIdentity := strings.TrimSpace(input.InstanceID) != ""
-		nativeIdentity := input.AgentID != "" && input.NativeID != ""
-		if (input.AgentID == "") != (input.NativeID == "") || (input.InstanceID != "" && !mcpIdentity) ||
-			(!mcpIdentity && (!nativeIdentity || input.PID != 0)) {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "session.resolve requires complete native identity, MCP instance identity, or both"}
-			break
-		}
-		var sessionID string
-		var err error
-		if nativeIdentity {
-			var identity domain.ExecutionIdentity
-			identity, err = domain.NewExecutionIdentity(input.AgentID, input.ProjectID, input.NativeID)
-			if err != nil {
-				return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid native execution identity"}
-			}
-			if mcpIdentity {
-				sessionID, err = s.resolveMCPExecutionSession(ctx, identity, input.Directory, input.InstanceID, input.PID)
-			} else {
-				sessionID, err = s.ensureExecutionSession(ctx, identity, input.Directory)
-			}
-		} else {
-			sessionID, err = s.ResolveMCPInstanceSession(ctx, input.ProjectID, input.Directory, input.InstanceID, input.PID)
-		}
+		id, err := s.protocolResolveSession(ctx, input)
 		if err != nil { return nil, err }
-		result = protocol.SessionResolveOutput{SessionID: sessionID}
+		result = protocol.SessionResolveOutput{SessionID: id}
+	case protocol.OperationSessionWrite:
+		var input protocol.SessionWriteInput
+		decoder := json.NewDecoder(strings.NewReader(string(request.Payload)))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid session.write input"}
+		}
+		written, err := s.protocolSessionWrite(ctx, input)
+		if err != nil { return nil, err }
+		result = written
 	case protocol.OperationSessionClose:
 		var input protocol.SessionCloseInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil {
@@ -533,61 +516,20 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		result = protocol.TagMergeOutput{Observations: observations, Sessions: sessions, CanonicalTo: domain.NormalizeTag(input.To)}
 	case protocol.OperationPromptCreate:
 		var input protocol.PromptCreateInput
-		if err := json.Unmarshal(request.Payload, &input); err != nil || input.ProjectID == "" || input.SessionID == "" || input.Content == "" {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, session_id and content are required"}
-			break
+		if err := json.Unmarshal(request.Payload, &input); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid prompt.create input"}
 		}
-		owner, err := projectOwner(ctx, s.q, input.ProjectID)
+		created, err := s.protocolCreatePrompt(ctx, input)
 		if err != nil { return nil, err }
-		input.ProjectID = owner
-		session, err := s.GetSession(ctx, input.SessionID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
-				break
-			}
-			return nil, err
-		}
-		if session.Project != input.ProjectID {
-			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "prompt session does not belong to specified project"}
-			break
-		}
-		if _, err := s.AddPrompt(ctx, AddPromptParams{
-			SessionID: input.SessionID, Project: input.ProjectID, Content: input.Content,
-			Provenance: provenanceFromPublic(input.Provenance),
-		}); err != nil { return nil, err }
-		result = protocol.PromptCreateOutput{Created: true}
+		result = created
 	case protocol.OperationCapturePassive:
 		var input protocol.CapturePassiveInput
-		if err := json.Unmarshal(request.Payload, &input); err != nil || input.ProjectID == "" || input.SessionID == "" || input.Content == "" {
-			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project_id, session_id and content are required"}
-			break
+		if err := json.Unmarshal(request.Payload, &input); err != nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid capture.passive input"}
 		}
-		owner, err := projectOwner(ctx, s.q, input.ProjectID)
+		captured, err := s.protocolCapturePassive(ctx, input)
 		if err != nil { return nil, err }
-		input.ProjectID = owner
-		session, err := s.GetSession(ctx, input.SessionID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
-				break
-			}
-			return nil, err
-		}
-		if session.Project != input.ProjectID {
-			response.Error = &protocol.Error{Code: protocol.CodeProjectMismatch, Message: "passive capture session does not belong to specified project"}
-			break
-		}
-		captured, err := s.PassiveCapture(ctx, PassiveCaptureParams{
-			SessionID: input.SessionID, Project: input.ProjectID,
-			Content: input.Content, Source: input.Source,
-			Provenance: provenanceFromPublic(input.Provenance),
-		})
-		if err != nil { return nil, err }
-		result = protocol.CapturePassiveOutput{
-			Extracted: captured.Extracted, Saved: captured.Saved,
-			Duplicates: captured.Duplicates, SuggestedTags: captured.SuggestedTags,
-		}
+		result = captured
 	case protocol.OperationProjectMerge:
 		input, invalid := decodeProjectPair(request.Payload)
 		if invalid != nil { response.Error = invalid; break }
@@ -818,7 +760,7 @@ func (s *Store) protocolCreateObservation(ctx context.Context, input protocol.Ob
 	}
 	sessionID := input.SessionID
 	if sessionID != "" {
-		// An MCP adapter has already resolved the agent's Mnemo session.
+		// An explicit session is selected by the caller or resolved by the controller.
 		// Never redirect it into a synthetic session or another project.
 		session, err := s.GetSession(ctx, sessionID)
 		if errors.Is(err, sql.ErrNoRows) {

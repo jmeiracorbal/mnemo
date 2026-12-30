@@ -24,20 +24,11 @@ type ctxKey struct{}
 
 type contextCaptureBackend struct {
 	MemoryBackend
-	resolveCtx   context.Context
-	resolveInput protocol.SessionResolveInput
-	closeCtx     context.Context
-	opCtx        context.Context
-	createCalled bool
-}
-
-func (b *contextCaptureBackend) ResolveSession(ctx context.Context, _ string, input protocol.SessionResolveInput) (string, error) {
-	b.resolveCtx = ctx
-	b.resolveInput = input
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	return "session-ctx", nil
+	writeInput protocol.SessionWriteInput
+	closeCtx   context.Context
+	opCtx      context.Context
+	limitsCtx  context.Context
+	writeCalls int
 }
 
 func (b *contextCaptureBackend) CloseSession(ctx context.Context, _ string, _ protocol.SessionCloseInput) error {
@@ -46,32 +37,37 @@ func (b *contextCaptureBackend) CloseSession(ctx context.Context, _ string, _ pr
 }
 
 func (b *contextCaptureBackend) Limits(ctx context.Context) (protocol.LimitsOutput, error) {
+	b.limitsCtx = ctx
 	if err := ctx.Err(); err != nil {
 		return protocol.LimitsOutput{}, err
 	}
 	return protocol.LimitsOutput{MaxObservationLength: 10000}, nil
 }
 
-func (b *contextCaptureBackend) Create(ctx context.Context, _ string, input protocol.ObservationCreateInput) (protocol.ResourceRef, error) {
-	b.createCalled = true
+func (b *contextCaptureBackend) WriteSession(ctx context.Context, _ string, input protocol.SessionWriteInput) (protocol.SessionWriteOutput, error) {
+	b.writeCalls++
 	b.opCtx = ctx
+	b.writeInput = input
+	var output protocol.SessionWriteOutput
 	if err := ctx.Err(); err != nil {
-		return protocol.ResourceRef{}, err
+		return output, err
 	}
-	return protocol.NewObservationRef(input.ProjectID, "obs-ctx")
-}
-
-func (b *contextCaptureBackend) CreatePrompt(ctx context.Context, _ string, _ protocol.PromptCreateInput) error {
-	b.opCtx = ctx
-	return ctx.Err()
-}
-
-func (b *contextCaptureBackend) CapturePassive(ctx context.Context, _ string, _ protocol.CapturePassiveInput) (protocol.CapturePassiveOutput, error) {
-	b.opCtx = ctx
-	if err := ctx.Err(); err != nil {
-		return protocol.CapturePassiveOutput{}, err
+	if err := input.Validate(); err != nil {
+		return output, err
 	}
-	return protocol.CapturePassiveOutput{}, nil
+	switch {
+	case input.Observation != nil:
+		ref, err := protocol.NewObservationRef(input.Session.ProjectID, "obs-ctx")
+		if err != nil {
+			return output, err
+		}
+		output.Observation = &protocol.ObservationCreateOutput{Ref: ref}
+	case input.Prompt != nil:
+		output.Prompt = &protocol.PromptCreateOutput{Created: true}
+	case input.Passive != nil:
+		output.Passive = &protocol.CapturePassiveOutput{}
+	}
+	return output, nil
 }
 
 func resultText(result *gomcp.CallToolResult) string {
@@ -133,11 +129,30 @@ func TestMCPRequestContextPropagation(t *testing.T) {
 				if err != nil || res == nil || res.IsError {
 					t.Fatalf("%s failed: res=%+v err=%v", tc.name, res, err)
 				}
-				if backend.resolveCtx != reqCtx || backend.opCtx != reqCtx {
-					t.Fatalf("%s did not propagate request context across resolve/op", tc.name)
+				if backend.opCtx != reqCtx || backend.writeCalls != 1 {
+					t.Fatalf("%s did not issue exactly one write with the original context", tc.name)
 				}
-				if backend.resolveInput.AgentID != string(agents.AgentClaudeCode) || backend.resolveInput.NativeID != "claude-ctx-session" || backend.resolveInput.InstanceID != "mcp-ctx" {
-					t.Fatalf("%s did not preserve atomic execution identity in ResolveSession: %+v", tc.name, backend.resolveInput)
+				input := backend.writeInput.Session
+				if input.AgentID != string(agents.AgentClaudeCode) || input.NativeID != "claude-ctx-session" || input.InstanceID != "mcp-ctx" || input.ProjectID != "project-ctx" || input.Directory != dir {
+					t.Fatalf("%s lost execution identity in session.write: %+v", tc.name, input)
+				}
+				switch tc.name {
+				case "mem_save":
+					if backend.writeInput.Observation == nil || backend.writeInput.Observation.Content != "Content" {
+						t.Fatalf("wrong observation: %+v", backend.writeInput)
+					}
+				case "mem_session_summary":
+					if backend.writeInput.Observation == nil || backend.writeInput.Observation.Type != "session_summary" {
+						t.Fatalf("wrong summary: %+v", backend.writeInput)
+					}
+				case "mem_save_prompt":
+					if backend.writeInput.Prompt == nil || backend.writeInput.Prompt.Content != "Prompt body" {
+						t.Fatalf("wrong prompt: %+v", backend.writeInput)
+					}
+				case "mem_capture_passive":
+					if backend.writeInput.Passive == nil || backend.writeInput.Passive.Source != "mcp-passive" {
+						t.Fatalf("wrong capture: %+v", backend.writeInput)
+					}
 				}
 			})
 		}
@@ -151,7 +166,7 @@ func TestMCPRequestContextPropagation(t *testing.T) {
 		}
 	})
 
-	t.Run("save stops before Create when request context is already canceled", func(t *testing.T) {
+	t.Run("save stops before write when request context is already canceled", func(t *testing.T) {
 		backend := &contextCaptureBackend{}
 		runtime := &Runtime{instanceID: "mcp-ctx", pid: 1}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -167,13 +182,41 @@ func TestMCPRequestContextPropagation(t *testing.T) {
 		if res == nil || !res.IsError || !strings.Contains(resultText(res), context.Canceled.Error()) {
 			t.Fatalf("expected canceled tool error, got %+v", res)
 		}
-		if backend.resolveCtx != ctx {
-			t.Fatal("ResolveSession did not receive canceled request context")
+		if backend.limitsCtx != ctx {
+			t.Fatal("Limits did not receive canceled request context")
 		}
-		if backend.createCalled {
-			t.Fatal("Create was called after ResolveSession failed with canceled context")
+		if backend.writeCalls != 0 {
+			t.Fatal("session.write was called after the canceled query")
 		}
 	})
+}
+
+func TestMCPRejectsUnverifiedSessionWritesBeforeDispatch(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-ctx"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []agents.Agent{agents.AgentCodex, agents.AgentOpenCode, agents.AgentCursor} {
+		t.Run(string(agent), func(t *testing.T) {
+			runtime := &Runtime{instanceID: "mcp-ctx", pid: 1, agent: agent}
+			backend := &contextCaptureBackend{}
+			for name, handler := range map[string]server.ToolHandlerFunc{
+				"mem_save": handleSave(backend, runtime),
+				"mem_save_prompt": handleSavePrompt(backend, runtime),
+				"mem_session_summary": handleSessionSummary(backend, runtime),
+				"mem_capture_passive": handleCapturePassive(backend, runtime),
+			} {
+				req := makeProtocolToolRequest(t, name, map[string]any{
+					"project": "project-ctx", "directory": dir, "title": "Title", "content": "Content",
+					"session_id": "unverified", "conversation_id": "unverified",
+				})
+				result, err := handler(context.Background(), req)
+				if err != nil || result == nil || !result.IsError || backend.writeCalls != 0 {
+					t.Fatalf("%s accepted an unverified call: %+v (%v)", name, result, err)
+				}
+			}
+		})
+	}
 }
 
 type blockingControllerStore struct {

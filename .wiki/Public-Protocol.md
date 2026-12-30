@@ -16,7 +16,7 @@ The operation catalog classifies each operation as query, command or event. The 
 |---|---|
 | Observations | observation.create, observation.get, observation.search, observation.list, observation.update, observation.delete |
 | Context | context.build |
-| Sessions and prompts | session.resolve, session.close, session.mcp_instances.list, prompt.create |
+| Sessions and prompts | session.resolve, session.write, session.close, session.mcp_instances.list, prompt.create |
 | Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
@@ -28,13 +28,23 @@ The [catalog](https://github.com/jmeiracorbal/mnemo/blob/main/protocol/operation
 
 ## Session resolution
 
-`session.resolve` accepts native identity (`agent_id`, `native_id`), explicit
-transport identity (`instance_id`, `pid`), or both. Configured MCP adapters
-submit both identities in one durable command; the controller creates or
-resolves the session and its association atomically. Independent native
-executions sharing a connection remain separate. A missing native identity
-must not trigger transport-only resolution for a configured agent.
-The existing explicit binding operation is not part of routine MCP resolution.
+`session.write` accepts an explicit session resolution context (native
+identity, transport ownership, or both) and exactly one existing typed
+observation, prompt or passive capture mutation. The selected write must
+match the execution's project and cannot specify a stored session ID.
+Configured adapters verify their native carrier before submission. The
+controller reserves the request identity, resolves the session and its
+ownership, and commits the write and durable result together. Rejected
+mutations leave no partial session, binding or memory effects; identical
+requests return the stored outcome, and a changed payload with the same
+request ID is rejected before resolving a session.
+
+`session.resolve` retains its independent lifecycle contract. Standalone
+observation creation and writes to explicitly resolved sessions retain their
+existing public contracts. Agent adapters do not use those operations as
+an alternative to `session.write`. Independent native executions sharing
+a connection remain separate; missing native identity never triggers
+transport-only resolution for a configured agent.
 
 ## Requests and errors
 
@@ -54,7 +64,7 @@ An authorized `project.merge` or `project.identity.migrate` persists the source-
 
 ### Retired session binding operation
 
-`session.resolve` is the only public session resolution operation. The unused `session.bind_execution` operation has been removed from the catalog and Go client. Callers must provide native and/or MCP transport identity, not choose a stored session for rebinding. Previously committed request results replay unchanged with the same request ID and payload bytes. An unprocessed request for a retired operation receives a recorded permanent rejection; no obsolete execution path is retained.
+`session.resolve` is the independent public session resolution operation; `session.write` resolves ownership inside an atomic memory mutation. The unused `session.bind_execution` operation has been removed from the catalog and Go client. Callers must provide native and/or MCP transport identity, not choose a stored session for rebinding. Previously committed request results replay unchanged with the same request ID and payload bytes. An unprocessed request for a retired operation receives a recorded permanent rejection; no obsolete execution path is retained.
 
 ### Open MCP instances
 

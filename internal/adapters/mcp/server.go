@@ -116,10 +116,12 @@ func (r *Runtime) Close(ctx context.Context, s MemoryBackend) error {
 	return s.CloseSession(ctx, uuid.NewString(), protocol.SessionCloseInput{InstanceID: r.instanceID})
 }
 
-func (r *Runtime) resolveSession(ctx context.Context, s MemoryBackend, project, directory string, req mcp.CallToolRequest) (resolvedSession, error) {
+// sessionWriteContext verifies the call and builds the explicit execution
+// context. No controller mutation takes place before the memory write.
+func (r *Runtime) sessionWriteContext(project, directory string, req mcp.CallToolRequest) (sessionWriteContext, error) {
 	identity, native, nonce, err := r.executionIdentity(project, req)
 	if err != nil {
-		return resolvedSession{}, err
+		return sessionWriteContext{}, err
 	}
 	input := protocol.SessionResolveInput{
 		ProjectID: project, Directory: directory, InstanceID: r.instanceID, PID: r.pid,
@@ -128,12 +130,10 @@ func (r *Runtime) resolveSession(ctx context.Context, s MemoryBackend, project, 
 		input.AgentID = identity.Agent
 		input.NativeID = identity.NativeID
 	}
-	// The controller resolves the session and its binding in one command.
-	id, err := s.ResolveSession(ctx, uuid.NewString(), input)
-	if err != nil {
-		return resolvedSession{}, err
+	if err := input.Validate(); err != nil {
+		return sessionWriteContext{}, err
 	}
-	return resolvedSession{ID: id, nonce: nonce}, nil
+	return sessionWriteContext{Session: input, nonce: nonce}, nil
 }
 
 // supportsSessionWrites is a transport capability, not a platform exception.
@@ -227,10 +227,10 @@ func (r *Runtime) executionIdentity(project string, req mcp.CallToolRequest) (do
 // requestIDNamespace scopes the identifiers derived from authenticated requests.
 var requestIDNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("mnemo.requestauth.v1"))
 
-// resolvedSession is a session resolved for one authenticated tool call.
-type resolvedSession struct {
-	ID    string
-	nonce string
+// sessionWriteContext carries the verified execution and request identity.
+type sessionWriteContext struct {
+	Session protocol.SessionResolveInput
+	nonce   string
 }
 
 // requestID returns the idempotency key of one of the call's writes. When the
@@ -238,7 +238,7 @@ type resolvedSession struct {
 // operation, so a replay of the same credential in another MCP process reaches
 // the controller with the same key and has no second effect. Agents that do
 // not authenticate their calls have no nonce and keep a fresh random key.
-func (s resolvedSession) requestID(operation string) string {
+func (s sessionWriteContext) requestID(operation string) string {
 	if s.nonce == "" {
 		return uuid.NewString()
 	}

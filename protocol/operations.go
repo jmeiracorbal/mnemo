@@ -34,6 +34,7 @@ const (
 	OperationObservationTimeline Operation = "observation.timeline"
 	OperationContextBuild Operation = "context.build"
 	OperationSessionResolve Operation = "session.resolve"
+	OperationSessionWrite Operation = "session.write"
 	OperationSessionClose Operation = "session.close"
 	OperationSessionMCPInstancesList Operation = "session.mcp_instances.list"
 	OperationDeliveryFailuresCheck Operation = "delivery.failures.check"
@@ -80,6 +81,7 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationObservationTimeline, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationContextBuild, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationSessionResolve, Kind: KindCommand, RequiresPayload: true},
+	{Name: OperationSessionWrite, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionClose, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationSessionMCPInstancesList, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationDeliveryFailuresCheck, Kind: KindQuery, RequiresPayload: false},

@@ -180,6 +180,19 @@ func (c *Client) Stats(ctx context.Context) (protocol.StatsOutput, error) {
 	return output, nil
 }
 
+// WriteSession resolves execution ownership and applies a typed memory write
+// in one durable controller command. Retries reuse the same request ID and input.
+func (c *Client) WriteSession(ctx context.Context, requestID string, input protocol.SessionWriteInput) (protocol.SessionWriteOutput, error) {
+	var output protocol.SessionWriteOutput
+	if err := input.Validate(); err != nil {
+		return output, err
+	}
+	if err := c.invoke(ctx, protocol.OperationSessionWrite, requestID, input, &output); err != nil {
+		return output, err
+	}
+	return output, output.ValidateFor(input)
+}
+
 func (c *Client) ResolveSession(ctx context.Context, requestID string, input protocol.SessionResolveInput) (string, error) {
 	var output protocol.SessionResolveOutput
 	if err := c.invoke(ctx, protocol.OperationSessionResolve, requestID, input, &output); err != nil { return "", err }

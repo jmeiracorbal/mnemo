@@ -23,9 +23,13 @@ If an integration lacks a verified carrier, do not register session-associated
 MCP tools. Other tools remain available.
 
 The controller derives the canonical execution key from agent + project +
-native ID. A single durable `session.resolve` command carries native identity
-and, for MCP, the transport instance and PID. The controller resolves the
-binding and transport ownership in the same transaction. An MCP instance can
+native ID. A single durable `session.write` command carries native identity,
+the transport instance and PID for MCP, and exactly one typed memory mutation.
+The controller reserves the request identity first, then resolves the binding
+and transport ownership and writes memory within the command savepoint.
+A rejected write leaves no session or binding changes. The independent
+`session.resolve` operation remains available for explicit lifecycle consumers,
+not as a preliminary agent memory write. An MCP instance can
 own multiple independent native sessions; it is not their execution identity.
 Existing open native sessions can acquire transport ownership, but another
 active connection cannot steal them. Closing a connection closes its owned
@@ -42,7 +46,7 @@ servers. Its adapter implements `CredentialAdapter`: a `preToolUse` hook runs
 signs the native ID together with the agent, project, tool, arguments and a
 nonce (`internal/requestauth`), and returns the original arguments plus the
 reserved `_mnemo_credential` argument through the hook's `updated_input`. The
-MCP runtime verifies the credential before `session.resolve`; a missing,
+MCP runtime verifies the credential before `session.write`; a missing,
 altered, replayed or expired credential is rejected. See
 [Cursor session credential](../events/cursor/session-carrier.md).
 

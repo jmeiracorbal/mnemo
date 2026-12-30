@@ -39,7 +39,7 @@ Use `CheckProjectOwnership` with the validated workspace and reference project I
 
 See the [client API](https://github.com/jmeiracorbal/mnemo/blob/main/client/client.go) and [Public protocol](Public-Protocol). For typed extensions, exact content and conditional updates, see [Observation extensions](Observation-Extensions).
 
-The former `BindExecutionSession` client method has been removed. Use `ResolveSession` with the explicit native and MCP instance identities in `protocol.SessionResolveInput`. The controller owns session selection and transport ownership.
+The controller owns session selection and transport ownership. For an execution-associated memory mutation, call `WriteSession(ctx, requestID, input)` with a `protocol.SessionWriteInput` carrying the explicit execution identity and exactly one observation, prompt or passive capture. Do not supply a stored session ID or resolve the session in a preceding command. Retry with the identical request ID and payload. The independent `ResolveSession` method remains available for explicit lifecycle use. The former `BindExecutionSession` method has been removed.
 
 `ListOpenMCPInstances(ctx)` reads transport ownership through `session.mcp_instances.list`. `CloseSession(ctx, requestID, input)` uses the existing durable `session.close` command. The reader and closer capabilities are independent, and neither requires opening SQLite or accessing broker APIs.
 

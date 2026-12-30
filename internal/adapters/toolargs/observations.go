@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -32,6 +31,8 @@ func writeArguments(args map[string]any, title, content *string) (protocol.Obser
 	return mode, format, protocol.ValidateObservationWrite(mode, format, title, content)
 }
 
+// requestID validates a caller-supplied identity. Only the transport assigns
+// an absent optional ID, after it has verified the invocation.
 func requestID(args map[string]any, required bool) (string, error) {
 	if raw, ok := args["request_id"]; ok {
 		value, ok := raw.(string)
@@ -43,7 +44,7 @@ func requestID(args map[string]any, required bool) (string, error) {
 	if required {
 		return "", fmt.Errorf("strict or exact writes require a stable request_id; reuse it for retries")
 	}
-	return uuid.NewString(), nil
+	return "", nil
 }
 
 // tags parses the comma-separated agent tool representation. Explicit empty
@@ -145,7 +146,7 @@ func List(args map[string]any) (protocol.ObservationListInput, error) {
 	return protocol.DecodeObservationListInput([]byte(raw))
 }
 
-// Create returns the input and logical request ID before resolving any session.
+// Create decodes the input and optional caller-supplied request ID.
 func Create(args map[string]any, project string) (protocol.ObservationCreateInput, string, error) {
 	out := protocol.ObservationCreateInput{ProjectID: project}
 	for name, dest := range map[string]*string{

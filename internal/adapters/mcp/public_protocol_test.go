@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/requestauth"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	gomcp "github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -15,7 +16,7 @@ import (
 
 type recordingProtocolBackend struct {
 	MemoryBackend
-	sessionID string
+	session protocol.SessionResolveInput
 	created   protocol.ObservationCreateInput
 	requestID string
 	updated protocol.ObservationUpdateInput
@@ -24,17 +25,26 @@ type recordingProtocolBackend struct {
 	contextCalled bool
 }
 
-func (b *recordingProtocolBackend) ResolveSession(_ context.Context, _ string, _ protocol.SessionResolveInput) (string, error) {
-	return b.sessionID, nil
-}
-
-func (b *recordingProtocolBackend) Create(_ context.Context, id string, input protocol.ObservationCreateInput) (protocol.ResourceRef, error) {
+func (b *recordingProtocolBackend) WriteSession(_ context.Context, id string, input protocol.SessionWriteInput) (protocol.SessionWriteOutput, error) {
+	var output protocol.SessionWriteOutput
 	if strings.TrimSpace(id) == "" {
-		return protocol.ResourceRef{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "request ID missing"}
+		return output, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "request ID missing"}
 	}
-	b.created = input
+	if err := input.Validate(); err != nil {
+		return output, err
+	}
+	if input.Observation == nil {
+		return output, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "expected observation"}
+	}
+	b.created = *input.Observation
+	b.session = input.Session
 	b.requestID = id
-	return protocol.NewObservationRef(input.ProjectID, "obs-recorder")
+	ref, err := protocol.NewObservationRef(input.Session.ProjectID, "obs-recorder")
+	if err != nil {
+		return output, err
+	}
+	output.Observation = &protocol.ObservationCreateOutput{Ref: ref}
+	return output, nil
 }
 
 func (*recordingProtocolBackend) CheckProjectOwnership(_ context.Context, input protocol.ProjectOwnershipCheckInput) error {
@@ -89,7 +99,7 @@ func TestMCPSaveUsesPublicContractWithActualAgentSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+	backend := &recordingProtocolBackend{}
 	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
 	request := makeProtocolToolRequest(t, "mem_save", map[string]any{
 		"title": "Decision", "content": "Persisted decision",
@@ -104,7 +114,8 @@ func TestMCPSaveUsesPublicContractWithActualAgentSession(t *testing.T) {
 		t.Fatalf("MCP save failed: %+v", result)
 	}
 	input := backend.created
-	if input.SessionID != "mcp-session-1" || input.ProjectID != "project-1" ||
+	if input.SessionID != "" || backend.session.InstanceID != "test-mcp" || backend.session.Directory != dir ||
+		backend.session.ProjectID != "project-1" || input.ProjectID != "project-1" ||
 		input.Type != "decision" || input.Title != "Decision" {
 		t.Fatalf("MCP lost session or observation fields: %+v", input)
 	}
@@ -164,7 +175,7 @@ func TestMCPSaveStrictCreationRequiresStableRequestIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+	backend := &recordingProtocolBackend{}
 	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
 	args := map[string]any{
 		"title": "Strict", "content": "Create once", "project": "project-1",
@@ -187,7 +198,7 @@ func TestMCPExactWritesForwardTextFormatAndRequestID(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+	backend := &recordingProtocolBackend{}
 	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
 	content := "  {\n  \"value\": \"é\"\n}\n"
 	args := map[string]any{
@@ -316,7 +327,7 @@ func TestMCPSuggestionsDoNotExposePrivateText(t *testing.T) {
 		{"invalid JSON", "mem_save", "Public note", `{"text":"\u003cprivate\u003esecret"}`, "json", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			backend := &recordingProtocolBackend{sessionID: "mcp-session-1"}
+			backend := &recordingProtocolBackend{}
 			args := map[string]any{
 				"project": "project-1", "directory": dir, "type": "manual",
 				"title": tc.title, "content": tc.content,
@@ -354,5 +365,57 @@ func TestMCPSuggestionsDoNotExposePrivateText(t *testing.T) {
 				t.Fatal("suggestion preparation modified the durable request")
 			}
 		})
+	}
+}
+
+func TestMCPSaveUsesFinalAuthenticatedRequestIdentity(t *testing.T) {
+	dataDir := t.TempDir()
+	if _, err := requestauth.EnsureKey(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	_, first, signer, request := credentialRuntimeAt(t, dataDir)
+	_, second, _, _ := credentialRuntimeAt(t, dataDir)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"title": "Title", "content": "Content", "project": "project-1", "directory": dir}
+	call := request("mem_save", signedArgs(t, signer, "native-session", "project-1", "mem_save", args))
+	var ids []string
+	for _, runtime := range []*Runtime{first, second} {
+		backend := &recordingProtocolBackend{}
+		result, err := handleSave(backend, runtime)(context.Background(), call)
+		if err != nil || result == nil || result.IsError || backend.requestID == "" {
+			t.Fatalf("authenticated save failed: %+v (%v)", result, err)
+		}
+		ids = append(ids, backend.requestID)
+	}
+	if ids[0] != ids[1] {
+		t.Fatalf("authenticated request identity changed between transports: %v", ids)
+	}
+}
+
+func TestMCPAssignsOptionalRequestIDsForUnauthenticatedWrites(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".mnemo"), []byte(`{"id":"project-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &Runtime{instanceID: "test-mcp", pid: 1}
+	backend := &recordingProtocolBackend{}
+	for _, tool := range []string{"mem_save", "mem_update"} {
+		args := map[string]any{"project": "project-1", "directory": dir, "title": "Title", "content": "Content"}
+		handler := handleSave(backend, runtime)
+		if tool == "mem_update" {
+			args["ref"] = "mnemo://project-1/observations/obs-recorder"
+			handler = handleUpdate(backend)
+		}
+		previous := ""
+		for range 2 {
+			result, err := handler(context.Background(), makeProtocolToolRequest(t, tool, args))
+			if err != nil || result == nil || result.IsError || backend.requestID == "" || backend.requestID == previous {
+				t.Fatalf("%s did not assign a fresh request ID: %+v (%v)", tool, result, err)
+			}
+			previous = backend.requestID
+		}
 	}
 }

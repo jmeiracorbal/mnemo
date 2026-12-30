@@ -66,3 +66,36 @@ func TestSearchAndListPreserveTypedFilters(t *testing.T) {
 		t.Fatal("accepted unknown list input")
 	}
 }
+
+func TestOptionalRequestIDsRemainUnassignedByArgumentDecoder(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		decode func(map[string]any) (string, error)
+		args map[string]any
+	}{
+		{"create", func(args map[string]any) (string, error) {
+			_, id, err := Create(args, "project")
+			return id, err
+		}, map[string]any{"title": "Title", "content": "Content"}},
+		{"update", func(args map[string]any) (string, error) {
+			_, id, err := Update(args)
+			return id, err
+		}, map[string]any{"ref": "mnemo://project/observations/obs-1", "title": "Updated"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if id, err := tc.decode(tc.args); err != nil || id != "" {
+				t.Fatalf("absent ID assigned by decoder: %q (%v)", id, err)
+			}
+			tc.args["request_id"] = "explicit-request"
+			if id, err := tc.decode(tc.args); err != nil || id != "explicit-request" {
+				t.Fatalf("explicit ID changed: %q (%v)", id, err)
+			}
+			for _, invalid := range []any{"", " ", nil, 1} {
+				tc.args["request_id"] = invalid
+				if _, err := tc.decode(tc.args); err == nil {
+					t.Fatalf("accepted malformed request ID: %v", invalid)
+				}
+			}
+		})
+	}
+}
