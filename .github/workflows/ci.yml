@@ -59,6 +59,12 @@ jobs:
             exit 1
           fi
 
+      - name: Verify release publication contract
+        if: runner.os == 'Linux'
+        run: |
+          bash .github/workflows/release/scripts/check-version-docs.sh
+          bash .github/workflows/release/scripts/release_test.sh
+
       - name: Validate installer syntax
         run: bash -n install.sh
 

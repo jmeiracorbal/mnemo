@@ -8,26 +8,45 @@ or preparing a release.
 The binary version is injected with build flags. The MCP server must advertise
 that same binary version and must not use an independent constant.
 
-The README installation commands are unpinned and follow the latest published
-stable release. Detailed guidance belongs in `.wiki/Installation.md`.
-Concrete pinned examples must refer to a published tag with assets. Search
-for stale references before tagging, including the installer comment.
+README installation commands follow the latest published stable release.
+Detailed guidance belongs in .wiki/Installation.md. To pin an installation,
+select an existing tag from the releases page with MNEMO_VERSION. Do not
+hard-code a concrete installation tag in current documentation or the
+installer comment. CI enforces this rule; historical release notes remain
+unchanged.
+
+## Publication contract
+
+The release workflow verifies the tagged candidate with reusable CI and
+builds the four supported binaries and the scripts archive. Each payload has
+one SHA-256 sidecar. Build jobs upload only workflow artifacts, not public
+release assets. The validation job requires exactly the ten expected files,
+checks their content hashes and verifies the archive format. Pull requests
+that change release automation rehearse the same package assembly without
+release write permissions.
+
+Only the tag publication job can create a GitHub release. It requires successful
+candidate CI and artifact validation, verifies that the commit belongs to
+main, and revalidates the downloaded package. It creates a draft with the
+complete set of assets, confirms the exact remote names, sizes, uploaded
+state and SHA-256 digests, then publishes that draft by release ID. A failed
+upload or verification leaves no newly published version. Prereleases are
+not marked latest. Existing published releases are not overwritten. Inspect
+and remove an incomplete draft explicitly before retrying its workflow.
 
 ## Post-merge release workflow
 
-Only after an approved PR is merged into `main`:
+Only after an approved PR is merged into main:
 
-1. Check out current `main` and fast-forward it with tags.
-2. Update version metadata and documentation for the released behavior, but
-   leave pre-release installation commands functional until the new tag exists.
-3. Run verification and merge the release-ready changes into `main`.
-4. Tag the exact verified `main` commit and publish its release assets only if
-   the release workflow's reusable CI verification passes.
-5. Once assets exist, update any concrete pinned examples and remove temporary
-   beta-only wording from installation documentation and the installer comment.
-6. Run the remote installer in an isolated `HOME` and `MNEMO_INSTALL_DIR`.
+1. Check out current main and fast-forward it with tags.
+2. Run verification and merge release-ready changes into main.
+3. Tag the exact verified main commit. The release workflow publishes the
+   complete package only after all checks pass.
+4. Confirm the published tag and all ten assets. No post-release update to a
+   pinned installation example is needed.
+5. Run the remote installer in an isolated HOME and MNEMO_INSTALL_DIR.
    Verify the downloaded binary version, warning-free global setup, fresh
-   project init/doctor, and one affected command end to end.
+   project init/doctor and one affected command end to end.
 
-Never tag from a feature branch or stale `main`; a local checkout build is not
-a substitute for the isolated remote-install verification.
+Never tag from a feature branch or stale main. A local checkout build is not
+a substitute for isolated remote-install verification.
