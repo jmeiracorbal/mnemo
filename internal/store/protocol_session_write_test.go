@@ -227,8 +227,24 @@ func TestSessionWriteRejectsEmptyStoredSessionIdentity(t *testing.T) {
 				}
 				key := string(operation)
 				raw := mustPublicRequest(t, operation, key, payload)
-				if _, err := applyTestCommand(s, key, raw); err == nil || !strings.Contains(err.Error(), "empty session identity") {
-					t.Fatalf("corrupt identity not rejected: %v", err)
+				result, err := applyTestCommand(s, key, raw)
+				var fault *protocol.DeliveryFault
+				if !errors.As(err, &fault) || fault.Class != protocol.DeliveryTransient ||
+					fault.Reason != protocol.ReasonProcessingFailed || len(result) != 0 {
+					t.Fatalf("corrupt identity did not produce a pending delivery: %s (%v)", result, err)
+				}
+				// DeliveryFault exposes a safe classification; the underlying
+				// cause remains available internally through the error chain.
+				if cause := errors.Unwrap(fault); cause == nil || !strings.Contains(cause.Error(), "empty session identity") {
+					t.Fatalf("unexpected underlying failure: %v", cause)
+				}
+				record := failureRecord(t, s, protocol.DeliveryCommand, protocol.NewDeliveryIdentity(key, raw))
+				if record.Classification != string(protocol.DeliveryTransient) ||
+					record.Reason != string(protocol.ReasonProcessingFailed) || record.ErrorCode != string(protocol.CodeInternal) {
+					t.Fatalf("unexpected durable failure: %+v", record)
+				}
+				if _, err := s.q.GetProcessedMCPCommandResult(ctx, protocol.Version+":"+key); !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("failed command retained an idempotency reservation: %v", err)
 				}
 			}
 			count, err := s.q.CountSessions(ctx)
