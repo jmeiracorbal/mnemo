@@ -156,6 +156,23 @@ func applyConfig(snippet ConfigSnippet) error {
 		if err := json.Unmarshal([]byte(snippet.Content), &patch); err != nil {
 			return fmt.Errorf("parse generated JSON for %s: %w", snippet.Path, err)
 		}
+		if root, ok := patch.(map[string]any); ok {
+			if hooks, ok := root["hooks"].(map[string]any); ok {
+				commands, err := managedHookCommands(hooks)
+				if err != nil {
+					return err
+				}
+				var invalidate func(map[string][]hookPosition) error
+				if snippet.Agent == codexLabel() {
+					invalidate = func(affected map[string][]hookPosition) error {
+						_, err := invalidateCodexHookTrust(snippet.Path, affected)
+						return err
+					}
+				}
+				_, err = reconcileHookCommands(snippet.Path, commands, root, invalidate)
+				return err
+			}
+		}
 		var replace [][]string
 		if snippet.Agent == openCodeLabel() {
 			// Replace the mnemo entry, including the legacy nested location,

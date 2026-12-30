@@ -1,4 +1,4 @@
-Save a comprehensive end-of-session summary. Call this when a session is ending or when significant work is complete. This creates a structured summary that future sessions will use to understand what happened.
+Submit a structured session summary for future recall. Call this when significant work is complete, before context compaction when supported, or before ending a conversation. This saves an observation; it does not start or close the session. The controller owns session identity and lifecycle.
 
 Provide the unique `project` identifier and the session's absolute `directory` workspace. The directory is session metadata, not project identity.
 
@@ -19,6 +19,9 @@ FORMAT — use this exact structure in the content field:
 - ✅ [Completed task 1 — with key implementation details]
 - ✅ [Completed task 2 — mention files changed]
 - 🔲 [Identified but not yet done — for next session]
+
+## Next Steps
+- [Remaining work, if any]
 
 ## Relevant Files
 - path/to/file.ts — [what it does or what changed]

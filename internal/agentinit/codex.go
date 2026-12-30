@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/jmeiracorbal/mnemo/v2/templates"
+	"github.com/pelletier/go-toml/v2"
 )
 
 func codexLabel() string { return "Codex" }
@@ -58,14 +60,6 @@ func codexConfigSnippets(home, mnemoBin string) []ConfigSnippet {
 							"timeout":       10,
 						}},
 					}},
-					"Stop": []any{map[string]any{
-						"matcher": "",
-						"hooks": []any{map[string]any{
-							"type":    "command",
-							"command": filepath.Join(hooksDir, "stop.sh"),
-							"timeout": 10,
-						}},
-					}},
 				},
 			}),
 		},
@@ -75,7 +69,6 @@ func codexConfigSnippets(home, mnemoBin string) []ConfigSnippet {
 func codexRuntimeAssets(_ string) []assetTarget {
 	return []assetTarget{
 		{Asset: "scripts/codex/hooks/session-start.sh", Path: filepath.Join(".codex", "hooks", "session-start.sh"), Mode: 0755},
-		{Asset: "scripts/codex/hooks/stop.sh", Path: filepath.Join(".codex", "hooks", "stop.sh"), Mode: 0755},
 		{Asset: "scripts/codex/hooks/mnemo-protocol.md", Path: filepath.Join(".codex", "hooks", "mnemo-protocol.md"), Mode: 0644},
 	}
 }
@@ -90,13 +83,9 @@ func codexUninstallConfig(home string) ([]string, error) {
 		return removed, err
 	}
 
-	hooksPath := filepath.Join(home, ".codex", "hooks.json")
-	hooksDir := filepath.Join(home, ".codex", "hooks")
-	changed, err = removeHookCommands(hooksPath, map[string]string{
-		"SessionStart": filepath.Join(hooksDir, "session-start.sh"),
-		"Stop":         filepath.Join(hooksDir, "stop.sh"),
+	paths, err = codexRemoveHookCommands(home, map[string]string{
+		"SessionStart": filepath.Join(home, ".codex", "hooks", "session-start.sh"),
 	})
-	paths, err = appendChanged(hooksPath, changed, err)
 	removed = append(removed, paths...)
 	return removed, err
 }
@@ -133,12 +122,15 @@ func codexCheckRuntime(home string) Check {
 	paths := []string{
 		filepath.Join(home, ".codex", "hooks.json"),
 		filepath.Join(home, ".codex", "hooks", "session-start.sh"),
-		filepath.Join(home, ".codex", "hooks", "stop.sh"),
 		filepath.Join(home, ".codex", "hooks", "mnemo-protocol.md"),
 	}
 	check := checkFiles("codex", "runtime_files.codex", "Codex global hooks installed", paths, true)
 	if check.Status != "ok" {
 		return check
+	}
+	hooksPath := filepath.Join(home, ".codex", "hooks.json")
+	if retired := checkRetiredHook(hooksPath, "codex", "Stop", filepath.Join(home, ".codex", "hooks", "stop.sh")); retired.ID != "" {
+		return retired
 	}
 	if trustCheck := codexCheckHookTrust(home); trustCheck.ID != "" {
 		return trustCheck
@@ -266,6 +258,9 @@ func codexCheckHookTrust(home string) Check {
 	if err != nil {
 		return checkError("codex", "runtime_files.codex", "parse Codex hooks: "+err.Error(), hooksPath)
 	}
+	if len(identities) > 1 {
+		return checkWarning("codex", "runtime_files.codex", "duplicate mnemo SessionStart hooks; run mnemo setup refresh", hooksPath)
+	}
 	if len(missingCommands) > 0 {
 		return Check{
 			ID:       "runtime_files.codex",
@@ -342,42 +337,161 @@ func codexMnemoHookIdentities(hooksPath, home string) ([]codexHookIdentity, []st
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, nil, err
 	}
-	hooks, ok := root["hooks"].(map[string]any)
-	if !ok {
-		return nil, []string{"SessionStart", "Stop"}, nil
+	const event = "SessionStart"
+	hooks, _ := root["hooks"].(map[string]any)
+	command := filepath.Join(home, ".codex", "hooks", "session-start.sh")
+	var identities []codexHookIdentity
+	items, _ := hooks[event].([]any)
+	for itemIndex, item := range items {
+		itemMap, _ := item.(map[string]any)
+		handlers, _ := itemMap["hooks"].([]any)
+		for hookIndex, handler := range handlers {
+			handlerMap, _ := handler.(map[string]any)
+			if handlerMap["command"] == command {
+				identities = append(identities, codexHookIdentity{
+					Event:    event,
+					Identity: codexHookTrustIdentity(hooksPath, event, itemIndex, hookIndex),
+					Command:  command,
+				})
+			}
+		}
+	}
+	if len(identities) == 0 {
+		return nil, []string{event}, nil
+	}
+	return identities, nil, nil
+}
+
+// Remove retired managed resources during refresh and uninstall. Invalidate
+// old positional trust before changing hooks, never authorize a shifted hook.
+func codexRemoveObsoleteRuntime(home string) ([]string, error) {
+	path := filepath.Join(home, ".codex", "hooks", "stop.sh")
+	owned, err := retiredStopHookOwned(path)
+	if err != nil || !owned {
+		return nil, err
+	}
+	removed, err := codexRemoveHookCommands(home, map[string]string{"Stop": path})
+	if err != nil {
+		return removed, err
+	}
+	changed, err := removeRetiredStopHook(path)
+	if changed {
+		removed = append(removed, path)
+	}
+	return removed, err
+}
+
+func codexRemoveHookCommands(home string, commands map[string]string) ([]string, error) {
+	hooksPath := filepath.Join(home, ".codex", "hooks.json")
+	configPath := filepath.Join(home, ".codex", "config.toml")
+	var removed []string
+	changed, err := reconcileHookCommands(hooksPath, commands, nil, func(affected map[string][]hookPosition) error {
+		changed, err := invalidateCodexHookTrust(hooksPath, affected)
+		if changed {
+			removed = append(removed, configPath)
+		}
+		return err
+	})
+	if changed {
+		removed = append(removed, hooksPath)
+	}
+	return removed, err
+}
+
+func invalidateCodexHookTrust(hooksPath string, affected map[string][]hookPosition) (bool, error) {
+	identities := map[string]bool{}
+	for event, positions := range affected {
+		for _, pos := range positions {
+			identity := codexHookTrustIdentity(hooksPath, event, pos.group, pos.handler)
+			identities[identity] = true
+		}
+	}
+	return removeCodexHookTrust(filepath.Join(filepath.Dir(hooksPath), "config.toml"), identities)
+}
+
+func removeCodexHookTrust(path string, identities map[string]bool) (bool, error) {
+	if len(identities) == 0 {
+		return false, nil
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var expected map[string]any
+	if err := toml.Unmarshal(data, &expected); err != nil {
+		return false, fmt.Errorf("parse %s: %w", path, err)
+	}
+	hooks, _ := expected["hooks"].(map[string]any)
+	state, _ := hooks["state"].(map[string]any)
+	changed := false
+	for identity := range identities {
+		if _, exists := state[identity]; exists {
+			delete(state, identity)
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
 	}
 
-	expectedCommands := map[string]string{
-		"SessionStart": filepath.Join(home, ".codex", "hooks", "session-start.sh"),
-		"Stop":         filepath.Join(home, ".codex", "hooks", "stop.sh"),
-	}
-	events := []string{"SessionStart", "Stop"}
-	var identities []codexHookIdentity
-	var missing []string
-	for _, event := range events {
-		command := expectedCommands[event]
-		found := false
-		items, _ := hooks[event].([]any)
-		for itemIndex, item := range items {
-			itemMap, _ := item.(map[string]any)
-			handlers, _ := itemMap["hooks"].([]any)
-			for hookIndex, handler := range handlers {
-				handlerMap, _ := handler.(map[string]any)
-				if got, _ := handlerMap["command"].(string); got == command {
-					found = true
-					identities = append(identities, codexHookIdentity{
-						Event:    event,
-						Identity: codexHookTrustIdentity(hooksPath, event, itemIndex, hookIndex),
-						Command:  command,
-					})
+	// Remove only the affected Codex-generated trust tables, preserving
+	// comments and all unrelated configuration. Validate the complete
+	// result before writing; never risk granting trust to another command.
+	lines := strings.Split(string(data), "\n")
+	out := make([]string, 0, len(lines))
+	skipping := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			var header map[string]any
+			if toml.Unmarshal([]byte(trimmed+"\n"), &header) == nil && len(header) > 0 {
+				skipping = false
+				h, _ := header["hooks"].(map[string]any)
+				s, _ := h["state"].(map[string]any)
+				if len(header) == 1 && len(h) == 1 && len(s) == 1 {
+					for identity, entry := range s {
+						if table, ok := entry.(map[string]any); ok && len(table) == 0 && identities[identity] {
+							skipping = true
+						}
+					}
 				}
 			}
 		}
-		if !found {
-			missing = append(missing, event)
+		if !skipping || trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			out = append(out, line)
 		}
 	}
-	return identities, missing, nil
+	content := []byte(strings.Join(out, "\n"))
+	var actual map[string]any
+	if err := toml.Unmarshal(content, &actual); err != nil {
+		return false, fmt.Errorf("validate hook trust removal in %s: %w", path, err)
+	}
+	pruneEmptyHookTrust(expected)
+	pruneEmptyHookTrust(actual)
+	if !reflect.DeepEqual(expected, actual) {
+		return false, fmt.Errorf("cannot safely remove affected Codex hook trust in %s", path)
+	}
+	if err := WriteFile(path, content); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// TOML omits implicit parent tables when their last child disappears.
+func pruneEmptyHookTrust(root map[string]any) {
+	hooks, ok := root["hooks"].(map[string]any)
+	if !ok {
+		return
+	}
+	if state, ok := hooks["state"].(map[string]any); ok && len(state) == 0 {
+		delete(hooks, "state")
+	}
+	if len(hooks) == 0 {
+		delete(root, "hooks")
+	}
 }
 
 func codexHookTrustIdentity(hooksPath, event string, itemIndex, hookIndex int) string {
@@ -440,8 +554,6 @@ func codexHookEventKey(event string) string {
 	switch event {
 	case "SessionStart":
 		return "session_start"
-	case "Stop":
-		return "stop"
 	default:
 		return strings.ToLower(event)
 	}

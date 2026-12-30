@@ -140,8 +140,8 @@ func TestRefreshWritesCodexFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if len(updated) != 8 {
-		t.Fatalf("updated paths = %d, want 8 (%v)", len(updated), updated)
+	if len(updated) != 7 {
+		t.Fatalf("updated paths = %d, want 7 (%v)", len(updated), updated)
 	}
 
 	config := readTestFile(t, filepath.Join(home, ".codex", "config.toml"))
@@ -220,8 +220,8 @@ func TestCodexCheckRuntimeWarnsWhenMnemoHooksNeedReview(t *testing.T) {
 	if check.Status != "review" || !strings.Contains(check.Message, "need review") {
 		t.Fatalf("runtime check = %+v, want hook review warning", check)
 	}
-	if !strings.Contains(check.Details["missing_trust"], "SessionStart") || !strings.Contains(check.Details["missing_trust"], "Stop") {
-		t.Fatalf("missing_trust details = %q, want SessionStart and Stop", check.Details["missing_trust"])
+	if !strings.Contains(check.Details["missing_trust"], "SessionStart") || strings.Contains(check.Details["missing_trust"], "Stop") {
+		t.Fatalf("missing_trust details = %q, want SessionStart only", check.Details["missing_trust"])
 	}
 }
 
@@ -249,10 +249,7 @@ func TestCodexCheckRuntimeIgnoresCommentedTrustSections(t *testing.T) {
 	content += fmt.Sprintf(`
 # %s
 trusted_hash = "sha256:test-session-start"
-
-# %s
-trusted_hash = "sha256:test-stop"
-`, codexHookTrustSection(codexHookTrustIdentity(hooksPath, "SessionStart", 0, 0)), codexHookTrustSection(codexHookTrustIdentity(hooksPath, "Stop", 0, 0)))
+`, codexHookTrustSection(codexHookTrustIdentity(hooksPath, "SessionStart", 0, 0)))
 	writeTestFile(t, configPath, content)
 
 	check := codexCheckRuntime(home)
@@ -440,7 +437,7 @@ command = "other"
 func TestRemoveRuntimePreservesRemovedPathsOnError(t *testing.T) {
 	home := t.TempDir()
 	firstPath := filepath.Join(home, ".codex", "hooks", "session-start.sh")
-	secondPath := filepath.Join(home, ".codex", "hooks", "stop.sh")
+	secondPath := filepath.Join(home, ".codex", "hooks", "mnemo-protocol.md")
 	writeTestFile(t, firstPath, "#!/bin/sh\n")
 	if err := os.MkdirAll(filepath.Join(secondPath, "child"), 0755); err != nil {
 		t.Fatalf("mkdir fixture: %v", err)
@@ -514,10 +511,7 @@ func appendCodexMnemoHookTrust(t *testing.T, home string) {
 	trust := fmt.Sprintf(`
 %s
 trusted_hash = "sha256:test-session-start"
-
-%s
-trusted_hash = "sha256:test-stop"
-`, codexHookTrustSection(codexHookTrustIdentity(hooksPath, "SessionStart", 0, 0)), codexHookTrustSection(codexHookTrustIdentity(hooksPath, "Stop", 0, 0)))
+`, codexHookTrustSection(codexHookTrustIdentity(hooksPath, "SessionStart", 0, 0)))
 	f, err := os.OpenFile(configPath, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		t.Fatalf("open config for append: %v", err)

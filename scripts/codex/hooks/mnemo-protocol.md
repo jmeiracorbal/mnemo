@@ -29,11 +29,8 @@ Call `mem_save` IMMEDIATELY after ANY of these:
 
 Use `mem_context` first for broad recent context, then `mem_search` for focused recall.
 
-### SESSION CLOSE — MANDATORY, no exceptions
-`mem_session_summary` is NOT optional. It is the final step of every session.
-Call it before ANY response that signals completion ("done", "listo", "ready", "finished", "completed").
-Fields: Goal, Discoveries, Accomplished, Next Steps, Relevant Files.
+### SESSION SUMMARY
 
-If nothing was accomplished: call it anyway with Goal and Next Steps.
-If the user says goodbye: call it before responding.
-No session ends without `mem_session_summary`.
+When session-associated tools are available, call `mem_session_summary` before a completion response, before context compaction when supported, or before saying goodbye. Submit a concise summary even if no work was completed. Include Goal, Instructions (if relevant), Discoveries, Accomplished, Next Steps and Relevant Files.
+
+Saving a summary records memory; it does not start, close or otherwise manage the session. Mnemo's controller owns session identity and lifecycle. If session-associated writes are unavailable or rejected, report the limitation; do not infer identity or create an alternative memory store.

@@ -64,7 +64,6 @@ func cursorConfigSnippets(home, mnemoBin string) []ConfigSnippet {
 						"command":    filepath.Join(hooksDir, "pre-tool-use.sh"),
 						"failClosed": true,
 					}},
-					"stop": []any{map[string]any{"command": filepath.Join(hooksDir, "stop.sh")}},
 				},
 			}),
 		},
@@ -75,7 +74,6 @@ func cursorRuntimeAssets(_ string) []assetTarget {
 	return []assetTarget{
 		{Asset: "scripts/cursor/hooks/before-submit-prompt.sh", Path: filepath.Join(".cursor", "hooks", "before-submit-prompt.sh"), Mode: 0755},
 		{Asset: "scripts/cursor/hooks/pre-tool-use.sh", Path: filepath.Join(".cursor", "hooks", "pre-tool-use.sh"), Mode: 0755},
-		{Asset: "scripts/cursor/hooks/stop.sh", Path: filepath.Join(".cursor", "hooks", "stop.sh"), Mode: 0755},
 	}
 }
 
@@ -91,11 +89,10 @@ func cursorUninstallConfig(home string) ([]string, error) {
 
 	hooksPath := filepath.Join(home, ".cursor", "hooks.json")
 	hooksDir := filepath.Join(home, ".cursor", "hooks")
-	changed, err = removeHookCommands(hooksPath, map[string]string{
+	changed, err = reconcileHookCommands(hooksPath, map[string]string{
 		"beforeSubmitPrompt": filepath.Join(hooksDir, "before-submit-prompt.sh"),
 		"preToolUse":         filepath.Join(hooksDir, "pre-tool-use.sh"),
-		"stop":               filepath.Join(hooksDir, "stop.sh"),
-	})
+	}, nil, nil)
 	paths, err = appendChanged(hooksPath, changed, err)
 	removed = append(removed, paths...)
 	return removed, err
@@ -110,16 +107,39 @@ func cursorCheckMCP(home string) Check {
 	return checkJSONMCPWithEnv(path, "mcp_config.cursor", "cursor", "env", "mcpServers", "mnemo")
 }
 
-// Remove the retired managed session protocol during refresh and uninstall.
+// Remove retired managed resources during refresh and uninstall.
 func cursorRemoveObsoleteRuntime(home string) ([]string, error) {
-	path := filepath.Join(home, ".cursor", "hooks", "session-start-protocol.md")
+	hooksDir := filepath.Join(home, ".cursor", "hooks")
+	hooksPath := filepath.Join(home, ".cursor", "hooks.json")
+	stopPath := filepath.Join(hooksDir, "stop.sh")
+	var removed []string
+	owned, err := retiredStopHookOwned(stopPath)
+	if err != nil {
+		return removed, err
+	}
+	if owned {
+		changed, err := reconcileHookCommands(hooksPath, map[string]string{"stop": stopPath}, nil, nil)
+		paths, err := appendChanged(hooksPath, changed, err)
+		removed = append(removed, paths...)
+		if err != nil {
+			return removed, err
+		}
+		changed, err = removeRetiredStopHook(stopPath)
+		if changed {
+			removed = append(removed, stopPath)
+		}
+		if err != nil {
+			return removed, err
+		}
+	}
+	path := filepath.Join(hooksDir, "session-start-protocol.md")
 	if err := os.Remove(path); err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return removed, nil
 		}
-		return nil, err
+		return removed, err
 	}
-	return []string{path}, nil
+	return append(removed, path), nil
 }
 
 func cursorCheckRuntime(home string) Check {
@@ -129,7 +149,6 @@ func cursorCheckRuntime(home string) Check {
 		hooksPath,
 		filepath.Join(hooksDir, "before-submit-prompt.sh"),
 		filepath.Join(hooksDir, "pre-tool-use.sh"),
-		filepath.Join(hooksDir, "stop.sh"),
 	}
 	check := checkFiles("cursor", "runtime_files.cursor", "Cursor global hooks installed", paths, true)
 	if check.Status != "ok" {
@@ -138,10 +157,12 @@ func cursorCheckRuntime(home string) Check {
 	if pathExists(filepath.Join(hooksDir, "session-start-protocol.md")) {
 		return checkWarning("cursor", "runtime_files.cursor", "obsolete Cursor session protocol is installed", hooksDir)
 	}
+	if retired := checkRetiredHook(hooksPath, "cursor", "stop", filepath.Join(hooksDir, "stop.sh")); retired.ID != "" {
+		return retired
+	}
 	check = checkJSONHookCommands(hooksPath, "runtime_files.cursor", "cursor", "Cursor global hooks installed", map[string][]string{
 		"beforeSubmitPrompt": {filepath.Join(hooksDir, "before-submit-prompt.sh")},
 		"preToolUse":         {filepath.Join(hooksDir, "pre-tool-use.sh")},
-		"stop":               {filepath.Join(hooksDir, "stop.sh")},
 	})
 	if check.Status != "ok" {
 		return check
@@ -166,17 +187,25 @@ func cursorCredentialHookProblem(hooksPath, command string) string {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return "parse hooks config JSON: " + err.Error()
 	}
+	count := 0
 	for _, entry := range root.Hooks["preToolUse"] {
 		if entry["command"] != command {
 			continue
 		}
+		count++
 		if entry["matcher"] != cursorCredentialTools {
 			return "preToolUse hook matcher does not select the credential tools; run mnemo setup refresh"
 		}
 		if entry["failClosed"] != true {
 			return "preToolUse hook is not failClosed; run mnemo setup refresh"
 		}
-		return ""
 	}
-	return "preToolUse credential hook missing; run mnemo setup refresh"
+	switch count {
+	case 0:
+		return "preToolUse credential hook missing; run mnemo setup refresh"
+	case 1:
+		return ""
+	default:
+		return "duplicate preToolUse credential hooks; run mnemo setup refresh"
+	}
 }

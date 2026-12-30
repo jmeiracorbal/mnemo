@@ -20,14 +20,13 @@ type AgentSpec struct {
 
 // AgentSpecCapabilities records which integration surfaces an AgentSpec supports.
 type AgentSpecCapabilities struct {
-	MCP              bool
-	MCPConditional   bool
-	Instructions     bool
-	Skills           bool
-	Hooks            bool
-	SessionLifecycle bool
-	RPC              bool
-	ACP              bool
+	MCP            bool
+	MCPConditional bool
+	Instructions   bool
+	Skills         bool
+	Hooks          bool
+	RPC            bool
+	ACP            bool
 }
 
 // MCPConfigSpec describes an agent MCP configuration surface.
@@ -136,7 +135,7 @@ var agentSpecs = []AgentSpec{
 			Install:       cursorRemoveObsoleteRuntime,
 			Remove:        cursorRemoveObsoleteRuntime,
 		}},
-		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true, SessionLifecycle: true},
+		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true},
 	},
 	{
 		ID:     AgentCodex,
@@ -157,9 +156,11 @@ var agentSpecs = []AgentSpec{
 		Hooks: []HookSpec{{
 			RuntimeAssets: codexRuntimeAssets,
 			Check:         codexCheckRuntime,
+			Install:       codexRemoveObsoleteRuntime,
+			Remove:        codexRemoveObsoleteRuntime,
 		}},
 		Legacy:   LegacySpec{Check: codexCheckLegacy, Remove: codexRemoveLegacy},
-		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true, SessionLifecycle: true},
+		Supports: AgentSpecCapabilities{MCP: true, Instructions: true, Hooks: true},
 	},
 	{
 		ID:     AgentOpenCode,
@@ -205,7 +206,7 @@ var agentSpecs = []AgentSpec{
 		}},
 		Hooks:    []HookSpec{{RuntimeAssets: piRuntimeAssets, Check: piCheckRuntime}},
 		Skill:    AgentSkillSpec{SkillsDir: piSkillsDir},
-		Supports: AgentSpecCapabilities{Instructions: true, Skills: true, Hooks: true, SessionLifecycle: true, RPC: true},
+		Supports: AgentSpecCapabilities{Instructions: true, Skills: true, Hooks: true, RPC: true},
 	},
 }
 

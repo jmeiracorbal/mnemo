@@ -323,6 +323,41 @@ func checkJSONHookCommands(path, id, agent, okMessage string, eventCommands map[
 	return checkOK(agent, id, okMessage, path)
 }
 
+// checkRetiredHook detects a managed hook left by an earlier installation,
+// even when its script is already absent.
+func checkRetiredHook(path, agent, event, command string) Check {
+	id := "runtime_files." + agent
+	owned, err := retiredStopHookOwned(command)
+	if err != nil {
+		return checkError(agent, id, "inspect obsolete hook: "+err.Error(), command)
+	}
+	if !owned {
+		return Check{}
+	}
+	if _, err := os.Lstat(command); err == nil {
+		return checkWarning(agent, id, "obsolete mnemo hook is installed; run mnemo setup refresh", command)
+	} else if !os.IsNotExist(err) {
+		return checkError(agent, id, "inspect obsolete hook: "+err.Error(), command)
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Check{}
+	}
+	if err != nil {
+		return checkError(agent, id, "read hooks config: "+err.Error(), path)
+	}
+	var root map[string]any
+	if err := json.Unmarshal(data, &root); err != nil {
+		return checkError(agent, id, "parse hooks config JSON: "+err.Error(), path)
+	}
+	hooks, _ := root["hooks"].(map[string]any)
+	items, _ := hooks[event].([]any)
+	if _, removed := withoutHookCommand(items, command); removed {
+		return checkWarning(agent, id, "obsolete mnemo hook is registered; run mnemo setup refresh", path)
+	}
+	return Check{}
+}
+
 func jsonPathValue(v any, keys ...string) (any, bool) {
 	current := v
 	for _, key := range keys {

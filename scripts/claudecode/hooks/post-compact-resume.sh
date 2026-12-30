@@ -1,7 +1,7 @@
 #!/bin/bash
 # mnemo — PostCompact resume hook for Claude Code
 # Fires when a new context window starts after compaction.
-# The compacted summary was already persisted by the PostCompact hook.
+# Recover durable context; this hook does not persist the compacted summary.
 
 HOOKS_DIR="$(dirname "$0")"
 

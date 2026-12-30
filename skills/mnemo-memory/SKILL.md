@@ -1,6 +1,6 @@
 ---
 name: mnemo-memory
-description: ALWAYS ACTIVE when .mnemo exists — mnemo is the ONLY persistent memory for initialized projects. Never use MEMORY.md or native agent memory. Use for session start, compaction recovery, recalls, saves, and session close. Verify a valid .mnemo marker first.
+description: ALWAYS ACTIVE when .mnemo exists — mnemo is the ONLY persistent memory for initialized projects. Never use MEMORY.md or native agent memory. Use for session start, compaction recovery, recalls, saves, and session summaries. Verify a valid .mnemo marker first.
 ---
 
 # mnemo Memory
@@ -104,7 +104,7 @@ When acting as a subagent, end useful output with:
 
 Omit the section only when no durable learning was produced. This supports passive capture by mnemo hooks.
 
-## 5. Close the session
+## 5. Submit a session summary
 
 If session-associated tools are available, before any response that signals completion or goodbye, call `mem_session_summary` with:
 
@@ -128,4 +128,4 @@ If session-associated tools are available, before any response that signals comp
 - <path and role>
 ```
 
-Keep the summary concise but sufficient for another agent to resume the work.
+Keep the summary concise but sufficient for another agent to resume the work. Submitting a summary does not close the session; the controller owns the session lifecycle. If session-associated writes are unavailable or rejected, report the limitation instead of inventing an identity or another store.
