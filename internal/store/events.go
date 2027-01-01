@@ -76,7 +76,15 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 	if err != nil {
 		return err
 	}
-	if retired {
+	owner, err := projectOwner(ctx, q, event.ProjectID)
+	if err != nil {
+		return err
+	}
+	pruned, err := q.ProjectPruned(ctx, owner)
+	if err != nil {
+		return err
+	}
+	if retired || pruned {
 		// Retirement is a separate, user-authorized domain outcome. Preserve
 		// the historical applied/discarded marker and never resurrect a project.
 		_, err := q.InsertDiscardedEvent(ctx, dbgen.InsertDiscardedEventParams{

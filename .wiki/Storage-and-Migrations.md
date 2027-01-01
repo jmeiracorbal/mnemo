@@ -69,3 +69,7 @@ Read and write capabilities share the SQLite transaction infrastructure and gene
 Provenance catalog identifiers preserve the supplied identities, including case and model delimiters. Invalid identifiers are rejected rather than rewritten. The catalog's explicit `unknown` and `none` values describe missing metadata and non-applicable MCP identity respectively; they are not substitutes for malformed input. MCP client identity and name are never inferred from the agent. A completely absent provenance context remains absent. Historical catalog rows are preserved.
 
 Catalog metadata updates are partial: an omitted model provider, MCP client name, version or transport leaves that catalog field unchanged. Explicit non-empty values update the existing identity. These fields describe shared current catalog metadata, not immutable per-observation snapshots. No metadata is copied from a different catalog identity.
+
+## Project pruning (migration 0042)
+
+`pruned_projects` records explicitly retired owners separately from consolidation tombstones and other inactive identities. The existing project rows, consolidation relations, retired execution identities and durable processing ledgers are retained. The command revalidates the planned resource snapshot through sqlc inside the existing command transaction. Its retirement and typed result commit atomically. Logical memory removal is not physical erasure; portable exports exclude pruned groups, and previously created archives and backups are unchanged.

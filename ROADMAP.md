@@ -4,16 +4,7 @@ This document tracks planned capabilities that are not yet released. Released be
 
 ## Project management safety flows
 
-Build on project inventory and consolidation before introducing more destructive cleanup flows:
-
-```bash
-mnemo projects prune
-```
-
-Near-term goals:
-
-- keep `prune` behind explicit safety checks after merge/consolidation is reliable;
-- continue using explicit selectors and dry-run/apply guardrails for project maintenance commands.
+Project inventory, consolidation, and explicit project pruning use controller-owned operations. Continue using explicit selectors and dry-run/apply guardrails for project maintenance commands.
 
 ## Local sync
 

@@ -34,7 +34,7 @@ func TestRootCommandNestedMenu(t *testing.T) {
 		"controller": {"serve", "status", "start", "stop", "restart"},
 		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
-		"projects": {"id", "list", "merge", "rename"},
+		"projects": {"id", "list", "merge", "rename", "prune"},
 		"memories": {"list", "review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
 		"session":  {"exists", "obs-count", "project-obs-count"},
 	}

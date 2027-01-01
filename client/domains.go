@@ -50,6 +50,18 @@ func (c *Client) RenameProject(ctx context.Context, requestID string, input prot
 	return output, err
 }
 
+func (c *Client) PlanProjectPrune(ctx context.Context, input protocol.ProjectPrunePlanInput) (protocol.ProjectPrunePlan, error) {
+	var output protocol.ProjectPrunePlan
+	err := c.invoke(ctx, protocol.OperationProjectPrunePlan, "", input, &output)
+	return output, err
+}
+
+func (c *Client) PruneProject(ctx context.Context, requestID string, input protocol.ProjectPruneInput) (protocol.ProjectPruneOutput, error) {
+	var output protocol.ProjectPruneOutput
+	err := c.invoke(ctx, protocol.OperationProjectPrune, requestID, input, &output)
+	return output, err
+}
+
 func (c *Client) MigrateProjectIdentity(ctx context.Context, requestID string, input protocol.ProjectIdentityMigrateInput) (protocol.ProjectIdentityMigrateOutput, error) {
 	var output protocol.ProjectIdentityMigrateOutput
 	err := c.invoke(ctx, protocol.OperationProjectIdentityMigrate, requestID, input, &output)

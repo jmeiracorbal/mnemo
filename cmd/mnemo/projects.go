@@ -74,6 +74,8 @@ func runProjects() {
 		runProjectsMerge()
 	case "rename":
 		runProjectsRename()
+	case "prune":
+		runProjectsPrune()
 	default:
 		printProjectsUsage()
 		os.Exit(1)
@@ -85,6 +87,7 @@ func printProjectsUsage() {
 	fmt.Fprintln(os.Stderr, "       mnemo projects merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]")
 	fmt.Fprintln(os.Stderr, "       mnemo projects merge --auto-by-path (--dry-run|--yes) [--json]")
 	fmt.Fprintln(os.Stderr, "       mnemo projects rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]")
+	fmt.Fprintln(os.Stderr, "       mnemo projects prune (--id=PROJECT|--path=DIR) (--dry-run|--yes) [--json]")
 }
 
 func runProjectsList() {

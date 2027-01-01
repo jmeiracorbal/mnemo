@@ -296,6 +296,15 @@ func (s *readStore) executeQuery(ctx context.Context, request protocol.Request) 
 		plan, err := s.BuildProjectMergePlan(ctx, input.From, input.To)
 		if err != nil { return nil, err }
 		result = publicMergePlan(plan)
+	case protocol.OperationProjectPrunePlan:
+		var input protocol.ProjectPrunePlanInput
+		if err := json.Unmarshal(request.Payload, &input); err != nil {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid project.prune.plan input"}
+			break
+		}
+		plan, err := s.planProjectPrune(ctx, input)
+		if err != nil { return nil, err }
+		result = plan
 	case protocol.OperationProjectRenamePlan:
 		input, invalid := decodeProjectRename(request.Payload)
 		if invalid != nil { response.Error = invalid; break }
@@ -548,6 +557,15 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 		renamed, err := s.RenameProject(ctx, selector, input.Name)
 		if err != nil { return nil, err }
 		result = protocol.ProjectRenameOutput{Plan: publicRenamePlan(&renamed.Plan), Renamed: renamed.Renamed}
+	case protocol.OperationProjectPrune:
+		var input protocol.ProjectPruneInput
+		if err := json.Unmarshal(request.Payload, &input); err != nil {
+			response.Error = &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid project.prune input"}
+			break
+		}
+		pruned, err := s.pruneProject(ctx, input)
+		if err != nil { return nil, err }
+		result = pruned
 	case protocol.OperationProjectIdentityMigrate:
 		var input protocol.ProjectIdentityMigrateInput
 		if err := json.Unmarshal(request.Payload, &input); err != nil || input.LegacyKey == "" || input.ProjectID == "" {

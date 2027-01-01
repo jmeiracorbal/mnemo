@@ -20,7 +20,7 @@ The operation catalog classifies each operation as query, command or event. The 
 | Execution and delivery diagnostics | execution.bindings.check, execution.bindings.repair, delivery.failures.check |
 | Tags | tag.list, tag.stats, tag.related, tag.merge |
 | Curation | memory.review, memory.consolidation.plan, memory.consolidate |
-| Projects | project.list, project.ownership.check, project.merge.plan, project.merge, project.rename.plan, project.rename, project.identity.migrate |
+| Projects | project.list, project.ownership.check, project.merge.plan, project.merge, project.rename.plan, project.rename, project.prune.plan, project.prune, project.identity.migrate |
 | Schema and limits | extension.schema.list, limits.get |
 | Archive and events | archive.export, archive.import, event.publish |
 
@@ -69,3 +69,7 @@ An authorized `project.merge` or `project.identity.migrate` persists the source-
 ### Open MCP instances
 
 `session.mcp_instances.list` is a read-only installation-wide query without input payload. It returns `{"instances":[{"instance_id":"...","pid":123,"close_request_id":"...","observed_tokens":["..."]}]}`: distinct recorded instance/PID pairs associated with open, non-deleted transport-owned sessions and a recorded PID. A transport may own sessions in several projects. Native-only and closed sessions are excluded. The query reports recorded ownership, not process liveness. Each close_request_id is an opaque stable identity of the observed open session set for that instance and PID. Repeated reads and controller restarts preserve it while the set is unchanged. Orphan detection ignores non-positive PIDs. An exited process is reported with the supplied close_request_id and session.close input containing instance_id, expected_pid and observed_tokens. Tokens bind individual observed sessions to the recorded owner without exposing session IDs. The transaction verifies the request identity and closes only observed sessions still matching that instance and PID. Sessions added after observation or already closed are unaffected; later observations can close any remaining orphaned sessions. A normal transport close supplies instance_id without expected_pid or observed_tokens and closes all sessions of that instance. Later session sets receive distinct request identities; previously confirmed outcomes replay without new mutations.
+
+### Project pruning
+
+`project.prune.plan` resolves one active project by ID or recorded path. It reports its ownership group, live resources, open agent sessions and an opaque plan token. `project.prune` requires the canonical owner ID and that token. The durable command verifies the same state inside its write transaction; a changed plan is rejected with a stale revision conflict. Open agent sessions and invalid bindings block pruning. The controller's standalone memory session is not an active agent session. The original request result is replayed without repeating the mutation.

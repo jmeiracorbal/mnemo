@@ -12,6 +12,7 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 | Review | `mnemo memories review --project=PROJECT` |
 | Consolidate topics (plan) | `mnemo memories consolidate-topic --from=TOPIC --to=TOPIC --project=PROJECT --dry-run` |
 | List projects | `mnemo projects list` |
+| Plan project pruning | `mnemo projects prune --id=PROJECT --dry-run` |
 | Read workspace project ID | `mnemo projects id /absolute/workspace` |
 | Inspect schemas | `mnemo extensions list` |
 | Inspect installation | `mnemo doctor --agent=all --path=.` |
@@ -25,3 +26,5 @@ Use `mnemo --help` and the help for a subcommand to inspect the installed binary
 Administrative project and topic merges accept a dry-run plan and explicit `--yes` for execution. Use the canonical project and observation identities. Consolidation preserves original namespace references and active execution identities. It rejects ownership conflicts rather than merging ambiguous sessions or topic keys; see [Project isolation](Project-Isolation). Offline database maintenance is guarded; see [Storage and migrations](Storage-and-Migrations).
 
 The project ID command reads the canonical `.mnemo` marker without contacting the controller. It requires an existing absolute workspace directory and exits with status 3 if the project is not initialized. Invalid workspaces and malformed markers are errors; it never derives an ID from the directory.
+
+Project pruning is explicit and applies to one active ownership group. Use `--dry-run` to inspect its impact. `--yes` authorizes pruning the current plan; the CLI obtains and submits its token automatically. Open agent sessions or a state change between planning and execution cause the command to fail. The command retires local Mnemo memory, not workspace files or Git repositories.

@@ -154,6 +154,11 @@ type ProvenanceContext struct {
 	CreatedAt    string `json:"created_at"`
 }
 
+type PrunedProject struct {
+	ProjectID string `json:"project_id"`
+	PrunedAt  string `json:"pruned_at"`
+}
+
 type RetiredExecution struct {
 	Project      string `json:"project"`
 	ExecutionKey string `json:"execution_key"`

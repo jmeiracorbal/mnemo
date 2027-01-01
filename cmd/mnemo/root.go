@@ -112,6 +112,7 @@ func addCommandTree(root *cobra.Command) {
 		command("list [--sort=FIELD] [--asc|--desc] [--unused-since=AGE] [--empty] [--json]", "List known projects", runProjectsList),
 		command("merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]", "Merge duplicate project identities", runProjectsMerge),
 		command("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),
+		command("prune (--id=PROJECT|--path=DIR) (--dry-run|--yes) [--json]", "Retire a project and its memory", runProjectsPrune),
 	)
 	addChildren(root, "memories",
 		observationListCommand(),
