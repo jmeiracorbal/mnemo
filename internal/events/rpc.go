@@ -102,6 +102,19 @@ func callDurableCommand(ctx context.Context, cfg Config, nc *nats.Conn, request 
 		return fmt.Errorf("subscribe command reply: %w", err)
 	}
 	defer func() { _ = subscription.Unsubscribe() }()
+	// The durable publisher uses another connection. SUB is buffered on
+	// this connection, so a publish acknowledgment alone cannot establish
+	// that the broker has installed the reply subscription. Confirm it
+	// before admitting any mutation, within the existing connection budget.
+	readyCtx, cancelReady := context.WithTimeout(ctx, connectTimeout)
+	err = nc.FlushWithContext(readyCtx)
+	cancelReady()
+	if err != nil {
+		return fmt.Errorf("confirm durable command reply subscription: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	command.Reply = inbox
 	encoded, err := json.Marshal(command)
 	if err != nil {
