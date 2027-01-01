@@ -61,6 +61,8 @@ const (
 	OperationProjectMerge Operation = "project.merge"
 	OperationProjectRenamePlan Operation = "project.rename.plan"
 	OperationProjectRename Operation = "project.rename"
+	OperationProjectPrunePlan Operation = "project.prune.plan"
+	OperationProjectPrune Operation = "project.prune"
 	OperationProjectIdentityMigrate Operation = "project.identity.migrate"
 	OperationStatsGet Operation = "stats.get"
 	OperationArchiveExport Operation = "archive.export"
@@ -108,6 +110,8 @@ var operationCatalog = [...]OperationSpec{
 	{Name: OperationProjectMerge, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationProjectRenamePlan, Kind: KindQuery, RequiresPayload: true},
 	{Name: OperationProjectRename, Kind: KindCommand, RequiresPayload: true},
+	{Name: OperationProjectPrunePlan, Kind: KindQuery, RequiresPayload: true},
+	{Name: OperationProjectPrune, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationProjectIdentityMigrate, Kind: KindCommand, RequiresPayload: true},
 	{Name: OperationStatsGet, Kind: KindQuery, RequiresPayload: false},
 	{Name: OperationArchiveExport, Kind: KindQuery, RequiresPayload: false},

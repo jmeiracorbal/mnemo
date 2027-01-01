@@ -8,8 +8,8 @@ import (
 
 func TestPublicOperationCatalogIsUniqueAndClosed(t *testing.T) {
 	specs := Operations()
-	if len(specs) != 44 {
-		t.Fatalf("catalog operations = %d, want 44", len(specs))
+	if len(specs) != 46 {
+		t.Fatalf("catalog operations = %d, want 46", len(specs))
 	}
 	seen := map[Operation]bool{}
 	for _, spec := range specs {

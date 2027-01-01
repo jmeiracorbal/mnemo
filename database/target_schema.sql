@@ -71,6 +71,11 @@ CREATE TABLE project_consolidations (
 
 CREATE INDEX idx_project_consolidations_owner ON project_consolidations(owner_id);
 
+CREATE TABLE pruned_projects (
+    project_id TEXT NOT NULL PRIMARY KEY REFERENCES projects(id),
+    pruned_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE sessions (
     id TEXT PRIMARY KEY,
     project TEXT NOT NULL REFERENCES projects(id),
