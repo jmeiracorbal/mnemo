@@ -26,7 +26,7 @@ In a supported agent, ask it to save a meaningful decision using `mem_save`. In 
 
 
 ```bash
-mnemo search "SQLite" --project "$(mnemo json id < .mnemo)"
+mnemo search "SQLite" --project="$(mnemo json id < .mnemo)"
 mnemo memories list --project "$(mnemo json id < .mnemo)"
 ```
 
