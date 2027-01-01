@@ -62,12 +62,12 @@ func Call(ctx context.Context, cfg Config, request protocol.Request, output *pro
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("request Mnemo controller: %w", err)
 	}
+	if spec.Kind == protocol.KindCommand {
+		return callDurableCommand(ctx, cfg, nc, request, output)
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return fmt.Errorf("encode Mnemo request: %w", err)
-	}
-	if spec.Kind == protocol.KindCommand {
-		return callDurableCommand(ctx, cfg, nc, request, output)
 	}
 	msg := &nats.Msg{Subject: rpcSubject, Data: body}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -102,6 +102,19 @@ func callDurableCommand(ctx context.Context, cfg Config, nc *nats.Conn, request 
 		return fmt.Errorf("subscribe command reply: %w", err)
 	}
 	defer func() { _ = subscription.Unsubscribe() }()
+	// The durable publisher uses another connection. SUB is buffered on
+	// this connection, so a publish acknowledgment alone cannot establish
+	// that the broker has installed the reply subscription. Confirm it
+	// before admitting any mutation, within the existing connection budget.
+	readyCtx, cancelReady := context.WithTimeout(ctx, connectTimeout)
+	err = nc.FlushWithContext(readyCtx)
+	cancelReady()
+	if err != nil {
+		return fmt.Errorf("confirm durable command reply subscription: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	command.Reply = inbox
 	encoded, err := json.Marshal(command)
 	if err != nil {
@@ -114,6 +127,9 @@ func callDurableCommand(ctx context.Context, cfg Config, nc *nats.Conn, request 
 		return fmt.Errorf("open durable command transport: %w", err)
 	}
 	defer func() { _ = adapter.Close() }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := adapter.Publish(ctx, goevents.Event{
 		ID: command.ID, Topic: commandSubject, Data: encoded,
 	}); err != nil {
