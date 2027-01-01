@@ -9,6 +9,37 @@ import (
 	"context"
 )
 
+const getMatchingProvenanceIDs = `-- name: GetMatchingProvenanceIDs :one
+SELECT CAST(json_group_array(pc.id) AS TEXT) AS provenance_ids_json
+FROM provenance_contexts pc
+WHERE (?1 = '' OR pc.agent_id = ?1)
+  AND (?2 = '' OR pc.source_kind_id = ?2)
+  AND (?3 = '' OR pc.tool_id = ?3)
+  AND (?4 = '' OR pc.model_id = ?4)
+  AND (?5 = '' OR pc.mcp_client_id = ?5)
+`
+
+type GetMatchingProvenanceIDsParams struct {
+	AgentID      interface{} `json:"agent_id"`
+	SourceKindID interface{} `json:"source_kind_id"`
+	ToolID       interface{} `json:"tool_id"`
+	ModelID      interface{} `json:"model_id"`
+	McpClientID  interface{} `json:"mcp_client_id"`
+}
+
+func (q *Queries) GetMatchingProvenanceIDs(ctx context.Context, arg GetMatchingProvenanceIDsParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getMatchingProvenanceIDs,
+		arg.AgentID,
+		arg.SourceKindID,
+		arg.ToolID,
+		arg.ModelID,
+		arg.McpClientID,
+	)
+	var provenance_ids_json string
+	err := row.Scan(&provenance_ids_json)
+	return provenance_ids_json, err
+}
+
 const getProvenanceContext = `-- name: GetProvenanceContext :one
 SELECT
   p.id,

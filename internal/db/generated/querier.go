@@ -65,6 +65,7 @@ type Querier interface {
 	GetProjectOwner(ctx context.Context, sourceID string) (string, error)
 	GetProjectPruneNamespace(ctx context.Context, namespaceID string) (Project, error)
 	GetPromptIdentityBySyncID(ctx context.Context, syncID sql.NullString) (GetPromptIdentityBySyncIDRow, error)
+	GetMatchingProvenanceIDs(ctx context.Context, arg GetMatchingProvenanceIDsParams) (string, error)
 	GetProvenanceContext(ctx context.Context, id int64) (GetProvenanceContextRow, error)
 	GetProvenanceContextID(ctx context.Context, arg GetProvenanceContextIDParams) (int64, error)
 	GetSession(ctx context.Context, id string) (GetSessionRow, error)

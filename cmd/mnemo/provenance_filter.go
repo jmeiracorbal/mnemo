@@ -32,16 +32,27 @@ func checkedProvenanceFilter(filter *protocol.ProvenanceFilter) (*protocol.Prove
 	return filter, nil
 }
 
+// Set implements pflag.Value and is also used by the search argument parser.
+func (flag provenanceFlag) Set(value string) error {
+	if value == "" || *flag.target != "" {
+		return fmt.Errorf("--%s requires a single nonempty identity", flag.name)
+	}
+	if err := protocol.ValidateProvenanceIdentities(value); err != nil {
+		return err
+	}
+	*flag.target = value
+	return nil
+}
+
+func (flag provenanceFlag) String() string { return *flag.target }
+func (flag provenanceFlag) Type() string   { return "string" }
+
 func setProvenanceFlag(filter *protocol.ProvenanceFilter, name, value string) (bool, error) {
 	for _, flag := range provenanceFlags(filter) {
 		if flag.name != name {
 			continue
 		}
-		if value == "" || *flag.target != "" {
-			return true, fmt.Errorf("--%s requires a single nonempty identity", name)
-		}
-		*flag.target = value
-		return true, nil
+		return true, flag.Set(value)
 	}
 	return false, nil
 }

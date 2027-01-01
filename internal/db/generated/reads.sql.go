@@ -15,7 +15,6 @@ WITH matched AS (
   SELECT o.id, o.created_at, o.sync_id
   FROM observations o
   JOIN sessions s ON s.id = o.session_id
-  LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
   WHERE o.is_deleted = 0
     AND (?1 = '' OR s.project = ?1)
     AND (?2 = '' OR o.type = ?2)
@@ -55,18 +54,16 @@ WITH matched AS (
         )
     )
   )
-    AND (?12 = '' OR pc.agent_id = ?12)
-    AND (?13 = '' OR pc.source_kind_id = ?13)
-    AND (?14 = '' OR pc.tool_id = ?14)
-    AND (?15 = '' OR pc.model_id = ?15)
-    AND (?16 = '' OR pc.mcp_client_id = ?16)
+    AND (?12 = 'null' OR o.provenance_id IN (
+      SELECT value FROM json_each(?12)
+    ))
 ), page AS (
   SELECT id FROM matched
-  WHERE ?17 = ''
-     OR created_at < ?17
-     OR (created_at = ?17 AND sync_id < ?18)
+  WHERE ?13 = ''
+     OR created_at < ?13
+     OR (created_at = ?13 AND sync_id < ?14)
   ORDER BY created_at DESC, sync_id DESC
-  LIMIT ?19
+  LIMIT ?15
 )
 SELECT CAST(json_object(
   'ids', json((SELECT json_group_array(id) FROM page)),
@@ -86,11 +83,7 @@ type ListObservationPageParams struct {
 	TagCount             interface{}    `json:"tag_count"`
 	TagsJson             interface{}    `json:"tags_json"`
 	ExtensionFiltersJson interface{}    `json:"extension_filters_json"`
-	AgentID              interface{}    `json:"agent_id"`
-	SourceKindID         interface{}    `json:"source_kind_id"`
-	ToolID               interface{}    `json:"tool_id"`
-	ModelID              interface{}    `json:"model_id"`
-	McpClientID          interface{}    `json:"mcp_client_id"`
+	ProvenanceIdsJson    interface{}    `json:"provenance_ids_json"`
 	CursorCreated        interface{}    `json:"cursor_created"`
 	CursorSync           sql.NullString `json:"cursor_sync"`
 	ResultLimit          int64          `json:"result_limit"`
@@ -109,11 +102,7 @@ func (q *Queries) ListObservationPage(ctx context.Context, arg ListObservationPa
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
-		arg.AgentID,
-		arg.SourceKindID,
-		arg.ToolID,
-		arg.ModelID,
-		arg.McpClientID,
+		arg.ProvenanceIdsJson,
 		arg.CursorCreated,
 		arg.CursorSync,
 		arg.ResultLimit,
@@ -431,13 +420,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
-  AND (?9 = '' OR pc.agent_id = ?9)
-  AND (?10 = '' OR pc.source_kind_id = ?10)
-  AND (?11 = '' OR pc.tool_id = ?11)
-  AND (?12 = '' OR pc.model_id = ?12)
-  AND (?13 = '' OR pc.mcp_client_id = ?13)
+  AND (?9 = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(?9)
+  ))
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
-LIMIT ?14
+LIMIT ?10
 `
 
 type SearchObservationsByFilterParams struct {
@@ -449,11 +436,7 @@ type SearchObservationsByFilterParams struct {
 	TagCount             interface{} `json:"tag_count"`
 	TagsJson             interface{} `json:"tags_json"`
 	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
-	AgentID              interface{} `json:"agent_id"`
-	SourceKindID         interface{} `json:"source_kind_id"`
-	ToolID               interface{} `json:"tool_id"`
-	ModelID              interface{} `json:"model_id"`
-	McpClientID          interface{} `json:"mcp_client_id"`
+	ProvenanceIdsJson    interface{} `json:"provenance_ids_json"`
 	ResultLimit          int64       `json:"result_limit"`
 }
 
@@ -488,11 +471,7 @@ func (q *Queries) SearchObservationsByFilter(ctx context.Context, arg SearchObse
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
-		arg.AgentID,
-		arg.SourceKindID,
-		arg.ToolID,
-		arg.ModelID,
-		arg.McpClientID,
+		arg.ProvenanceIdsJson,
 		arg.ResultLimit,
 	)
 	if err != nil {
@@ -581,13 +560,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
-  AND (?10 = '' OR pc.agent_id = ?10)
-  AND (?11 = '' OR pc.source_kind_id = ?11)
-  AND (?12 = '' OR pc.tool_id = ?12)
-  AND (?13 = '' OR pc.model_id = ?13)
-  AND (?14 = '' OR pc.mcp_client_id = ?14)
+  AND (?10 = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(?10)
+  ))
 ORDER BY relevance
-LIMIT ?15
+LIMIT ?11
 `
 
 type SearchObservationsFTSParams struct {
@@ -600,11 +577,7 @@ type SearchObservationsFTSParams struct {
 	TagCount             interface{} `json:"tag_count"`
 	TagsJson             interface{} `json:"tags_json"`
 	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
-	AgentID              interface{} `json:"agent_id"`
-	SourceKindID         interface{} `json:"source_kind_id"`
-	ToolID               interface{} `json:"tool_id"`
-	ModelID              interface{} `json:"model_id"`
-	McpClientID          interface{} `json:"mcp_client_id"`
+	ProvenanceIdsJson    interface{} `json:"provenance_ids_json"`
 	ResultLimit          int64       `json:"result_limit"`
 }
 
@@ -640,11 +613,7 @@ func (q *Queries) SearchObservationsFTS(ctx context.Context, arg SearchObservati
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
-		arg.AgentID,
-		arg.SourceKindID,
-		arg.ToolID,
-		arg.ModelID,
-		arg.McpClientID,
+		arg.ProvenanceIdsJson,
 		arg.ResultLimit,
 	)
 	if err != nil {

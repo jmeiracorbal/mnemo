@@ -252,11 +252,6 @@ func newObservationListCommand(load func() (observationListBackend, error), term
 			if cmd.Flags().Changed("limit") && input.Limit <= 0 {
 				return fmt.Errorf("--limit must be positive")
 			}
-			for _, flag := range provenanceFlags(&provenance) {
-				if cmd.Flags().Changed(flag.name) && *flag.target == "" {
-					return fmt.Errorf("--%s requires a nonempty identity", flag.name)
-				}
-			}
 			filter, err := checkedProvenanceFilter(&provenance)
 			if err != nil {
 				return err
@@ -291,7 +286,7 @@ func newObservationListCommand(load func() (observationListBackend, error), term
 	}
 	flags := cmd.Flags()
 	for _, flag := range provenanceFlags(&provenance) {
-		flags.StringVar(flag.target, flag.name, "", flag.description)
+		flags.Var(flag, flag.name, flag.description)
 	}
 	flags.StringVar(&input.ProjectID, "project", "", "Canonical project ID")
 	flags.BoolVar(&all, "all", false, "List across all projects")

@@ -113,10 +113,12 @@ func (s *readStore) readObservationPage(ctx context.Context, input protocol.Obse
 			return out, invalidPage("invalid cursor or cursor belongs to a different query")
 		}
 	}
-	provenance := input.Provenance.Value()
+	provenanceIDs, err := matchingProvenanceIDs(ctx, s.q, input.Provenance.Value())
+	if err != nil {
+		return out, err
+	}
 	pageJSON, err := s.q.ListObservationPage(ctx, dbgen.ListObservationPageParams{
-		AgentID: provenance.AgentID, SourceKindID: provenance.SourceKindID, ToolID: provenance.ToolID,
-		ModelID: provenance.ModelID, McpClientID: provenance.MCPClientID,
+		ProvenanceIdsJson: provenanceIDs,
 		Project: owner, Type: input.Type, Scope: input.Scope, TopicKey: input.TopicKey,
 		CreatedFrom: input.CreatedFrom, CreatedBefore: input.CreatedBefore,
 		UpdatedFrom: input.UpdatedFrom, UpdatedBefore: input.UpdatedBefore,

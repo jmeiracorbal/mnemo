@@ -27,7 +27,13 @@ func (f *ProvenanceFilter) Value() ProvenanceFilter {
 }
 
 func (f ProvenanceFilter) Validate() error {
-	for _, id := range []string{f.AgentID, f.SourceKindID, f.ToolID, f.ModelID, f.MCPClientID} {
+	return ValidateProvenanceIdentities(f.AgentID, f.SourceKindID, f.ToolID, f.ModelID, f.MCPClientID)
+}
+
+// ValidateProvenanceIdentities validates catalog identities independently of
+// the read and write contracts. Empty identities are handled by the caller.
+func ValidateProvenanceIdentities(ids ...string) error {
+	for _, id := range ids {
 		if !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 			return &Error{Code: CodeInvalidRequest, Message: "invalid provenance identity"}
 		}

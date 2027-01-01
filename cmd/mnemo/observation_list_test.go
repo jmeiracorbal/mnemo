@@ -149,12 +149,12 @@ func TestObservationListProvenanceFlags(t *testing.T) {
 	if len(f.inputs) != 1 || f.inputs[0].Provenance == nil || *f.inputs[0].Provenance != want {
 		t.Fatalf("incorrect list filter: %+v",f.inputs)
 	}
-	for _, arg := range []string{"--agent=","--source= mcp"} {
+	for _, args := range [][]string{{"--agent="}, {"--source= mcp"}, {"--agent=cursor", "--agent=codex"}} {
 		bad := &observationListFixture{}
 		cmd := listTestCommand(bad,false)
-		cmd.SetArgs([]string{arg})
+		cmd.SetArgs(args)
 		if err := cmd.Execute(); err == nil || len(bad.inputs) != 0 {
-			t.Fatalf("invalid filter reached controller: %s (%v)",arg,err)
+			t.Fatalf("invalid filter reached controller: %v (%v)", args, err)
 		}
 	}
 }

@@ -52,6 +52,7 @@ type readQueries interface {
 	GetProjectByID(ctx context.Context, id string) (dbgen.Project, error)
 	GetProjectOwner(ctx context.Context, sourceID string) (string, error)
 	GetProjectPruneNamespace(ctx context.Context, namespaceID string) (dbgen.Project, error)
+	GetMatchingProvenanceIDs(ctx context.Context, arg dbgen.GetMatchingProvenanceIDsParams) (string, error)
 	GetProvenanceContext(ctx context.Context, id int64) (dbgen.GetProvenanceContextRow, error)
 	GetSession(ctx context.Context, id string) (dbgen.GetSessionRow, error)
 	GetSessionPayload(ctx context.Context, id string) (dbgen.GetSessionPayloadRow, error)

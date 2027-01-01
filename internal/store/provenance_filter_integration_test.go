@@ -79,6 +79,24 @@ func TestPublicObservationProvenanceFilters(t *testing.T) {
 			}
 		})
 	}
+	// Both search paths must distinguish unrestricted queries from an
+	// effective filter that resolves to an empty catalog identity set.
+	for _, query := range []string{"", "architecture"} {
+		for _, tc := range []struct {
+			filter *protocol.ProvenanceFilter
+			count int
+		}{
+			{nil, 5},
+			{&protocol.ProvenanceFilter{}, 5},
+			{&protocol.ProvenanceFilter{AgentID:"unknown"}, 1},
+			{&protocol.ProvenanceFilter{AgentID:"nonexistent"}, 0},
+		} {
+			results, err := api.Search(ctx, protocol.ObservationSearchInput{ProjectID:"owner",Query:query,Provenance:tc.filter})
+			if err != nil || len(results) != tc.count {
+				t.Fatalf("search %q filter %+v: %+v (%v)", query, tc.filter, results, err)
+			}
+		}
+	}
 	invalid := &protocol.ProvenanceFilter{AgentID:" cursor"}
 	_,err=api.ListObservations(ctx,protocol.ObservationListInput{Provenance:invalid})
 	extensionCode(t,err,protocol.CodeInvalidRequest)
