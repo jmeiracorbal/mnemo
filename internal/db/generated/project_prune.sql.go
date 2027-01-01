@@ -33,11 +33,11 @@ func (q *Queries) ListProjectPruneNamespaces(ctx context.Context, ownerID string
 	defer rows.Close()
 	items := []string{}
 	for rows.Next() {
-		var sourceID string
-		if err := rows.Scan(&sourceID); err != nil {
+		var source_id string
+		if err := rows.Scan(&source_id); err != nil {
 			return nil, err
 		}
-		items = append(items, sourceID)
+		items = append(items, source_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -127,10 +127,7 @@ func (q *Queries) ListProjectPruneState(ctx context.Context, ownerID string) ([]
 	items := []ListProjectPruneStateRow{}
 	for rows.Next() {
 		var i ListProjectPruneStateRow
-		if err := rows.Scan(
-			&i.Kind,
-			&i.State,
-		); err != nil {
+		if err := rows.Scan(&i.Kind, &i.State); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
