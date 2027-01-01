@@ -93,7 +93,7 @@ func (s *readStore) executeQuery(ctx context.Context, request protocol.Request) 
 		rows, err := s.Search(ctx, input.Query, SearchOptions{
 			Project: owner, Type: input.Type, Scope: input.Scope,
 			TopicKey: input.TopicKey, Tags: input.Tags, PreferTags: input.PreferTags,
-			Limit: input.Limit, ExtensionFilters:input.ExtensionFilters,
+			Limit: input.Limit, ExtensionFilters:input.ExtensionFilters, Provenance: input.Provenance.Value(),
 		})
 		if err != nil {
 			var coded *protocol.Error

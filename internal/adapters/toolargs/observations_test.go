@@ -99,3 +99,24 @@ func TestOptionalRequestIDsRemainUnassignedByArgumentDecoder(t *testing.T) {
 		})
 	}
 }
+
+func TestProvenanceFilterOnAgentTools(t *testing.T) {
+	raw := `{"agent_id":"cursor","source_kind_id":"mcp","tool_id":"mem_save","model_id":"model","mcp_client_id":"client"}`
+	search, err := Search(map[string]any{"query":"architecture","provenance":raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := List(map[string]any{"input":`{"provenance":`+raw+`}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := protocol.ProvenanceFilter{AgentID:"cursor",SourceKindID:"mcp",ToolID:"mem_save",ModelID:"model",MCPClientID:"client"}
+	if search.Provenance == nil || list.Provenance == nil || *search.Provenance != want || *list.Provenance != want {
+		t.Fatalf("filters lost: %+v %+v",search.Provenance,list.Provenance)
+	}
+	for _, invalid := range []any{float64(1), `{"agent_id":" cursor"}`, `{"agent":"cursor"}`, `{"model_id":1}`, `[]`} {
+		if _, err := Search(map[string]any{"provenance":invalid}); err == nil {
+			t.Fatalf("accepted invalid provenance: %v",invalid)
+		}
+	}
+}

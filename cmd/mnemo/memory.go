@@ -52,9 +52,10 @@ func runSearch() {
 // unknown flags are rejected rather than silently ignoring search filters.
 func parseSearchArgs(args []string) (protocol.ObservationSearchInput, error) {
 	if len(args) == 0 || strings.HasPrefix(args[0], "--") {
-		return protocol.ObservationSearchInput{}, fmt.Errorf("usage: mnemo search <query> [--type=TYPE] [--project=PROJECT] [--scope=SCOPE] [--limit=N]")
+		return protocol.ObservationSearchInput{}, fmt.Errorf("usage: mnemo search <query> [--type=TYPE] [--project=PROJECT] [--scope=SCOPE] [--limit=N] [--agent=ID] [--source=ID] [--tool=ID] [--model=ID] [--mcp-client=ID]")
 	}
 	input := protocol.ObservationSearchInput{Query: args[0], Limit: 10}
+	var provenance protocol.ProvenanceFilter
 	for _, arg := range args[1:] {
 		switch {
 		case strings.HasPrefix(arg, "--type="):
@@ -72,10 +73,22 @@ func parseSearchArgs(args []string) (protocol.ObservationSearchInput, error) {
 			if err != nil || n <= 0 { return input, fmt.Errorf("invalid --limit %q", arg) }
 			input.Limit = n
 		default:
+			name, value, ok := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+			if ok && strings.HasPrefix(arg, "--") {
+				handled, err := setProvenanceFlag(&provenance, name, value)
+				if err != nil {
+					return input, err
+				}
+				if handled {
+					continue
+				}
+			}
 			return input, fmt.Errorf("unknown search flag %q", arg)
 		}
 	}
-	return input, nil
+	var err error
+	input.Provenance, err = checkedProvenanceFilter(&provenance)
+	return input, err
 }
 
 func runGet() {

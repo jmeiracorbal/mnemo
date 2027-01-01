@@ -55,6 +55,7 @@ SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.
                AND bt.tag IN (SELECT value FROM json_each(sqlc.arg('prefer_tags_json')))) AS REAL) AS relevance
 FROM observations o
 JOIN sessions s ON s.id = o.session_id
+LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
 WHERE o.is_deleted = 0
   AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
   AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
@@ -90,6 +91,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (sqlc.arg('agent_id') = '' OR pc.agent_id = sqlc.arg('agent_id'))
+  AND (sqlc.arg('source_kind_id') = '' OR pc.source_kind_id = sqlc.arg('source_kind_id'))
+  AND (sqlc.arg('tool_id') = '' OR pc.tool_id = sqlc.arg('tool_id'))
+  AND (sqlc.arg('model_id') = '' OR pc.model_id = sqlc.arg('model_id'))
+  AND (sqlc.arg('mcp_client_id') = '' OR pc.mcp_client_id = sqlc.arg('mcp_client_id'))
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
 LIMIT sqlc.arg('result_limit');
 
@@ -103,6 +109,7 @@ SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.
 FROM observations_fts(sqlc.arg('fts_query'))
 JOIN observations o ON o.id = observations_fts.rowid
 JOIN sessions s ON s.id = o.session_id
+LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
 WHERE o.is_deleted = 0
   AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
   AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
@@ -138,6 +145,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (sqlc.arg('agent_id') = '' OR pc.agent_id = sqlc.arg('agent_id'))
+  AND (sqlc.arg('source_kind_id') = '' OR pc.source_kind_id = sqlc.arg('source_kind_id'))
+  AND (sqlc.arg('tool_id') = '' OR pc.tool_id = sqlc.arg('tool_id'))
+  AND (sqlc.arg('model_id') = '' OR pc.model_id = sqlc.arg('model_id'))
+  AND (sqlc.arg('mcp_client_id') = '' OR pc.mcp_client_id = sqlc.arg('mcp_client_id'))
 ORDER BY relevance
 LIMIT sqlc.arg('result_limit');
 
@@ -167,6 +179,7 @@ WITH matched AS (
   SELECT o.id, o.created_at, o.sync_id
   FROM observations o
   JOIN sessions s ON s.id = o.session_id
+  LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
   WHERE o.is_deleted = 0
     AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
     AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
@@ -206,6 +219,11 @@ WITH matched AS (
         )
     )
   )
+    AND (sqlc.arg('agent_id') = '' OR pc.agent_id = sqlc.arg('agent_id'))
+    AND (sqlc.arg('source_kind_id') = '' OR pc.source_kind_id = sqlc.arg('source_kind_id'))
+    AND (sqlc.arg('tool_id') = '' OR pc.tool_id = sqlc.arg('tool_id'))
+    AND (sqlc.arg('model_id') = '' OR pc.model_id = sqlc.arg('model_id'))
+    AND (sqlc.arg('mcp_client_id') = '' OR pc.mcp_client_id = sqlc.arg('mcp_client_id'))
 ), page AS (
   SELECT id FROM matched
   WHERE sqlc.arg('cursor_created') = ''

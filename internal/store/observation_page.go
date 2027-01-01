@@ -48,6 +48,13 @@ func normalizePageTimes(from, before *string) error {
 // from one SQLite snapshot. The next request obtains a fresh snapshot.
 func (s *readStore) ListObservationPage(ctx context.Context, input protocol.ObservationListInput) (protocol.ObservationListOutput, error) {
 	var out protocol.ObservationListOutput
+	provenance := input.Provenance.Value()
+	if err := provenance.Validate(); err != nil {
+		return out, err
+	}
+	if provenance == (protocol.ProvenanceFilter{}) {
+		input.Provenance = nil
+	}
 	if input.Scope != "" && input.Scope != "project" && input.Scope != "personal" {
 		return out, invalidPage("invalid observation scope")
 	}
@@ -106,7 +113,10 @@ func (s *readStore) readObservationPage(ctx context.Context, input protocol.Obse
 			return out, invalidPage("invalid cursor or cursor belongs to a different query")
 		}
 	}
+	provenance := input.Provenance.Value()
 	pageJSON, err := s.q.ListObservationPage(ctx, dbgen.ListObservationPageParams{
+		AgentID: provenance.AgentID, SourceKindID: provenance.SourceKindID, ToolID: provenance.ToolID,
+		ModelID: provenance.ModelID, McpClientID: provenance.MCPClientID,
 		Project: owner, Type: input.Type, Scope: input.Scope, TopicKey: input.TopicKey,
 		CreatedFrom: input.CreatedFrom, CreatedBefore: input.CreatedBefore,
 		UpdatedFrom: input.UpdatedFrom, UpdatedBefore: input.UpdatedBefore,

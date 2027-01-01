@@ -381,6 +381,9 @@ func (s *readStore) Timeline(ctx context.Context, observationID int64, before, a
 }
 
 func (s *readStore) Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
+	if err := opts.Provenance.Validate(); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -407,6 +410,8 @@ func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limi
 		Type:           opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
+		AgentID: opts.Provenance.AgentID, SourceKindID: opts.Provenance.SourceKindID, ToolID: opts.Provenance.ToolID,
+		ModelID: opts.Provenance.ModelID, McpClientID: opts.Provenance.MCPClientID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
@@ -440,6 +445,8 @@ func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOpti
 		Type: opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
+		AgentID: opts.Provenance.AgentID, SourceKindID: opts.Provenance.SourceKindID, ToolID: opts.Provenance.ToolID,
+		ModelID: opts.Provenance.ModelID, McpClientID: opts.Provenance.MCPClientID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)

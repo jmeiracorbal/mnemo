@@ -98,6 +98,17 @@ func Search(args map[string]any) (protocol.ObservationSearchInput, error) {
 	if err != nil {
 		return out, err
 	}
+	if _, ok := args["provenance"]; ok {
+		raw, err := String(args, "provenance")
+		if err != nil {
+			return out, err
+		}
+		var filter protocol.ProvenanceFilter
+		if err := json.Unmarshal([]byte(raw), &filter); err != nil {
+			return out, err
+		}
+		out.Provenance = &filter
+	}
 	if _, ok := args["extension_filters"]; ok {
 		raw, err := String(args, "extension_filters")
 		if err != nil {

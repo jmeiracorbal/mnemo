@@ -137,3 +137,24 @@ func TestObservationListCompletions(t *testing.T) {
 		t.Fatalf("unexpected completions: %v (%v)", got, directive)
 	}
 }
+
+func TestObservationListProvenanceFlags(t *testing.T) {
+	f := &observationListFixture{}
+	cmd := listTestCommand(f,false)
+	cmd.SetArgs([]string{"--project=stock","--agent=cursor","--source=mcp","--tool=mem_save","--model=model","--mcp-client=client","--json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	want := protocol.ProvenanceFilter{AgentID:"cursor",SourceKindID:"mcp",ToolID:"mem_save",ModelID:"model",MCPClientID:"client"}
+	if len(f.inputs) != 1 || f.inputs[0].Provenance == nil || *f.inputs[0].Provenance != want {
+		t.Fatalf("incorrect list filter: %+v",f.inputs)
+	}
+	for _, arg := range []string{"--agent=","--source= mcp"} {
+		bad := &observationListFixture{}
+		cmd := listTestCommand(bad,false)
+		cmd.SetArgs([]string{arg})
+		if err := cmd.Execute(); err == nil || len(bad.inputs) != 0 {
+			t.Fatalf("invalid filter reached controller: %s (%v)",arg,err)
+		}
+	}
+}

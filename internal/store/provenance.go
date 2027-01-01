@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
@@ -211,13 +209,12 @@ func hasProvenanceInput(input ProvenanceInput) bool {
 // explicitly represents missing information as unknown, and an inapplicable
 // MCP client as none. Neither value is a replacement for malformed input.
 func prepareProvenance(input ProvenanceInput) (ProvenanceInput, error) {
-	for _, id := range []string{input.AgentID, input.SourceKindID, input.ToolID, input.ModelID, input.MCPClientID} {
-		if id == "" {
-			continue
-		}
-		if !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-			return ProvenanceInput{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid provenance identity"}
-		}
+	identities := protocol.ProvenanceFilter{
+		AgentID: input.AgentID, SourceKindID: input.SourceKindID, ToolID: input.ToolID,
+		ModelID: input.ModelID, MCPClientID: input.MCPClientID,
+	}
+	if err := identities.Validate(); err != nil {
+		return ProvenanceInput{}, err
 	}
 	if input.AgentID == "" {
 		input.AgentID = AgentUnknown
