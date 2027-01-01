@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
 
 	"github.com/jmeiracorbal/mnemo/v2/internal/agentinit"
 	"github.com/jmeiracorbal/mnemo/v2/internal/projectmarker"
@@ -36,7 +38,17 @@ func newRootCommand() *cobra.Command {
 		command("init [--agent=AGENT] [--path=DIR] [--no-project-rules]", "Activate mnemo in the current project", runInit),
 		command("migrate", "Migrate project identity", runMigrateProjects),
 		command("mcp", "Start MCP server (stdio)", runMCP),
-		command("projects", "Manage known projects", runProjects),
+		&cobra.Command{
+			Use: "projects",
+			Short: "Manage known projects",
+			Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				if err := cmd.Help(); err != nil {
+					return err
+				}
+				return fmt.Errorf("a project subcommand is required")
+			},
+		},
 		command("memories", "Review and curate memories", runMemories),
 		command("session", "Manage memory sessions", runSession),
 		command("events", "Publish durable agent events", runEvents),
@@ -68,6 +80,23 @@ func command(use, short string, run func()) *cobra.Command {
 				return
 			}
 			run()
+		},
+	}
+}
+
+func projectCommand(use, short string, run func(context.Context, io.Writer, []string) error) *cobra.Command {
+	return &cobra.Command{
+		Use: use,
+		Short: short,
+		DisableFlagParsing: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if hasHelpArg(args) {
+				return cmd.Help()
+			}
+			if err := run(cmd.Context(), cmd.OutOrStdout(), args); err != nil {
+				return fmt.Errorf("projects %s: %w", cmd.Name(), err)
+			}
+			return nil
 		},
 	}
 }
@@ -109,10 +138,10 @@ func addCommandTree(root *cobra.Command) {
 				return err
 			},
 		},
-		command("list [--sort=FIELD] [--asc|--desc] [--unused-since=AGE] [--empty] [--json]", "List known projects", runProjectsList),
-		command("merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]", "Merge duplicate project identities", runProjectsMerge),
-		command("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),
-		command("prune (--id=PROJECT|--path=DIR) (--dry-run|--yes) [--json]", "Retire a project and its memory", runProjectsPrune),
+		projectCommand("list [--sort=FIELD] [--asc|--desc] [--unused-since=AGE] [--empty] [--json]", "List known projects", runProjectsList),
+		projectCommand("merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]", "Merge duplicate project identities", runProjectsMerge),
+		projectCommand("rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]", "Rename project display metadata", runProjectsRename),
+		projectCommand("prune (--id=PROJECT|--path=DIR) (--dry-run|--yes) [--json]", "Retire a project and its memory", runProjectsPrune),
 	)
 	addChildren(root, "memories",
 		observationListCommand(),

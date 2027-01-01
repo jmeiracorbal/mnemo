@@ -250,11 +250,9 @@ func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMer
 
 // selectActiveProject resolves an explicit selector against the same snapshot
 // used by administrative planning operations.
-func (s *readStore) selectActiveProject(ctx context.Context, selector ProjectRenameSelector) (ProjectSummary, string, string, error) {
-	selector.ID = strings.TrimSpace(selector.ID)
-	selector.Path = strings.TrimSpace(selector.Path)
-	if (selector.ID == "") == (selector.Path == "") {
-		return ProjectSummary{}, "", "", &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "select exactly one project with id or path"}
+func (s *readStore) selectActiveProject(ctx context.Context, selector protocol.ProjectSelector) (ProjectSummary, string, string, error) {
+	if err := selector.Validate(); err != nil {
+		return ProjectSummary{}, "", "", err
 	}
 
 	projects, err := s.ListProjectSummaries(ctx)
@@ -303,7 +301,7 @@ func (s *readStore) selectActiveProject(ctx context.Context, selector ProjectRen
 	return project, selectorName, selectorValue, nil
 }
 
-func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
+func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector protocol.ProjectSelector, newName string) (*ProjectRenamePlan, error) {
 	newName = strings.TrimSpace(newName)
 	if newName == "" {
 		return nil, fmt.Errorf("project name must not be empty")
@@ -323,7 +321,7 @@ func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector Project
 	}, nil
 }
 
-func (s *Store) RenameProject(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenameResult, error) {
+func (s *Store) RenameProject(ctx context.Context, selector protocol.ProjectSelector, newName string) (*ProjectRenameResult, error) {
 	plan, err := s.BuildProjectRenamePlan(ctx, selector, newName)
 	if err != nil {
 		return nil, err

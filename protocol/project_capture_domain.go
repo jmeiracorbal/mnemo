@@ -1,5 +1,7 @@
 package protocol
 
+import "strings"
+
 // Project, prompt and passive-capture DTOs contain only Mnemo domain data.
 
 type PromptCreateInput struct {
@@ -84,6 +86,15 @@ type ProjectMergeOutput struct {
 type ProjectSelector struct {
 	ID string `json:"id,omitempty"`
 	Path string `json:"path,omitempty"`
+}
+
+// Validate requires one explicit, canonical selector without whitespace normalization.
+func (selector ProjectSelector) Validate() error {
+	id, path := selector.ID, selector.Path
+	if (id == "") == (path == "") || id != strings.TrimSpace(id) || path != strings.TrimSpace(path) {
+		return &Error{Code: CodeInvalidRequest, Message: "select exactly one project with id or path"}
+	}
+	return nil
 }
 
 type ProjectRenameInput struct {

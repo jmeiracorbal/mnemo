@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
+	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
@@ -12,8 +14,15 @@ func TestProjectPruneBlocksOpenSession(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	const project = "prune-open"
+	const alias = "prune-alias"
 	id, err := s.ResolveMCPInstanceSession(ctx, project, t.TempDir(), "prune-instance", 1)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureProject(ctx, alias, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MergeProjects(ctx, alias, project); err != nil {
 		t.Fatal(err)
 	}
 	plan := func() protocol.ProjectPrunePlan {
@@ -65,5 +74,28 @@ func TestProjectPruneBlocksOpenSession(t *testing.T) {
 	}
 	if result := apply("prune-closed-apply", closed); result.Error != nil {
 		t.Fatalf("closed project not pruned: %+v", result)
+	}
+	for _, namespace := range []string{project, alias} {
+		pruned, err := s.q.ProjectPruned(ctx, namespace)
+		if err != nil || !pruned {
+			t.Fatalf("namespace %s was not retired: %v (%v)", namespace, pruned, err)
+		}
+		identity, err := domain.NewExecutionIdentity("pi", namespace, "late-execution")
+		if err != nil {
+			t.Fatal(err)
+		}
+		event := protocol.Event{
+			ID: "late-" + namespace, Type: protocol.EventExecutionStarted,
+			ProjectID: namespace, ExecutionKey: identity.Execution,
+			OccurredAt: time.Now().UTC(),
+			Payload: json.RawMessage(`{"directory":"/tmp/pruned"}`),
+		}
+		if err := applyTestEvent(t, s, event); err != nil {
+			t.Fatalf("retired namespace %s left a pending event: %v", namespace, err)
+		}
+		executions, err := s.q.ListProjectPruneExecutions(ctx, namespace)
+		if err != nil || len(executions) != 0 {
+			t.Fatalf("retired namespace %s regained executions: %+v (%v)", namespace, executions, err)
+		}
 	}
 }

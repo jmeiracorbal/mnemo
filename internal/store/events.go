@@ -76,11 +76,7 @@ func (s *Store) applyEvent(ctx context.Context, event protocol.Event, payload an
 	if err != nil {
 		return err
 	}
-	owner, err := projectOwner(ctx, q, event.ProjectID)
-	if err != nil {
-		return err
-	}
-	pruned, err := q.ProjectPruned(ctx, owner)
+	pruned, err := q.ProjectPruned(ctx, event.ProjectID)
 	if err != nil {
 		return err
 	}

@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -31,22 +31,27 @@ type projectsListReport struct {
 	Projects []protocol.ProjectSummary `json:"projects"`
 }
 
-type projectsMergeOptions struct {
-	From       string
-	To         string
-	AutoByPath bool
-	DryRun     bool
-	Yes        bool
-	JSON       bool
-}
-
-type projectsRenameOptions struct {
-	ID     string
-	Path   string
-	Name   string
+type projectMutationMode struct {
 	DryRun bool
 	Yes    bool
 	JSON   bool
+}
+
+type projectSelectionOptions struct {
+	protocol.ProjectSelector
+	projectMutationMode
+}
+
+type projectsMergeOptions struct {
+	projectMutationMode
+	From       string
+	To         string
+	AutoByPath bool
+}
+
+type projectsRenameOptions struct {
+	projectSelectionOptions
+	Name string
 }
 
 type projectsMergeReport struct {
@@ -62,140 +67,80 @@ type projectsRenameReport struct {
 	Result *protocol.ProjectRenameOutput `json:"result,omitempty"`
 }
 
-func runProjects() {
-	if len(os.Args) < 3 {
-		printProjectsUsage()
-		os.Exit(1)
-	}
-	switch os.Args[2] {
-	case "list":
-		runProjectsList()
-	case "merge":
-		runProjectsMerge()
-	case "rename":
-		runProjectsRename()
-	case "prune":
-		runProjectsPrune()
-	default:
-		printProjectsUsage()
-		os.Exit(1)
-	}
-}
-
-func printProjectsUsage() {
-	fmt.Fprintln(os.Stderr, "usage: mnemo projects list [--sort=FIELD] [--asc|--desc] [--unused-since=DURATION|DATE] [--empty] [--json]")
-	fmt.Fprintln(os.Stderr, "       mnemo projects merge --from=PROJECT --to=PROJECT (--dry-run|--yes) [--json]")
-	fmt.Fprintln(os.Stderr, "       mnemo projects merge --auto-by-path (--dry-run|--yes) [--json]")
-	fmt.Fprintln(os.Stderr, "       mnemo projects rename (--id=PROJECT|--path=DIR) --name=NAME (--dry-run|--yes) [--json]")
-	fmt.Fprintln(os.Stderr, "       mnemo projects prune (--id=PROJECT|--path=DIR) (--dry-run|--yes) [--json]")
-}
-
-func runProjectsList() {
-	opts, err := parseProjectsListArgs(os.Args[3:], time.Now)
+func runProjectsList(ctx context.Context, out io.Writer, args []string) error {
+	opts, err := parseProjectsListArgs(args, time.Now)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects list: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	api, err := loadMnemoClient()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo: controller unavailable: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("controller unavailable: %w", err)
 	}
-	all, err := api.ListProjects(context.Background())
+	all, err := api.ListProjects(ctx)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects list: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	projects := filterProjectsList(all, opts)
 	sortProjectsList(projects, opts)
 	if opts.JSON {
-		if err := printProjectsListJSONTo(os.Stdout, projects); err != nil {
-			fmt.Fprintf(os.Stderr, "mnemo projects list: json: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		return printProjectsListJSONTo(out, projects)
 	}
-	printProjectsList(projects)
+	printProjectsListTo(out, projects)
+	return nil
 }
 
-func runProjectsMerge() {
-	opts, err := parseProjectsMergeArgs(os.Args[3:])
+func runProjectsMerge(ctx context.Context, out io.Writer, args []string) error {
+	opts, err := parseProjectsMergeArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects merge: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	api, err := loadMnemoClient()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo: controller unavailable: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("controller unavailable: %w", err)
 	}
-	plans, err := buildProjectsMergePlans(context.Background(), api, opts)
+	plans, err := buildProjectsMergePlans(ctx, api, opts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects merge: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	if opts.DryRun {
 		if opts.JSON {
-			if err := printProjectsMergeJSONTo(os.Stdout, projectsMergeReport{DryRun: true, Total: len(plans), Plans: plans}); err != nil {
-				fmt.Fprintf(os.Stderr, "mnemo projects merge: json: %v\n", err)
-				os.Exit(1)
-			}
-			return
+			return printProjectsMergeJSONTo(out, projectsMergeReport{DryRun: true, Total: len(plans), Plans: plans})
 		}
-		printProjectsMergePlans(os.Stdout, plans)
-		return
+		printProjectsMergePlans(out, plans)
+		return nil
 	}
-
-	results, err := applyProjectsMergePlans(context.Background(), api, plans)
+	results, err := applyProjectsMergePlans(ctx, api, plans)
 	if err != nil {
 		if len(results) > 0 {
-			if emitErr := printProjectsMergeApplyOutput(os.Stdout, opts.JSON, results); emitErr != nil {
-				fmt.Fprintf(os.Stderr, "mnemo projects merge: json: %v\n", emitErr)
-			}
+			return errors.Join(err, printProjectsMergeApplyOutput(out, opts.JSON, results))
 		}
-		fmt.Fprintf(os.Stderr, "mnemo projects merge: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	if err := printProjectsMergeApplyOutput(os.Stdout, opts.JSON, results); err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects merge: json: %v\n", err)
-		os.Exit(1)
-	}
+	return printProjectsMergeApplyOutput(out, opts.JSON, results)
 }
 
-func runProjectsRename() {
-	opts, err := parseProjectsRenameArgs(os.Args[3:])
+func runProjectsRename(ctx context.Context, out io.Writer, args []string) error {
+	opts, err := parseProjectsRenameArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects rename: %v\n", err)
-		os.Exit(1)
+		return err
 	}
 	api, err := loadMnemoClient()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo: controller unavailable: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("controller unavailable: %w", err)
 	}
-	selector := projectsRenameSelector(opts)
-	input := protocol.ProjectRenameInput{Selector: selector, Name: opts.Name}
+	input := protocol.ProjectRenameInput{Selector: opts.ProjectSelector, Name: opts.Name}
 	if opts.DryRun {
-		plan, err := api.PlanProjectRename(context.Background(), input)
+		plan, err := api.PlanProjectRename(ctx, input)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "mnemo projects rename: %v\n", err)
-			os.Exit(1)
+			return err
 		}
-		if err := printProjectsRenameDryRunOutput(os.Stdout, opts.JSON, plan); err != nil {
-			fmt.Fprintf(os.Stderr, "mnemo projects rename: json: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		return printProjectsRenameDryRunOutput(out, opts.JSON, plan)
 	}
-	result, err := api.RenameProject(context.Background(), uuid.NewString(), input)
+	result, err := api.RenameProject(ctx, uuid.NewString(), input)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects rename: %v\n", err)
-		os.Exit(1)
+		return err
 	}
-	if err := printProjectsRenameApplyOutput(os.Stdout, opts.JSON, result); err != nil {
-		fmt.Fprintf(os.Stderr, "mnemo projects rename: json: %v\n", err)
-		os.Exit(1)
-	}
+	return printProjectsRenameApplyOutput(out, opts.JSON, result)
 }
 
 func parseProjectsListArgs(args []string, now func() time.Time) (projectsListOptions, error) {
@@ -229,31 +174,61 @@ func parseProjectsListArgs(args []string, now func() time.Time) (projectsListOpt
 	return opts, nil
 }
 
+// parseProjectMutationArgs implements the shared explicit approval and flag
+// contract. Each administrative operation declares only its own inputs.
+func parseProjectMutationArgs(args []string, mode *projectMutationMode, values map[string]*string, switches map[string]*bool) error {
+	flags := map[string]*bool{
+		"--dry-run": &mode.DryRun,
+		"--yes":     &mode.Yes,
+		"--json":    &mode.JSON,
+	}
+	for name, target := range switches {
+		flags[name] = target
+	}
+	seen := make(map[string]bool)
+	for _, arg := range args {
+		name, value, hasValue := strings.Cut(arg, "=")
+		if seen[name] {
+			return fmt.Errorf("duplicate %s", name)
+		}
+		seen[name] = true
+		if target, ok := flags[name]; ok && !hasValue {
+			*target = true
+			continue
+		}
+		if target, ok := values[name]; ok && hasValue {
+			*target = strings.TrimSpace(value)
+			if *target == "" {
+				return fmt.Errorf("%s must not be empty", name)
+			}
+			continue
+		}
+		return fmt.Errorf("unknown argument %q", arg)
+	}
+	if mode.DryRun == mode.Yes {
+		return fmt.Errorf("select exactly one of --dry-run or --yes")
+	}
+	return nil
+}
+
+func (opts *projectSelectionOptions) parse(args []string, values map[string]*string) error {
+	if values == nil {
+		values = make(map[string]*string)
+	}
+	values["--id"] = &opts.ID
+	values["--path"] = &opts.Path
+	if err := parseProjectMutationArgs(args, &opts.projectMutationMode, values, nil); err != nil {
+		return err
+	}
+	return opts.ProjectSelector.Validate()
+}
+
 func parseProjectsMergeArgs(args []string) (projectsMergeOptions, error) {
 	var opts projectsMergeOptions
-	for _, arg := range args {
-		switch {
-		case arg == "--auto-by-path":
-			opts.AutoByPath = true
-		case arg == "--dry-run":
-			opts.DryRun = true
-		case arg == "--yes":
-			opts.Yes = true
-		case arg == "--json":
-			opts.JSON = true
-		case strings.HasPrefix(arg, "--from="):
-			opts.From = strings.TrimSpace(arg[len("--from="):])
-		case strings.HasPrefix(arg, "--to="):
-			opts.To = strings.TrimSpace(arg[len("--to="):])
-		default:
-			return opts, fmt.Errorf("unknown argument %q", arg)
-		}
-	}
-	if opts.DryRun && opts.Yes {
-		return opts, fmt.Errorf("--dry-run and --yes are mutually exclusive")
-	}
-	if !opts.DryRun && !opts.Yes {
-		return opts, fmt.Errorf("refusing to merge without --dry-run or --yes")
+	if err := parseProjectMutationArgs(args, &opts.projectMutationMode,
+		map[string]*string{"--from": &opts.From, "--to": &opts.To},
+		map[string]*bool{"--auto-by-path": &opts.AutoByPath}); err != nil {
+		return opts, err
 	}
 	if opts.AutoByPath {
 		if opts.From != "" || opts.To != "" {
@@ -269,41 +244,13 @@ func parseProjectsMergeArgs(args []string) (projectsMergeOptions, error) {
 
 func parseProjectsRenameArgs(args []string) (projectsRenameOptions, error) {
 	var opts projectsRenameOptions
-	for _, arg := range args {
-		switch {
-		case arg == "--dry-run":
-			opts.DryRun = true
-		case arg == "--yes":
-			opts.Yes = true
-		case arg == "--json":
-			opts.JSON = true
-		case strings.HasPrefix(arg, "--id="):
-			opts.ID = strings.TrimSpace(arg[len("--id="):])
-		case strings.HasPrefix(arg, "--path="):
-			opts.Path = strings.TrimSpace(arg[len("--path="):])
-		case strings.HasPrefix(arg, "--name="):
-			opts.Name = strings.TrimSpace(arg[len("--name="):])
-		default:
-			return opts, fmt.Errorf("unknown argument %q", arg)
-		}
-	}
-	if opts.DryRun && opts.Yes {
-		return opts, fmt.Errorf("--dry-run and --yes are mutually exclusive")
-	}
-	if !opts.DryRun && !opts.Yes {
-		return opts, fmt.Errorf("refusing to rename without --dry-run or --yes")
-	}
-	if (opts.ID == "") == (opts.Path == "") {
-		return opts, fmt.Errorf("select exactly one project with --id or --path")
+	if err := opts.parse(args, map[string]*string{"--name": &opts.Name}); err != nil {
+		return opts, err
 	}
 	if opts.Name == "" {
 		return opts, fmt.Errorf("--name is required")
 	}
 	return opts, nil
-}
-
-func projectsRenameSelector(opts projectsRenameOptions) protocol.ProjectSelector {
-	return protocol.ProjectSelector{ID: opts.ID, Path: opts.Path}
 }
 
 func normalizeProjectsSort(value string) (string, error) {
@@ -554,10 +501,6 @@ func parseProjectTime(value string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("invalid project timestamp %q", value)
-}
-
-func printProjectsList(projects []protocol.ProjectSummary) {
-	printProjectsListTo(os.Stdout, projects)
 }
 
 func printProjectsListJSONTo(out io.Writer, projects []protocol.ProjectSummary) error {

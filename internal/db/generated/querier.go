@@ -36,7 +36,7 @@ type Querier interface {
 	DeleteObservationTagByName(ctx context.Context, arg DeleteObservationTagByNameParams) error
 	DeleteObservationTags(ctx context.Context, observationID int64) error
 	DeleteProjectByID(ctx context.Context, id string) (int64, error)
-	DeleteProjectExecutionBindings(ctx context.Context, ownerID string) (int64, error)
+	DeleteProjectExecutionBindings(ctx context.Context, namespaceID string) (int64, error)
 	DeleteSessionTagByName(ctx context.Context, arg DeleteSessionTagByNameParams) error
 	DeleteSessionTags(ctx context.Context, sessionID string) error
 	EndSession(ctx context.Context, arg EndSessionParams) error
@@ -63,6 +63,7 @@ type Querier interface {
 	GetProcessedMCPCommandResult(ctx context.Context, id string) (GetProcessedMCPCommandResultRow, error)
 	GetProjectByID(ctx context.Context, id string) (Project, error)
 	GetProjectOwner(ctx context.Context, sourceID string) (string, error)
+	GetProjectPruneNamespace(ctx context.Context, namespaceID string) (Project, error)
 	GetPromptIdentityBySyncID(ctx context.Context, syncID sql.NullString) (GetPromptIdentityBySyncIDRow, error)
 	GetProvenanceContext(ctx context.Context, id int64) (GetProvenanceContextRow, error)
 	GetProvenanceContextID(ctx context.Context, arg GetProvenanceContextIDParams) (int64, error)
@@ -98,8 +99,16 @@ type Querier interface {
 	ListOpenMCPInstanceSessions(ctx context.Context) ([]ListOpenMCPInstanceSessionsRow, error)
 	ListOrphanObservationIDs(ctx context.Context, sessionID string) ([]int64, error)
 	ListOrphanPromptIDs(ctx context.Context, sessionID string) ([]int64, error)
+	ListProjectPruneExecutions(ctx context.Context, namespaceID string) ([]ExecutionSession, error)
+	ListProjectPruneExtensions(ctx context.Context, namespaceID string) ([]ObservationExtensionField, error)
 	ListProjectPruneNamespaces(ctx context.Context, ownerID string) ([]string, error)
-	ListProjectPruneState(ctx context.Context, ownerID string) ([]ListProjectPruneStateRow, error)
+	ListProjectPruneObservationTags(ctx context.Context, namespaceID string) ([]ObservationTag, error)
+	ListProjectPruneObservations(ctx context.Context, namespaceID string) ([]Observation, error)
+	ListProjectPrunePrompts(ctx context.Context, namespaceID string) ([]UserPrompt, error)
+	ListProjectPruneRetiredExecutions(ctx context.Context, namespaceID string) ([]RetiredExecution, error)
+	ListProjectPruneReviews(ctx context.Context, namespaceID string) ([]ObservationReview, error)
+	ListProjectPruneSessionTags(ctx context.Context, namespaceID string) ([]SessionTag, error)
+	ListProjectPruneSessions(ctx context.Context, namespaceID string) ([]Session, error)
 	ListProjectSummaries(ctx context.Context) ([]ListProjectSummariesRow, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListRecentObservations(ctx context.Context, arg ListRecentObservationsParams) ([]ListRecentObservationsRow, error)
@@ -119,16 +128,16 @@ type Querier interface {
 	ProjectConsolidationSessionConflict(ctx context.Context, arg ProjectConsolidationSessionConflictParams) (bool, error)
 	ProjectConsolidationTopicConflict(ctx context.Context, arg ProjectConsolidationTopicConflictParams) (bool, error)
 	ProjectPruned(ctx context.Context, projectID string) (bool, error)
-	PruneProjectExtensions(ctx context.Context, ownerID string) error
-	PruneProjectObservationTags(ctx context.Context, ownerID string) error
-	PruneProjectObservations(ctx context.Context, ownerID string) (int64, error)
-	PruneProjectPrompts(ctx context.Context, ownerID string) (int64, error)
-	PruneProjectReviews(ctx context.Context, ownerID string) error
-	PruneProjectSessionTags(ctx context.Context, ownerID string) error
-	PruneProjectSessions(ctx context.Context, ownerID string) (int64, error)
+	PruneProjectExtensions(ctx context.Context, namespaceID string) error
+	PruneProjectObservationTags(ctx context.Context, namespaceID string) error
+	PruneProjectObservations(ctx context.Context, namespaceID string) (int64, error)
+	PruneProjectPrompts(ctx context.Context, namespaceID string) (int64, error)
+	PruneProjectReviews(ctx context.Context, namespaceID string) error
+	PruneProjectSessionTags(ctx context.Context, namespaceID string) error
+	PruneProjectSessions(ctx context.Context, namespaceID string) (int64, error)
 	RenameSessionProject(ctx context.Context, arg RenameSessionProjectParams) (int64, error)
 	RetireExecution(ctx context.Context, arg RetireExecutionParams) error
-	RetireProjectExecutions(ctx context.Context, ownerID string) error
+	RetireProjectExecutions(ctx context.Context, namespaceID string) error
 	SearchObservationsByFilter(ctx context.Context, arg SearchObservationsByFilterParams) ([]SearchObservationsByFilterRow, error)
 	SearchObservationsFTS(ctx context.Context, arg SearchObservationsFTSParams) ([]SearchObservationsFTSRow, error)
 	SearchPromptsFTS(ctx context.Context, arg SearchPromptsFTSParams) ([]SearchPromptsFTSRow, error)

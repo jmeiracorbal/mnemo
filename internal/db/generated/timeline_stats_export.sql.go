@@ -23,11 +23,7 @@ func (q *Queries) CountLiveObservations(ctx context.Context) (int64, error) {
 
 const countPrompts = `-- name: CountPrompts :one
 SELECT COUNT(*) FROM user_prompts p JOIN sessions s ON s.id = p.session_id
-WHERE NOT EXISTS (
-    SELECT 1 FROM pruned_projects pr
-    WHERE pr.project_id = s.project
-       OR pr.project_id = (SELECT owner_id FROM project_consolidations WHERE source_id = s.project)
-)
+WHERE s.project NOT IN (SELECT project_id FROM pruned_projects)
 `
 
 func (q *Queries) CountPrompts(ctx context.Context) (int64, error) {
@@ -38,11 +34,7 @@ func (q *Queries) CountPrompts(ctx context.Context) (int64, error) {
 }
 
 const countSessions = `-- name: CountSessions :one
-SELECT COUNT(*) FROM sessions WHERE NOT EXISTS (
-    SELECT 1 FROM pruned_projects pr
-    WHERE pr.project_id = sessions.project
-       OR pr.project_id = (SELECT owner_id FROM project_consolidations WHERE source_id = sessions.project)
-)
+SELECT COUNT(*) FROM sessions WHERE sessions.project NOT IN (SELECT project_id FROM pruned_projects)
 `
 
 func (q *Queries) CountSessions(ctx context.Context) (int64, error) {
@@ -58,11 +50,7 @@ SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.
        o.last_seen_at, o.created_at, o.updated_at, o.is_deleted, o.provenance_id
 FROM observations o
 JOIN sessions s ON s.id = o.session_id
-WHERE NOT EXISTS (
-    SELECT 1 FROM pruned_projects pr
-    WHERE pr.project_id = s.project
-       OR pr.project_id = (SELECT owner_id FROM project_consolidations WHERE source_id = s.project)
-)
+WHERE s.project NOT IN (SELECT project_id FROM pruned_projects)
 ORDER BY o.id
 `
 
@@ -132,11 +120,7 @@ SELECT p.id, ifnull(p.sync_id, '') AS sync_id, p.session_id, p.content,
        s.project AS project, p.created_at, p.is_deleted, p.provenance_id
 FROM user_prompts p
 JOIN sessions s ON s.id = p.session_id
-WHERE NOT EXISTS (
-    SELECT 1 FROM pruned_projects pr
-    WHERE pr.project_id = s.project
-       OR pr.project_id = (SELECT owner_id FROM project_consolidations WHERE source_id = s.project)
-)
+WHERE s.project NOT IN (SELECT project_id FROM pruned_projects)
 ORDER BY p.id
 `
 
@@ -185,11 +169,7 @@ func (q *Queries) ExportPrompts(ctx context.Context) ([]ExportPromptsRow, error)
 
 const exportSessions = `-- name: ExportSessions :many
 SELECT id, project, directory, started_at, ended_at, summary, provenance_id
-FROM sessions WHERE NOT EXISTS (
-    SELECT 1 FROM pruned_projects pr
-    WHERE pr.project_id = sessions.project
-       OR pr.project_id = (SELECT owner_id FROM project_consolidations WHERE source_id = sessions.project)
-)
+FROM sessions WHERE sessions.project NOT IN (SELECT project_id FROM pruned_projects)
 ORDER BY started_at
 `
 

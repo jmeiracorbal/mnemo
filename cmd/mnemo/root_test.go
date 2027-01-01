@@ -123,3 +123,22 @@ func TestProjectIDCommandReadsOnlyExplicitWorkspace(t *testing.T) {
 		t.Fatalf("relative directory output=%q err=%v", out, err)
 	}
 }
+
+func TestProjectCommandsRejectUnsafeArgumentsBeforeControllerAccess(t *testing.T) {
+	for _, args := range [][]string{
+		{"projects"},
+		{"projects", "unknown"},
+		{"projects", "prune", "--id=project"},
+		{"projects", "rename", "--id=project", "--name=Name", "--yes", "--dry-run"},
+		{"projects", "merge", "--from=one", "--from=two", "--to=three", "--yes"},
+	} {
+		root := newRootCommand()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err == nil {
+			t.Fatalf("unsafe project invocation succeeded: %v", args)
+		}
+	}
+}

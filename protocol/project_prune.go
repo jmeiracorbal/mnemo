@@ -12,11 +12,7 @@ type ProjectPrunePlanInput struct {
 }
 
 func (input ProjectPrunePlanInput) Validate() error {
-	id, path := input.Selector.ID, input.Selector.Path
-	if (id == "") == (path == "") || id != strings.TrimSpace(id) || path != strings.TrimSpace(path) {
-		return &Error{Code: CodeInvalidRequest, Message: "select exactly one project with id or path"}
-	}
-	return nil
+	return input.Selector.Validate()
 }
 
 // ProjectPrunePlan reports live resources that will be retired. Namespaces

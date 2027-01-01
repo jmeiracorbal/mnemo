@@ -1,6 +1,6 @@
 ---
 name: mnemo-project-maintenance
-description: Diagnose and safely repair duplicate mnemo project identities. Use when Codex needs to inspect `mnemo projects list`, find duplicate or stale project IDs, plan or apply `mnemo projects merge`, consolidate same-project records across UUID, path-derived, legacy, renamed, or moved directories, or perform project inventory maintenance. Default to read-only dry-run analysis and require explicit user approval before any `--yes` merge.
+description: Diagnose and safely repair duplicate mnemo project identities. Use when Codex needs to inspect `mnemo projects list`, find duplicate or stale project IDs, plan or apply `mnemo projects merge`, consolidate same-project records across UUID, path-derived, legacy, renamed, or moved directories, or perform project inventory maintenance. Default to read-only dry-run analysis and require explicit user approval before any `--yes` merge or prune.
 ---
 
 # mnemo Project Maintenance
@@ -12,7 +12,8 @@ Use mnemo CLI commands to find and consolidate duplicate project identities. Thi
 - Never edit `~/.mnemo/memory.db` or other mnemo store files directly.
 - Default to read-only commands: `mnemo projects list --json` and `mnemo projects merge --auto-by-path --dry-run --json`.
 - Do not run `mnemo projects merge ... --yes` unless the user explicitly approves applying the exact or described plan.
-- Ask for confirmation when paths, names, or merge targets are ambiguous.
+- A prune retires an entire active ownership group, including consolidated namespaces. Inspect `mnemo projects prune --id=PROJECT --dry-run --json` first; never treat missing directories or inactivity as authorization to prune. Do not apply `--yes` without explicit approval of the described impact.
+- Ask for confirmation when paths, names, or targets are ambiguous.
 - Treat `mnemo projects merge --auto-by-path` without `--dry-run` or `--yes` as an intentional guardrail, not a broken command.
 
 ## Workflow

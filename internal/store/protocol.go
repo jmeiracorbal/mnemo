@@ -308,8 +308,7 @@ func (s *readStore) executeQuery(ctx context.Context, request protocol.Request) 
 	case protocol.OperationProjectRenamePlan:
 		input, invalid := decodeProjectRename(request.Payload)
 		if invalid != nil { response.Error = invalid; break }
-		selector := ProjectRenameSelector{ID: input.Selector.ID, Path: input.Selector.Path}
-		plan, err := s.BuildProjectRenamePlan(ctx, selector, input.Name)
+		plan, err := s.BuildProjectRenamePlan(ctx, input.Selector, input.Name)
 		if err != nil { return nil, err }
 		result = publicRenamePlan(plan)
 	case protocol.OperationMemoryReview:
@@ -553,8 +552,7 @@ func (s *Store) executeCommand(ctx context.Context, request protocol.Request) (j
 	case protocol.OperationProjectRename:
 		input, invalid := decodeProjectRename(request.Payload)
 		if invalid != nil { response.Error = invalid; break }
-		selector := ProjectRenameSelector{ID: input.Selector.ID, Path: input.Selector.Path}
-		renamed, err := s.RenameProject(ctx, selector, input.Name)
+		renamed, err := s.RenameProject(ctx, input.Selector, input.Name)
 		if err != nil { return nil, err }
 		result = protocol.ProjectRenameOutput{Plan: publicRenamePlan(&renamed.Plan), Renamed: renamed.Renamed}
 	case protocol.OperationProjectPrune:
@@ -706,7 +704,7 @@ func decodeProjectPair(payload json.RawMessage) (protocol.ProjectPairInput, *pro
 
 func decodeProjectRename(payload json.RawMessage) (protocol.ProjectRenameInput, *protocol.Error) {
 	var input protocol.ProjectRenameInput
-	if err := json.Unmarshal(payload, &input); err != nil || input.Name == "" || (input.Selector.ID == "" && input.Selector.Path == "") {
+	if err := json.Unmarshal(payload, &input); err != nil || input.Name == "" {
 		return input, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "project selector and new name are required"}
 	}
 	return input, nil
@@ -793,11 +791,11 @@ func (s *Store) protocolCreateObservation(ctx context.Context, input protocol.Ob
 	} else {
 		// Standalone callers without an agent session use one Mnemo-owned
 		// persistent session per project. No consumer or harness owns it.
-		sessionID = "mnemo-protocol-" + input.ProjectID
+		sessionID = standaloneSessionID(input.ProjectID)
 		existing, err := s.q.GetSessionPayload(ctx, sessionID)
 		if err == sql.ErrNoRows {
 			if err := s.withWriteTransaction(ctx, func(tx WriteTransaction) error {
-				return s.createSessionTx(ctx, tx, sessionID, input.ProjectID, "mnemo/1", ProvenanceInput{})
+				return s.createSessionTx(ctx, tx, sessionID, input.ProjectID, protocol.Version, ProvenanceInput{})
 			}); err != nil {
 				return protocol.ResourceRef{}, err
 			}

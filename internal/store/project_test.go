@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
 func TestListProjectSummariesIncludesRegisteredAndActivityProjects(t *testing.T) {
@@ -199,7 +201,7 @@ func TestRenameProjectUpdatesMetadataWithoutChangingActivityProjectID(t *testing
 		t.Fatalf("add alpha observation: %v", err)
 	}
 
-	result, err := s.RenameProject(context.Background(), ProjectRenameSelector{ID: "alpha"}, "Alpha Project")
+	result, err := s.RenameProject(context.Background(), protocol.ProjectSelector{ID: "alpha"}, "Alpha Project")
 	if err != nil {
 		t.Fatalf("rename project: %v", err)
 	}
@@ -247,7 +249,7 @@ func TestRenameProjectSelectsByPath(t *testing.T) {
 		t.Fatalf("create alpha session: %v", err)
 	}
 
-	result, err := s.RenameProject(context.Background(), ProjectRenameSelector{Path: "/tmp/alpha/."}, "Alpha Project")
+	result, err := s.RenameProject(context.Background(), protocol.ProjectSelector{Path: "/tmp/alpha/."}, "Alpha Project")
 	if err != nil {
 		t.Fatalf("rename project by path: %v", err)
 	}
@@ -273,7 +275,7 @@ func TestBuildProjectRenamePlanByPathRejectsAmbiguousPath(t *testing.T) {
 		t.Fatalf("create beta session: %v", err)
 	}
 
-	_, err := s.BuildProjectRenamePlan(context.Background(), ProjectRenameSelector{Path: "/tmp/shared/."}, "Shared")
+	_, err := s.BuildProjectRenamePlan(context.Background(), protocol.ProjectSelector{Path: "/tmp/shared/."}, "Shared")
 	if err == nil {
 		t.Fatal("expected ambiguous path error")
 	}
