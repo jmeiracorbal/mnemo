@@ -69,7 +69,7 @@ ORDER BY e.observation_id, e.namespace, e.field_name;
 
 -- name: RetireProjectExecutions :exec
 INSERT INTO retired_executions (project, execution_key)
-SELECT project, execution_key FROM execution_sessions WHERE project = sqlc.arg('namespace_id');
+SELECT execution_sessions.project, execution_sessions.execution_key FROM execution_sessions WHERE execution_sessions.project = sqlc.arg('namespace_id');
 
 -- name: DeleteProjectExecutionBindings :execrows
 DELETE FROM execution_sessions WHERE project = sqlc.arg('namespace_id');

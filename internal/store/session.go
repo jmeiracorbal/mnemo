@@ -12,6 +12,11 @@ import (
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
 
+// standaloneSessionID identifies the controller-owned session for standalone callers.
+func standaloneSessionID(project string) string {
+	return "mnemo-protocol-" + project
+}
+
 // ResolveMCPInstanceSession returns this MCP instance's open session for a
 // project, creating it on the first write. The opaque instance ID is generated
 // by the MCP server at startup; mcpPID is never used for identity or lookup,

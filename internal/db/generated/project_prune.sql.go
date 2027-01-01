@@ -497,7 +497,7 @@ func (q *Queries) PruneProjectSessions(ctx context.Context, namespaceID string) 
 
 const retireProjectExecutions = `-- name: RetireProjectExecutions :exec
 INSERT INTO retired_executions (project, execution_key)
-SELECT project, execution_key FROM execution_sessions WHERE project = ?1
+SELECT execution_sessions.project, execution_sessions.execution_key FROM execution_sessions WHERE execution_sessions.project = ?1
 `
 
 func (q *Queries) RetireProjectExecutions(ctx context.Context, namespaceID string) error {

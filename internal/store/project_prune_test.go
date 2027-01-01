@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	dbgen "github.com/jmeiracorbal/mnemo/v2/internal/db/generated"
 	"github.com/jmeiracorbal/mnemo/v2/internal/domain"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 )
@@ -96,6 +98,39 @@ func TestProjectPruneBlocksOpenSession(t *testing.T) {
 		executions, err := s.q.ListProjectPruneExecutions(ctx, namespace)
 		if err != nil || len(executions) != 0 {
 			t.Fatalf("retired namespace %s regained executions: %+v (%v)", namespace, executions, err)
+		}
+	}
+}
+
+func TestProjectPruneRejectsResourcesOutsideCanonicalOwner(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	const owner = "prune-owner"
+	const alias = "prune-alias"
+	if _, err := s.ResolveMCPInstanceSession(ctx, alias, t.TempDir(), "prune-instance", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureProject(ctx, owner, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MergeProjects(ctx, alias, owner); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a broken consolidation invariant without raw SQL.
+	if _, err := s.q.RenameSessionProject(ctx, dbgen.RenameSessionProjectParams{NewName: alias, OldName: owner}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.planProjectPrune(ctx, protocol.ProjectPrunePlanInput{
+		Selector: protocol.ProjectSelector{ID: owner},
+	})
+	var coded *protocol.Error
+	if !errors.As(err, &coded) || coded.Code != protocol.CodeConflict {
+		t.Fatalf("pruning did not reject inconsistent ownership: %v", err)
+	}
+	for _, namespace := range []string{owner, alias} {
+		pruned, err := s.q.ProjectPruned(ctx, namespace)
+		if err != nil || pruned {
+			t.Fatalf("rejected plan retired %s: %v (%v)", namespace, pruned, err)
 		}
 	}
 }

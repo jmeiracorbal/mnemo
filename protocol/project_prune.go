@@ -11,10 +11,6 @@ type ProjectPrunePlanInput struct {
 	Selector ProjectSelector `json:"selector"`
 }
 
-func (input ProjectPrunePlanInput) Validate() error {
-	return input.Selector.Validate()
-}
-
 // ProjectPrunePlan reports live resources that will be retired. Namespaces
 // includes the owner and all explicitly consolidated identities. PlanToken
 // binds approval to the controller's deterministic snapshot, not just counts.

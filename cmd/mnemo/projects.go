@@ -220,7 +220,7 @@ func (opts *projectSelectionOptions) parse(args []string, values map[string]*str
 	if err := parseProjectMutationArgs(args, &opts.projectMutationMode, values, nil); err != nil {
 		return err
 	}
-	return opts.ProjectSelector.Validate()
+	return opts.Validate()
 }
 
 func parseProjectsMergeArgs(args []string) (projectsMergeOptions, error) {
