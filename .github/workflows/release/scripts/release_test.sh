@@ -25,67 +25,43 @@ tar -czf "$fixture/assets/mnemo-scripts.tar.gz" -C "$fixture" scripts/
   done | jq -s '.' > "$fixture/remote.json"
 )
 export GITHUB_REPOSITORY=example/mnemo
-export MOCK_REMOTE="$fixture/remote.json" MOCK_LOG="$fixture/gh.log"
-export MOCK_TAG=v9.9.9 MOCK_PRERELEASE=false MOCK_MODE=ok
+export MOCK_REMOTE="$fixture/remote.json" MOCK_LOG="$fixture/gh.log" MOCK_STATE="$fixture/state.json"
+export MOCK_TAG=v9.9.9 MOCK_MODE=ok
 export PATH="$fixture/bin:$PATH"
 
 cat > "$fixture/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-  'api --paginate')
-    [[ "$3" == 'repos/example/mnemo/releases?per_page=100' ]]
-    echo list >> "$MOCK_LOG"
-    case "$MOCK_MODE" in
-      existing) printf '%s\n' "$MOCK_TAG" ;;
-      list-failed) exit 1 ;;
-      *) printf 'v9.9.8\n' ;;
-    esac
-    ;;
-  'release create')
-    [[ "$3" == "$MOCK_TAG" ]]
-    [[ "$*" == *" --verify-tag --draft "* ]]
-    [[ "$*" == *" --repo example/mnemo "* ]]
-    [[ "$*" == *" --generate-notes "* ]]
-    if [[ "$MOCK_PRERELEASE" == true ]]; then
-      [[ "$*" == *" --prerelease "* ]]
-    else
-      [[ "$*" != *" --prerelease "* ]]
-    fi
-    for name in mnemo-{darwin,linux}-{amd64,arm64} mnemo-scripts.tar.gz; do
-      [[ "$*" == *" $name $name.sha256"* ]]
-    done
-    echo create >> "$MOCK_LOG"
-    [[ "$MOCK_MODE" != upload-failed ]]
-    ;;
-  'release view')
-    [[ "$3" == "$MOCK_TAG" ]]
+  'api repos/example/mnemo/releases/42')
     echo view >> "$MOCK_LOG"
-    draft=true
-    [[ "$MOCK_MODE" != not-draft ]] || draft=false
-    jq -cn --arg tag "$MOCK_TAG" --argjson draft "$draft" \
-      --argjson pre "$MOCK_PRERELEASE" \
-      '{databaseId:42,tagName:$tag,isDraft:$draft,isPrerelease:$pre}'
+    [[ "$MOCK_MODE" != lookup-failed ]]
+    draft=false
+    [[ "$MOCK_MODE" != draft ]] || draft=true
+    tag="$MOCK_TAG"
+    [[ "$MOCK_MODE" != wrong-tag ]] || tag=v9.9.8
+    jq -cn --arg tag "$tag" --argjson draft "$draft" '{id:42,tag_name:$tag,draft:$draft,published_at:"synthetic"}'
     ;;
-  'api repos/example/mnemo/releases/42/assets?per_page=100')
+  'api --paginate')
+    [[ "$3" == 'repos/example/mnemo/releases/42/assets?per_page=100' && "$4" == --slurp ]]
     echo assets >> "$MOCK_LOG"
-    case "$MOCK_MODE" in
-      missing) jq '.[0:-1]' "$MOCK_REMOTE" ;;
-      digest) jq '.[0].digest = "sha256:wrong"' "$MOCK_REMOTE" ;;
-      size) jq '.[0].size += 1' "$MOCK_REMOTE" ;;
-      incomplete) jq '.[0].state = "starter"' "$MOCK_REMOTE" ;;
-      *) cat "$MOCK_REMOTE" ;;
-    esac
+    [[ "$MOCK_MODE" != assets-failed ]]
+    jq -c '[.]' "$MOCK_STATE"
     ;;
   'api --method')
-    [[ "$3" == PATCH && "$4" == repos/example/mnemo/releases/42 ]]
-    [[ "$5" == -F && "$6" == draft=false && "$7" == -f ]]
-    if [[ "$MOCK_PRERELEASE" == true ]]; then
-      [[ "$8" == make_latest=false ]]
-    else
-      [[ "$8" == make_latest=legacy ]]
+    [[ "$3" == POST && "$4" == https://uploads.github.com/repos/example/mnemo/releases/42/assets?name=* ]]
+    [[ "$5" == -H && "$6" == 'Content-Type: application/octet-stream' && "$7" == --input ]]
+    name="$8"
+    [[ "$4" == "https://uploads.github.com/repos/example/mnemo/releases/42/assets?name=$name" ]]
+    echo "upload $name" >> "$MOCK_LOG"
+    [[ "$MOCK_MODE" != upload-failed ]]
+    jq -e --arg name "$name" '[.[] | select(.name == $name)] | length == 0' "$MOCK_STATE" >/dev/null
+    jq --slurpfile all "$MOCK_REMOTE" --arg name "$name" '. + [$all[0][] | select(.name == $name)]' "$MOCK_STATE" > "$MOCK_STATE.next"
+    mv "$MOCK_STATE.next" "$MOCK_STATE"
+    if [[ "$MOCK_MODE" == bad-upload ]]; then
+      jq '.[-1].digest = "sha256:wrong"' "$MOCK_STATE" > "$MOCK_STATE.next"
+      mv "$MOCK_STATE.next" "$MOCK_STATE"
     fi
-    echo publish >> "$MOCK_LOG"
     ;;
   *) echo "unexpected gh arguments: $*" >&2; exit 1 ;;
 esac
@@ -98,47 +74,61 @@ expect_failure() {
     exit 1
   fi
 }
-assert_not_published() {
-  if grep -qx publish "$MOCK_LOG"; then
-    echo 'invalid release was published' >&2
+assert_no_upload() {
+  if grep -q '^upload ' "$MOCK_LOG"; then
+    echo 'invalid release received assets' >&2
     exit 1
   fi
 }
+reset() {
+  : > "$MOCK_LOG"
+  printf '[]\n' > "$MOCK_STATE"
+  export MOCK_MODE=ok
+}
 bash "$release" validate "$fixture/assets"
+reset
 cp "$fixture/assets/mnemo-linux-amd64" "$fixture/original"
 printf 'corrupt\n' >> "$fixture/assets/mnemo-linux-amd64"
-: > "$MOCK_LOG"
-expect_failure publish "$fixture/assets" "$MOCK_TAG"
+expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
 [[ ! -s "$MOCK_LOG" ]]
 mv "$fixture/original" "$fixture/assets/mnemo-linux-amd64"
 mv "$fixture/assets/mnemo-linux-amd64.sha256" "$fixture/missing"
-expect_failure publish "$fixture/assets" "$MOCK_TAG"
+expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
 [[ ! -s "$MOCK_LOG" ]]
 mv "$fixture/missing" "$fixture/assets/mnemo-linux-amd64.sha256"
 touch "$fixture/assets/.unexpected"
-expect_failure publish "$fixture/assets" "$MOCK_TAG"
+expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
 [[ ! -s "$MOCK_LOG" ]]
 rm "$fixture/assets/.unexpected"
-for mode in existing list-failed; do
+for mode in lookup-failed draft wrong-tag assets-failed; do
+  reset
   export MOCK_MODE="$mode"
-  : > "$MOCK_LOG"
-  expect_failure publish "$fixture/assets" "$MOCK_TAG"
-  diff -u <(printf 'list\n') "$MOCK_LOG"
+  expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
+  assert_no_upload
 done
-for mode in upload-failed not-draft missing digest size incomplete; do
+for filter in '.[0:1] | .[0].digest = "wrong"' '.[0:1] | .[0].size += 1' '.[0:1] | .[0].state = "starter"' '.[0:1] | .[0].name = "unexpected"' '[.[0], .[0]]'; do
+  reset
+  jq "$filter" "$MOCK_REMOTE" > "$MOCK_STATE"
+  expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
+  assert_no_upload
+done
+for mode in upload-failed bad-upload; do
+  reset
   export MOCK_MODE="$mode"
-  : > "$MOCK_LOG"
-  expect_failure publish "$fixture/assets" "$MOCK_TAG"
-  assert_not_published
-  grep -qx create "$MOCK_LOG"
+  expect_failure attach "$fixture/assets" "$MOCK_TAG" 42
+  grep -q '^upload ' "$MOCK_LOG"
 done
-export MOCK_MODE=ok
 for tag in v9.9.9 v9.9.9-rc.1; do
+  reset
   export MOCK_TAG="$tag"
-  export MOCK_PRERELEASE=false
-  [[ "$tag" != *-* ]] || export MOCK_PRERELEASE=true
+  bash "$release" attach "$fixture/assets" "$tag" 42
+  [[ "$(grep -c '^upload ' "$MOCK_LOG")" == 10 ]]
   : > "$MOCK_LOG"
-  bash "$release" publish "$fixture/assets" "$tag"
-  diff -u <(printf 'list\ncreate\nview\nassets\npublish\n') "$MOCK_LOG"
+  bash "$release" attach "$fixture/assets" "$tag" 42
+  assert_no_upload
+  reset
+  jq '.[0:2]' "$MOCK_REMOTE" > "$MOCK_STATE"
+  bash "$release" attach "$fixture/assets" "$tag" 42
+  [[ "$(grep -c '^upload ' "$MOCK_LOG")" == 8 ]]
 done
-printf 'release validation and publication ordering passed\n'
+printf 'release validation and attachment contract passed\n'

@@ -2,6 +2,12 @@ name: CI
 
 on:
   workflow_call:
+    inputs:
+      candidate:
+        description: 'Exact release candidate commit'
+        type: string
+        required: false
+        default: ''
   push:
     branches: [main]
     paths-ignore:
@@ -30,6 +36,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -119,6 +127,8 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -154,6 +164,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -169,6 +181,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.candidate || github.sha }}
 
       - uses: actions/setup-go@v5
         with:

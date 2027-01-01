@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Release workflow only: validate the package contract and publish an
-# independently verified draft. No public release exists until the final PATCH.
+# Release workflow only: validate the package and attach it to the release
+# already published by its maintainer. Never create a tag or release.
 set -euo pipefail
 
 fail() {
@@ -42,70 +42,77 @@ validate_assets() {
     fail "invalid scripts archive"
 }
 
-publish_release() {
-  local tag="$1"
-  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
-    fail "invalid release tag: $tag"
-  local repository="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-  local prerelease=false latest=legacy
-  local flags=()
-  if [[ "$tag" == *-* ]]; then
-    prerelease=true
-    latest=false
-    flags+=(--prerelease)
-  fi
-
-  # Enumerate drafts and published releases explicitly; a failed lookup is
-  # an error, never permission to create a competing release for the tag.
-  local existing
-  existing=$(gh api --paginate "repos/$repository/releases?per_page=100" --jq '.[] | .tag_name')
-  if grep -Fxq -- "$tag" <<< "$existing"; then
-    fail "release already exists for $tag; inspect its state before retrying"
-  fi
-
-  # A failed upload or verification leaves a draft for explicit inspection.
-  gh release create "$tag" --repo "$repository" --verify-tag --draft \
-    --title "$tag" --generate-notes "${flags[@]}" "${assets[@]}"
-
-  local release release_id remote asset checksum size
-  release=$(gh release view "$tag" --repo "$repository" \
-    --json databaseId,isDraft,isPrerelease,tagName)
-  release_id=$(jq -er --arg tag "$tag" --argjson prerelease "$prerelease" \
-    'select(.tagName == $tag and .isDraft == true and .isPrerelease == $prerelease)
-     | .databaseId | select(type == "number" and . > 0)' <<< "$release") ||
-    fail "release is not the expected draft"
-
-  remote=$(gh api "repos/$repository/releases/$release_id/assets?per_page=100")
-  jq -e --argjson count "${#assets[@]}" \
-    'type == "array" and length == $count' <<< "$remote" >/dev/null ||
-    fail "remote release asset count differs from the verified package"
-  for asset in "${assets[@]}"; do
-    checksum=$(sha256sum "$asset")
-    checksum="${checksum%% *}"
-    size=$(stat -c '%s' -- "$asset")
-    jq -e --arg name "$asset" --arg digest "sha256:$checksum" --argjson size "$size" \
-      '[.[] | select(.name == $name and .state == "uploaded"
-          and .digest == $digest and .size == $size)] | length == 1' \
-      <<< "$remote" >/dev/null ||
-      fail "remote asset failed verification: $asset"
-  done
-
-  # Address the exact verified draft by its immutable release ID, not by a
-  # mutable tag lookup. Publication is the sole public visibility transition.
-  gh api --method PATCH "repos/$repository/releases/$release_id" \
-    -F draft=false -f make_latest="$latest" --jq .html_url
+verify_release() {
+  local repository="$1" tag="$2" id="$3" release
+  release=$(gh api "repos/$repository/releases/$id")
+  jq -e --arg tag "$tag" --argjson id "$id" \
+    '.id == $id and .tag_name == $tag and .draft == false and .published_at != null' \
+    <<< "$release" >/dev/null || fail "not the selected published release"
 }
 
-[[ $# -ge 2 ]] || fail "usage: release.sh validate DIR | publish DIR TAG"
+verify_remote_asset() {
+  local remote="$1" asset="$2" checksum size
+  checksum=$(sha256sum "$asset")
+  checksum="${checksum%% *}"
+  size=$(stat -c '%s' -- "$asset")
+  jq -e --arg name "$asset" --arg digest "sha256:$checksum" --argjson size "$size" \
+    '[.[] | select(.name == $name and .state == "uploaded"
+        and .digest == $digest and .size == $size)] | length == 1' \
+    <<< "$remote" >/dev/null || fail "remote asset failed verification: $asset"
+}
+
+attach_release() {
+  local tag="$1" id="$2"
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
+    fail "invalid release tag: $tag"
+  [[ "$id" =~ ^[1-9][0-9]*$ ]] || fail "invalid release ID"
+  local repository="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+  verify_release "$repository" "$tag" "$id"
+
+  local remote asset name count
+  remote=$(gh api --paginate "repos/$repository/releases/$id/assets?per_page=100" --slurp | jq -ce 'add // []')
+  jq -e 'type == "array" and (map(.name) | length == (unique | length))' <<< "$remote" >/dev/null ||
+    fail "ambiguous release assets"
+  # Check every existing asset before writing anything. A partially uploaded
+  # release can be completed only if its existing files match this package.
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || fail "empty remote asset name"
+    local known=false
+    for asset in "${assets[@]}"; do
+      if [[ "$asset" == "$name" ]]; then known=true; break; fi
+    done
+    [[ "$known" == true ]] || fail "unexpected remote asset: $name"
+    verify_remote_asset "$remote" "$name"
+  done < <(jq -r '.[].name' <<< "$remote")
+
+  for asset in "${assets[@]}"; do
+    count=$(jq -r --arg name "$asset" '[.[] | select(.name == $name)] | length' <<< "$remote")
+    if [[ "$count" == 0 ]]; then
+      # Address the exact release by ID. No overwrite, delete or release PATCH.
+      gh api --method POST "https://uploads.github.com/repos/$repository/releases/$id/assets?name=$asset" \
+        -H 'Content-Type: application/octet-stream' --input "$asset" >/dev/null
+    fi
+  done
+
+  verify_release "$repository" "$tag" "$id"
+  remote=$(gh api --paginate "repos/$repository/releases/$id/assets?per_page=100" --slurp | jq -ce 'add // []')
+  jq -e --argjson count "${#assets[@]}" 'type == "array" and length == $count' \
+    <<< "$remote" >/dev/null || fail "remote release asset count differs from the verified package"
+  for asset in "${assets[@]}"; do
+    verify_remote_asset "$remote" "$asset"
+  done
+}
+
+[[ $# -ge 2 ]] || fail "usage: release.sh validate DIR | attach DIR TAG RELEASE_ID"
 operation="$1"
 directory="$2"
 case "$operation" in
   validate) [[ $# -eq 2 ]] || fail "validate requires an asset directory" ;;
-  publish) [[ $# -eq 3 ]] || fail "publish requires an asset directory and a tag" ;;
+  attach) [[ $# -eq 4 ]] || fail "attach requires an asset directory, tag and release ID" ;;
   *) fail "unknown operation: $operation" ;;
 esac
 cd -- "$directory"
 validate_assets
-if [[ "$operation" == publish ]]; then
-  publish_release "$3"
+if [[ "$operation" == attach ]]; then
+  attach_release "$3" "$4"
 fi

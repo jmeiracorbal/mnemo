@@ -25,14 +25,16 @@ checks their content hashes and verifies the archive format. Pull requests
 that change release automation rehearse the same package assembly without
 release write permissions.
 
-Only the tag publication job can create a GitHub release. It requires successful
-candidate CI and artifact validation, verifies that the commit belongs to
-main, and revalidates the downloaded package. It creates a draft with the
-complete set of assets, confirms the exact remote names, sizes, uploaded
-state and SHA-256 digests, then publishes that draft by release ID. A failed
-upload or verification leaves no newly published version. Prereleases are
-not marked latest. Existing published releases are not overwritten. Inspect
-and remove an incomplete draft explicitly before retrying its workflow.
+The maintainer publishes the GitHub release and its tag manually. The Release
+workflow reacts to the published release, verifies the exact tagged commit
+belongs to main and attaches the complete validated package to the existing
+release ID. It never creates or publishes a release or tag, changes release
+metadata, or overwrites assets. It verifies remote names, sizes, uploaded
+state and SHA-256 digests. A manual run on main with an existing published
+tag uses the same verified attachment path; it can complete a partial
+package only if every existing asset already matches. A release is visible
+as soon as the maintainer publishes it; the package is complete only after
+the workflow succeeds.
 
 ## Post-merge release workflow
 
@@ -40,8 +42,9 @@ Only after an approved PR is merged into main:
 
 1. Check out current main and fast-forward it with tags.
 2. Run verification and merge release-ready changes into main.
-3. Tag the exact verified main commit. The release workflow publishes the
-   complete package only after all checks pass.
+3. Manually publish the GitHub release with a tag for the exact verified
+   main commit. The release workflow attaches the complete package only
+   after all checks pass.
 4. Confirm the published tag and all ten assets. No post-release update to a
    pinned installation example is needed.
 5. Run the remote installer in an isolated HOME and MNEMO_INSTALL_DIR.
