@@ -73,7 +73,7 @@ func (s *Store) pruneProject(ctx context.Context, input protocol.ProjectPruneInp
 	if err := input.Validate(); err != nil {
 		return result, err
 	}
-	plan, err := s.readStore.planProjectPrune(ctx, protocol.ProjectPrunePlanInput{
+	plan, err := s.planProjectPrune(ctx, protocol.ProjectPrunePlanInput{
 		Selector: protocol.ProjectSelector{ID: input.ProjectID},
 	})
 	if err != nil {
