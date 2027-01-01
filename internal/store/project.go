@@ -248,21 +248,16 @@ func (s *Store) MergeProjects(ctx context.Context, from, to string) (*ProjectMer
 	return result, nil
 }
 
-func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenamePlan, error) {
-	newName = strings.TrimSpace(newName)
-	if newName == "" {
-		return nil, fmt.Errorf("project name must not be empty")
-	}
-
-	selector.ID = strings.TrimSpace(selector.ID)
-	selector.Path = strings.TrimSpace(selector.Path)
-	if (selector.ID == "") == (selector.Path == "") {
-		return nil, fmt.Errorf("select exactly one project with id or path")
+// selectActiveProject resolves an explicit selector against the same snapshot
+// used by administrative planning operations.
+func (s *readStore) selectActiveProject(ctx context.Context, selector protocol.ProjectSelector) (ProjectSummary, string, string, error) {
+	if err := selector.Validate(); err != nil {
+		return ProjectSummary{}, "", "", err
 	}
 
 	projects, err := s.ListProjectSummaries(ctx)
 	if err != nil {
-		return nil, err
+		return ProjectSummary{}, "", "", err
 	}
 
 	var project ProjectSummary
@@ -278,7 +273,7 @@ func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector Project
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("project %q not found", selector.ID)
+			return ProjectSummary{}, "", "", &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("project %q not found", selector.ID)}
 		}
 	} else {
 		selectorName = "path"
@@ -291,7 +286,7 @@ func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector Project
 		}
 		switch len(matches) {
 		case 0:
-			return nil, fmt.Errorf("project path %q not found", selector.Path)
+			return ProjectSummary{}, "", "", &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("project path %q not found", selector.Path)}
 		case 1:
 			project = matches[0]
 		default:
@@ -299,8 +294,22 @@ func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector Project
 			for _, match := range matches {
 				ids = append(ids, match.ID)
 			}
-			return nil, fmt.Errorf("project path %q matches multiple projects: %s", selector.Path, strings.Join(ids, ", "))
+			return ProjectSummary{}, "", "", &protocol.Error{Code: protocol.CodeConflict, Message: fmt.Sprintf("project path %q matches multiple projects: %s", selector.Path, strings.Join(ids, ", "))}
 		}
+	}
+
+	return project, selectorName, selectorValue, nil
+}
+
+func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector protocol.ProjectSelector, newName string) (*ProjectRenamePlan, error) {
+	newName = strings.TrimSpace(newName)
+	if newName == "" {
+		return nil, fmt.Errorf("project name must not be empty")
+	}
+
+	project, selectorName, selectorValue, err := s.selectActiveProject(ctx, selector)
+	if err != nil {
+		return nil, err
 	}
 
 	return &ProjectRenamePlan{
@@ -312,7 +321,7 @@ func (s *readStore) BuildProjectRenamePlan(ctx context.Context, selector Project
 	}, nil
 }
 
-func (s *Store) RenameProject(ctx context.Context, selector ProjectRenameSelector, newName string) (*ProjectRenameResult, error) {
+func (s *Store) RenameProject(ctx context.Context, selector protocol.ProjectSelector, newName string) (*ProjectRenameResult, error) {
 	plan, err := s.BuildProjectRenamePlan(ctx, selector, newName)
 	if err != nil {
 		return nil, err

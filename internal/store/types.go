@@ -280,11 +280,6 @@ type ProjectMergeResult struct {
 	SourceProjectDeleted bool             `json:"source_project_deleted"`
 }
 
-type ProjectRenameSelector struct {
-	ID   string `json:"id,omitempty"`
-	Path string `json:"path,omitempty"`
-}
-
 type ProjectRenamePlan struct {
 	Project       ProjectSummary `json:"project"`
 	Selector      string         `json:"selector"`

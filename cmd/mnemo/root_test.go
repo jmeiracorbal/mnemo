@@ -34,7 +34,7 @@ func TestRootCommandNestedMenu(t *testing.T) {
 		"controller": {"serve", "status", "start", "stop", "restart"},
 		"extensions": {"list"},
 		"setup":    {"status", "print-config", "refresh", "uninstall", "codex", "all"},
-		"projects": {"id", "list", "merge", "rename"},
+		"projects": {"id", "list", "merge", "rename", "prune"},
 		"memories": {"list", "review", "mark-reviewed", "mark-stale", "supersede", "consolidate-topic"},
 		"session":  {"exists", "obs-count", "project-obs-count"},
 	}
@@ -121,5 +121,24 @@ func TestProjectIDCommandReadsOnlyExplicitWorkspace(t *testing.T) {
 	}
 	if out, err := run("."); err == nil || out != "" {
 		t.Fatalf("relative directory output=%q err=%v", out, err)
+	}
+}
+
+func TestProjectCommandsRejectUnsafeArgumentsBeforeControllerAccess(t *testing.T) {
+	for _, args := range [][]string{
+		{"projects"},
+		{"projects", "unknown"},
+		{"projects", "prune", "--id=project"},
+		{"projects", "rename", "--id=project", "--name=Name", "--yes", "--dry-run"},
+		{"projects", "merge", "--from=one", "--from=two", "--to=three", "--yes"},
+	} {
+		root := newRootCommand()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(&out)
+		root.SetArgs(args)
+		if err := root.Execute(); err == nil {
+			t.Fatalf("unsafe project invocation succeeded: %v", args)
+		}
 	}
 }

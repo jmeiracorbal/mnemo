@@ -29,6 +29,7 @@ Read operations can be explicitly project-scoped. Some public queries allow an o
 mnemo projects list
 mnemo projects merge --from=SOURCE --to=TARGET --dry-run
 mnemo projects rename --id=PROJECT --name=NAME --dry-run
+mnemo projects prune --id=PROJECT --dry-run
 ```
 
 
@@ -47,3 +48,7 @@ Local marker validation is a consistency boundary, not authentication. Knowing a
 ### Transport-only session uniqueness
 
 A caller without a native execution identity resolves at most one open, non-deleted transport-only session for the pair of current project owner and MCP instance ID. Independent native executions can share a transport without sharing sessions. The durable command transaction reserves its write before reading session ownership; lookup and insertion run in that same transaction. Concurrent requests with different logical request IDs must converge on the same transport-only session. Consolidation must reject conflicting open transport-only sessions, and a new resolution after closure must not reuse a closed session. Replaying a previously committed request still returns its original outcome.
+
+## Project pruning
+
+A confirmed prune retires the active owner and its consolidated namespaces. It does not infer a target from missing directories or inactivity. The controller retires execution bindings and logically deletes sessions, observations, prompts, tags and reviews in one command transaction; extension index entries are removed. A permanent retirement marker for each namespace preserves the ownership boundary and causes its future events to be recorded as discarded without reconstructing the ownership group. Previously committed command and event outcomes remain intact. Normal reads and new portable exports omit the pruned memory. This is logical removal, not secure erasure of SQLite files or existing backups.
