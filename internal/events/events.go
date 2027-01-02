@@ -411,7 +411,7 @@ func (c *Controller) rejectDelivery(ctx context.Context, kind protocol.DeliveryK
 		return retryDelivery(err)
 	}
 	if kind == protocol.DeliveryCommand {
-		c.replyTo(reply, raw)
+		c.replyTo(ctx, reply, raw)
 	}
 	return nil
 }
@@ -477,7 +477,7 @@ func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event)
 	if err != nil {
 		return retryDelivery(err)
 	}
-	c.replyTo(command.Reply, raw)
+	c.replyTo(ctx, command.Reply, raw)
 	return nil
 }
 
@@ -512,30 +512,30 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 	if c.closed { return }
 	var request protocol.Request
 	if err := json.Unmarshal(message.Data, &request); err != nil {
-		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, "invalid Mnemo request envelope")
+		c.replyProtocolError(parent, message.Reply, protocol.CodeInvalidRequest, "invalid Mnemo request envelope")
 		return
 	}
 	if err := request.Validate(); err != nil {
-		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, err.Error())
+		c.replyProtocolError(parent, message.Reply, protocol.CodeInvalidRequest, err.Error())
 		return
 	}
 	spec, ok := request.Operation.Spec()
 	if !ok || spec.Kind != protocol.KindQuery {
-		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, "only queries are permitted on the direct request channel")
+		c.replyProtocolError(parent, message.Reply, protocol.CodeInvalidRequest, "only queries are permitted on the direct request channel")
 		return
 	}
 	if request.Operation != protocol.OperationHealth && UpgradeMaintenance(c.cfg) {
-		c.replyProtocolError(message.Reply, protocol.CodeUnavailable, "Mnemo upgrade in progress")
+		c.replyProtocolError(parent, message.Reply, protocol.CodeUnavailable, "Mnemo upgrade in progress")
 		return
 	}
 	reqCtx, cancel, err := rpcRequestContext(parent, message)
 	if err != nil {
-		c.replyProtocolError(message.Reply, protocol.CodeInvalidRequest, err.Error())
+		c.replyProtocolError(parent, message.Reply, protocol.CodeInvalidRequest, err.Error())
 		return
 	}
 	defer cancel()
 	if err := reqCtx.Err(); err != nil {
-		c.replyQueryError(message.Reply, err)
+		c.replyQueryError(parent, message.Reply, err)
 		return
 	}
 	payload, err := c.store.ExecuteProtocolRequest(reqCtx, message.Data)
@@ -543,33 +543,63 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 		err = contextErr
 	}
 	if err != nil {
-		c.replyQueryError(message.Reply, err)
+		c.replyQueryError(parent, message.Reply, err)
 		return
 	}
-	c.replyTo(message.Reply, payload)
+	c.replyTo(parent, message.Reply, payload)
 }
 
-func (c *Controller) replyQueryError(subject string, err error) {
+func (c *Controller) replyQueryError(ctx context.Context, subject string, err error) {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		c.replyProtocolError(subject, protocol.CodeDeadlineExceeded, context.DeadlineExceeded.Error())
+		c.replyProtocolError(ctx, subject, protocol.CodeDeadlineExceeded, context.DeadlineExceeded.Error())
 	case errors.Is(err, context.Canceled):
-		c.replyProtocolError(subject, protocol.CodeCanceled, context.Canceled.Error())
+		c.replyProtocolError(ctx, subject, protocol.CodeCanceled, context.Canceled.Error())
 	default:
-		c.replyProtocolError(subject, protocol.CodeInternal, err.Error())
+		c.replyProtocolError(ctx, subject, protocol.CodeInternal, err.Error())
 	}
 }
 
-func (c *Controller) replyProtocolError(subject string, code protocol.ErrorCode, message string) {
-	data, _ := json.Marshal(protocol.Response{
+func (c *Controller) replyProtocolError(ctx context.Context, subject string, code protocol.ErrorCode, message string) {
+	data, err := json.Marshal(protocol.Response{
 		Version: protocol.Version, Error: &protocol.Error{Code: code, Message: message},
 	})
-	c.replyTo(subject, data)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "mnemo controller: protocol response encoding failed")
+		return
+	}
+	c.replyTo(ctx, subject, data)
 }
 
-func (c *Controller) replyTo(subject string, payload json.RawMessage) {
-	if subject == "" { return }
-	_ = c.nc.Publish(subject, payload)
+// sendReply confirms that the broker processed the publication on this
+// connection, within the existing connection budget. It does not assert
+// that the caller is still subscribed or received the response.
+func (c *Controller) sendReply(ctx context.Context, subject string, payload []byte) error {
+	if subject == "" {
+		return fmt.Errorf("reply subject is missing")
+	}
+	budget, err := rpcConnectTimeout(ctx)
+	if err != nil {
+		return err
+	}
+	replyCtx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	if err := c.nc.Publish(subject, payload); err != nil {
+		return fmt.Errorf("publish controller reply: %w", err)
+	}
+	if err := c.nc.FlushWithContext(replyCtx); err != nil {
+		return fmt.Errorf("confirm controller reply publication: %w", err)
+	}
+	return nil
+}
+
+// Reply delivery is independent of the committed command outcome. Report
+// transport failures without payloads, and never NAK a committed mutation
+// merely because its ephemeral response could not be confirmed.
+func (c *Controller) replyTo(ctx context.Context, subject string, payload []byte) {
+	if err := c.sendReply(ctx, subject, payload); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "mnemo controller: reply publication not confirmed; caller must reconcile any uncertain command")
+	}
 }
 
 func (c *Controller) Close() {
