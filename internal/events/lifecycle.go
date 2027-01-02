@@ -178,9 +178,7 @@ type lifecycleMessage struct {
 
 func (c *Controller) handleLifecycleRequest(ctx context.Context, generation string, msg *nats.Msg) {
 	reply := func(payload string) {
-		replyCtx, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		c.replyTo(replyCtx, msg.Reply, []byte(payload))
+		c.replyTo(ctx, msg.Reply, []byte(payload), time.Second)
 	}
 	var input lifecycleMessage
 	// Generation is captured before accepting administrative requests.

@@ -411,7 +411,7 @@ func (c *Controller) rejectDelivery(ctx context.Context, kind protocol.DeliveryK
 		return retryDelivery(err)
 	}
 	if kind == protocol.DeliveryCommand {
-		c.replyTo(ctx, reply, raw)
+		c.replyTo(ctx, reply, raw, 2*time.Second)
 	}
 	return nil
 }
@@ -477,7 +477,7 @@ func (c *Controller) handleCommand(ctx context.Context, delivery goevents.Event)
 	if err != nil {
 		return retryDelivery(err)
 	}
-	c.replyTo(ctx, command.Reply, raw)
+	c.replyTo(ctx, command.Reply, raw, 2*time.Second)
 	return nil
 }
 
@@ -546,7 +546,7 @@ func (c *Controller) handleRPC(parent context.Context, message *nats.Msg) {
 		c.replyQueryError(parent, message.Reply, err)
 		return
 	}
-	c.replyTo(parent, message.Reply, payload)
+	c.replyTo(parent, message.Reply, payload, 2*time.Second)
 }
 
 func (c *Controller) replyQueryError(ctx context.Context, subject string, err error) {
@@ -568,7 +568,7 @@ func (c *Controller) replyProtocolError(ctx context.Context, subject string, cod
 		_, _ = fmt.Fprintln(os.Stderr, "mnemo controller: protocol response encoding failed")
 		return
 	}
-	c.replyTo(ctx, subject, data)
+	c.replyTo(ctx, subject, data, 2*time.Second)
 }
 
 // sendReply confirms that the broker processed the publication on this
@@ -596,8 +596,13 @@ func (c *Controller) sendReply(ctx context.Context, subject string, payload []by
 // Reply delivery is independent of the committed command outcome. Report
 // transport failures without payloads, and never NAK a committed mutation
 // merely because its ephemeral response could not be confirmed.
-func (c *Controller) replyTo(ctx context.Context, subject string, payload []byte) {
-	if err := c.sendReply(ctx, subject, payload); err != nil {
+func (c *Controller) replyTo(ctx context.Context, subject string, payload []byte, budget time.Duration) {
+	// The operation has already completed (possibly with cancellation).
+	// Its final response must not inherit that canceled work context.
+	// This bounded delivery context cannot perform or repeat the operation.
+	replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+	defer cancel()
+	if err := c.sendReply(replyCtx, subject, payload); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "mnemo controller: reply publication not confirmed; caller must reconcile any uncertain command")
 	}
 }

@@ -205,7 +205,7 @@ func TestControllerReplyPublicationIsConfirmed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sub.Unsubscribe()
+	defer func() { _ = sub.Unsubscribe() }()
 	if err := nc.FlushWithContext(ctx); err != nil {
 		t.Fatal(err)
 	}
