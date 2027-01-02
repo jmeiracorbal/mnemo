@@ -177,12 +177,15 @@ type lifecycleMessage struct {
 }
 
 func (c *Controller) handleLifecycleRequest(ctx context.Context, generation string, msg *nats.Msg) {
+	reply := func(payload string) {
+		c.replyTo(ctx, msg.Reply, []byte(payload), time.Second)
+	}
 	var input lifecycleMessage
 	// Generation is captured before accepting administrative requests.
 	if err := json.Unmarshal(msg.Data, &input); err != nil ||
 		(input.Action != ActionRestart && input.Action != ActionStop) ||
 		input.Generation != generation {
-		_ = msg.Respond([]byte("invalid or stale lifecycle request"))
+		reply("invalid or stale lifecycle request")
 		return
 	}
 	request := LifecycleRequest{Action: input.Action, Result: make(chan error, 1), Responded: make(chan struct{})}
@@ -190,17 +193,16 @@ func (c *Controller) handleLifecycleRequest(ctx context.Context, generation stri
 	select {
 	case c.requests <- request:
 	default:
-		_ = msg.Respond([]byte("controller lifecycle request already pending"))
+		reply("controller lifecycle request already pending")
 		return
 	}
 	select {
 	case err := <-request.Result:
 		response := ""
 		if err != nil { response = err.Error() }
-		_ = msg.Respond([]byte(response))
-		_ = c.nc.FlushTimeout(time.Second)
+		reply(response)
 	case <-ctx.Done():
-		_ = msg.Respond([]byte("controller is stopping"))
+		reply("controller is stopping")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	goevents "github.com/jmeiracorbal/go-events"
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 	"github.com/nats-io/nats.go"
 )
@@ -182,5 +183,79 @@ func TestConcurrentDurableCommandsReceiveTheirOwnReplies(t *testing.T) {
 		if got := store.appliedRequests[id]; got != 1 {
 			t.Errorf("command %s applied %d times, want 1", id, got)
 		}
+	}
+}
+
+func TestControllerReplyPublicationIsConfirmed(t *testing.T) {
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
+	controller, err := NewController(cfg, &transportTestStore{applied: make(chan protocol.Event, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	nc, err := nats.Connect(cfg.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	inbox := nats.NewInbox()
+	sub, err := nc.SubscribeSync(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	if err := nc.FlushWithContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("verified reply")
+	if err := controller.sendReply(ctx, inbox, want); err != nil {
+		t.Fatal(err)
+	}
+	message, err := sub.NextMsgWithContext(ctx)
+	if err != nil || !bytes.Equal(message.Data, want) {
+		t.Fatalf("reply not received: %v", err)
+	}
+	controller.nc.Close()
+	if err := controller.sendReply(ctx, inbox, want); err == nil {
+		t.Fatal("closed reply transport reported success")
+	}
+}
+
+func TestCommittedCommandDoesNotRedeliverOnReplyFailure(t *testing.T) {
+	store := &concurrentCommandStore{
+		transportTestStore: transportTestStore{applied: make(chan protocol.Event, 1)},
+		appliedRequests: make(map[string]int),
+	}
+	cfg := Config{Port: transportTestFreePort(t), DataDir: filepath.Join(t.TempDir(), "events")}
+	controller, err := NewController(cfg, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request, err := protocol.NewRequest(protocol.OperationSessionClose, "reply-unavailable", protocol.SessionCloseInput{InstanceID: "session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := NewCommand(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.Reply = nats.NewInbox()
+	encoded, err := json.Marshal(command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller.nc.Close()
+	if err := controller.handleCommand(ctx, goevents.Event{ID: command.ID, Topic: commandSubject, Data: encoded}); err != nil {
+		t.Fatalf("committed command requested redelivery because reply failed: %v", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.appliedRequests[request.RequestID] != 1 {
+		t.Fatal("command not applied exactly once")
 	}
 }
