@@ -114,9 +114,14 @@ func TestProvenanceFilterOnAgentTools(t *testing.T) {
 	if search.Provenance == nil || list.Provenance == nil || *search.Provenance != want || *list.Provenance != want {
 		t.Fatalf("filters lost: %+v %+v",search.Provenance,list.Provenance)
 	}
-	for _, invalid := range []any{float64(1), `{"agent_id":" cursor"}`, `{"agent":"cursor"}`, `{"model_id":1}`, `[]`} {
+	for _, invalid := range []any{float64(1), `{"agent_id":" cursor"}`, `{"agent":"cursor"}`, `{"model_id":1}`, `[]`, `{"agent_id":null}`, `{"source_kind_id":"mcp","source_kind_id":""}`, `{"AGENT_ID":"cursor"}`} {
 		if _, err := Search(map[string]any{"provenance":invalid}); err == nil {
 			t.Fatalf("accepted invalid provenance: %v",invalid)
+		}
+		if raw, ok := invalid.(string); ok {
+			if _, err := List(map[string]any{"input":`{"provenance":`+raw+`}`}); err == nil {
+				t.Fatalf("accepted invalid list provenance: %s",raw)
+			}
 		}
 	}
 }

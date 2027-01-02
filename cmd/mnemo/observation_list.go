@@ -252,11 +252,7 @@ func newObservationListCommand(load func() (observationListBackend, error), term
 			if cmd.Flags().Changed("limit") && input.Limit <= 0 {
 				return fmt.Errorf("--limit must be positive")
 			}
-			filter, err := checkedProvenanceFilter(&provenance)
-			if err != nil {
-				return err
-			}
-			input.Provenance = filter
+			input.Provenance = optionalProvenanceFilter(&provenance)
 			api, err := load()
 			if err != nil {
 				return err

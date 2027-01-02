@@ -86,9 +86,8 @@ func parseSearchArgs(args []string) (protocol.ObservationSearchInput, error) {
 			return input, fmt.Errorf("unknown search flag %q", arg)
 		}
 	}
-	var err error
-	input.Provenance, err = checkedProvenanceFilter(&provenance)
-	return input, err
+	input.Provenance = optionalProvenanceFilter(&provenance)
+	return input, nil
 }
 
 func runGet() {

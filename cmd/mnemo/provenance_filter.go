@@ -22,14 +22,11 @@ func provenanceFlags(filter *protocol.ProvenanceFilter) []provenanceFlag {
 	}
 }
 
-func checkedProvenanceFilter(filter *protocol.ProvenanceFilter) (*protocol.ProvenanceFilter, error) {
-	if err := filter.Validate(); err != nil {
-		return nil, err
-	}
+func optionalProvenanceFilter(filter *protocol.ProvenanceFilter) *protocol.ProvenanceFilter {
 	if *filter == (protocol.ProvenanceFilter{}) {
-		return nil, nil
+		return nil
 	}
-	return filter, nil
+	return filter
 }
 
 // Set implements pflag.Value and is also used by the search argument parser.

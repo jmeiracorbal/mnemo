@@ -55,7 +55,6 @@ SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.
                AND bt.tag IN (SELECT value FROM json_each(sqlc.arg('prefer_tags_json')))) AS REAL) AS relevance
 FROM observations o
 JOIN sessions s ON s.id = o.session_id
-LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
 WHERE o.is_deleted = 0
   AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
   AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))
@@ -107,7 +106,6 @@ SELECT o.id, ifnull(o.sync_id, '') AS sync_id, o.session_id, o.type, o.title, o.
 FROM observations_fts(sqlc.arg('fts_query'))
 JOIN observations o ON o.id = observations_fts.rowid
 JOIN sessions s ON s.id = o.session_id
-LEFT JOIN provenance_contexts pc ON pc.id = o.provenance_id
 WHERE o.is_deleted = 0
   AND (sqlc.arg('type') = '' OR o.type = sqlc.arg('type'))
   AND (sqlc.arg('project') = '' OR s.project = sqlc.arg('project'))

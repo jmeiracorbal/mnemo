@@ -41,21 +41,49 @@ func ValidateProvenanceIdentities(ids ...string) error {
 	return nil
 }
 
-// UnmarshalJSON rejects unknown attributes so misspelled filters cannot
-// silently broaden a query on any public surface.
+// UnmarshalJSON accepts only explicitly named string attributes. Unknown,
+// repeated or null attributes must not silently broaden a query.
 func (f *ProvenanceFilter) UnmarshalJSON(raw []byte) error {
-	type fields ProvenanceFilter
-	var decoded fields
 	data := bytes.TrimSpace(raw)
-	if !json.Valid(data) || len(data) == 0 || data[0] != '{' {
+	if !utf8.Valid(data) || !json.Valid(data) || len(data) == 0 || data[0] != '{' {
 		return &Error{Code: CodeInvalidRequest, Message: "expected a provenance filter object"}
 	}
+
+	var value ProvenanceFilter
+	fields := map[string]*string{
+		"agent_id":       &value.AgentID,
+		"source_kind_id": &value.SourceKindID,
+		"tool_id":        &value.ToolID,
+		"model_id":       &value.ModelID,
+		"mcp_client_id":  &value.MCPClientID,
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&decoded); err != nil {
+	if _, err := decoder.Token(); err != nil {
 		return &Error{Code: CodeInvalidRequest, Message: "invalid provenance filter: " + err.Error()}
 	}
-	value := ProvenanceFilter(decoded)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return &Error{Code: CodeInvalidRequest, Message: "invalid provenance filter: " + err.Error()}
+		}
+		name, ok := token.(string)
+		if !ok {
+			return &Error{Code: CodeInvalidRequest, Message: "invalid provenance filter attribute"}
+		}
+		field, ok := fields[name]
+		if !ok {
+			return &Error{Code: CodeInvalidRequest, Message: "unknown or repeated provenance filter attribute: " + name}
+		}
+		var identity *string
+		if err := decoder.Decode(&identity); err != nil || identity == nil {
+			return &Error{Code: CodeInvalidRequest, Message: "provenance filter attribute must be a string: " + name}
+		}
+		*field = *identity
+		delete(fields, name)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return &Error{Code: CodeInvalidRequest, Message: "invalid provenance filter: " + err.Error()}
+	}
 	if err := value.Validate(); err != nil {
 		return err
 	}
