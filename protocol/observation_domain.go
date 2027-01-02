@@ -10,6 +10,7 @@ import (
 // The fixed order is created_at DESC, stable observation identity DESC.
 // Temporal bounds use RFC3339 instants: from is inclusive, before exclusive.
 type ObservationListInput struct {
+	Provenance *ProvenanceFilter `json:"provenance,omitempty"`
 	ProjectID string `json:"project_id,omitempty"`
 	Type string `json:"type,omitempty"`
 	Scope string `json:"scope,omitempty"`
@@ -48,6 +49,7 @@ type ObservationListOutput struct {
 // ObservationSearchInput scopes a search to a Mnemo project when ProjectID is
 // present; an omitted project explicitly requests an installation-wide search.
 type ObservationSearchInput struct {
+	Provenance *ProvenanceFilter `json:"provenance,omitempty"`
 	ExtensionFilters []ExtensionFilter `json:"extension_filters,omitempty"`
 	Query      string   `json:"query"`
 	ProjectID  string   `json:"project_id,omitempty"`

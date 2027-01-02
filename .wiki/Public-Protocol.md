@@ -73,3 +73,7 @@ An authorized `project.merge` or `project.identity.migrate` persists the source-
 ### Project pruning
 
 `project.prune.plan` resolves one active project by ID or recorded path. It reports its ownership group, live resources, open agent sessions and an opaque plan token. `project.prune` requires the canonical owner ID and that token. The durable command verifies the same ordered, typed resource snapshot inside its write transaction; a changed plan is rejected with a stale revision conflict. Open agent sessions and invalid bindings block pruning. The controller's standalone memory session is not an active agent session. The original request result is replayed without repeating the mutation.
+
+### Observation provenance filters
+
+`observation.search` and `observation.list` accept an optional `provenance` object with the exact catalog identities `agent_id`, `source_kind_id`, `tool_id`, `model_id`, and `mcp_client_id`. Fields are conjunctive; omitted or empty fields impose no condition. The controller applies predicates before ranking, limits and pagination. Unknown attributes and malformed identities are rejected; an unknown but valid identity returns no matches. An effective filter excludes observations without provenance. Explicit `unknown` is a stored identity, not a substitute for missing metadata. Continuation cursors are bound to the effective filters. MCP `mem_search` accepts this object as a JSON string; `mem_list_observations` accepts it inside its existing structured input.

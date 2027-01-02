@@ -24,3 +24,19 @@ func TestParseSearchArgsPreservesPublicProjectFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSearchProvenanceFlags(t *testing.T) {
+	input, err := parseSearchArgs([]string{"architecture","--agent=cursor","--source=mcp","--tool=mem_save","--model=model","--mcp-client=client"})
+	if err != nil || input.Provenance == nil {
+		t.Fatalf("missing provenance: %+v (%v)",input,err)
+	}
+	f := input.Provenance
+	if f.AgentID != "cursor" || f.SourceKindID != "mcp" || f.ToolID != "mem_save" || f.ModelID != "model" || f.MCPClientID != "client" {
+		t.Fatalf("incorrect provenance: %+v",f)
+	}
+	for _, args := range [][]string{{"topic","--agent="},{"topic","--source= mcp"},{"topic","--agent=cursor","--agent=codex"}} {
+		if _, err := parseSearchArgs(args); err == nil {
+			t.Fatalf("accepted invalid flags: %v",args)
+		}
+	}
+}

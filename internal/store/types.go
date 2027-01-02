@@ -141,6 +141,7 @@ type TimelineResult struct {
 }
 
 type SearchOptions struct {
+	Provenance protocol.ProvenanceFilter `json:"provenance"`
 	ExtensionFilters []protocol.ExtensionFilter `json:"extension_filters,omitempty"`
 	Type       string   `json:"type,omitempty"`
 	Project    string   `json:"project,omitempty"`

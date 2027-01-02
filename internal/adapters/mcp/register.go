@@ -49,6 +49,9 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 				mcp.WithString("topic_key",
 					mcp.Description("Filter by topic key (e.g. \"auth/jwt-middleware\"). Only observations with this exact topic_key are returned."),
 				),
+				mcp.WithString("provenance",
+					mcp.Description("JSON object of exact catalog identities: agent_id, source_kind_id, tool_id, model_id, mcp_client_id. All supplied fields must match."),
+				),
 				mcp.WithString("extension_filters",
 					mcp.Description("JSON array of typed filters: namespace, optional version, field, operator (eq/in/gt/gte/lt/lte), value or values. All filters must match."),
 				),
@@ -66,7 +69,7 @@ func registerTools(srv *server.MCPServer, s MemoryBackend, allowlist map[string]
 				mcp.WithDestructiveHintAnnotation(false),
 				mcp.WithIdempotentHintAnnotation(true),
 				mcp.WithOpenWorldHintAnnotation(false),
-				mcp.WithString("input", mcp.Required(), mcp.Description("JSON observation.list input: project_id, scope, type, topic_key, tags, extension_filters, created_from, created_before, updated_from, updated_before, limit, cursor. Use {} for an installation-wide page.")),
+				mcp.WithString("input", mcp.Required(), mcp.Description("JSON observation.list input: project_id, scope, type, topic_key, tags, provenance, extension_filters, created_from, created_before, updated_from, updated_before, limit, cursor. Use {} for an installation-wide page.")),
 			),
 			handleListObservations(s),
 		)

@@ -22,6 +22,7 @@ const parameters = Type.Object({
   query: Type.Optional(Type.String()), type: Type.Optional(Type.String()), scope: Type.Optional(Type.String()),
   title: Type.Optional(Type.String()), content: Type.Optional(Type.String()), topic_key: Type.Optional(Type.String()),
   tags: Type.Optional(Type.String()), prefer_tags: Type.Optional(Type.String()), source: Type.Optional(Type.String()),
+  provenance: Type.Optional(Type.String({ description: "JSON object of exact provenance identities" })),
   extension_filters: Type.Optional(Type.String({ description: "JSON array of typed extension filters" })),
   input: Type.Optional(Type.String({ description: "JSON observation.list query for the validated workspace; project_id may be omitted or must match the workspace. Includes cursor and filters" })),
   extensions: Type.Optional(Type.String({ description: "JSON object of registered extension attachments" })),

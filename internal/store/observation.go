@@ -381,6 +381,9 @@ func (s *readStore) Timeline(ctx context.Context, observationID int64, before, a
 }
 
 func (s *readStore) Search(ctx context.Context, query string, opts SearchOptions) ([]SearchResult, error) {
+	if err := opts.Provenance.Validate(); err != nil {
+		return nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -392,13 +395,19 @@ func (s *readStore) Search(ctx context.Context, query string, opts SearchOptions
 		limit = s.cfg.MaxSearchResults
 	}
 
-	if strings.TrimSpace(query) == "" {
-		return s.searchByFilter(ctx, opts, limit)
-	}
-	return s.searchFTS(ctx, query, opts, limit)
+	return withReadTransaction(ctx, s, func(reader *readStore) ([]SearchResult, error) {
+		provenanceIDs, err := matchingProvenanceIDs(ctx, reader.q, opts.Provenance)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(query) == "" {
+			return reader.searchByFilter(ctx, opts, limit, provenanceIDs)
+		}
+		return reader.searchFTS(ctx, query, opts, limit, provenanceIDs)
+	})
 }
 
-func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limit int) ([]SearchResult, error) {
+func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limit int, provenanceIDsJSON string) ([]SearchResult, error) {
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	tags := domain.NormalizeTagList(opts.Tags)
@@ -407,6 +416,7 @@ func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limi
 		Type:           opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
+		ProvenanceIdsJson: provenanceIDsJSON,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)
@@ -430,7 +440,7 @@ func (s *readStore) searchByFilter(ctx context.Context, opts SearchOptions, limi
 	return results,nil
 }
 
-func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOptions, limit int) ([]SearchResult, error) {
+func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOptions, limit int, provenanceIDsJSON string) ([]SearchResult, error) {
 	filters,err:=extensionFilterJSON(ctx,s.q,opts)
 	if err!=nil { return nil,err }
 	ftsQuery := sanitizeFTS(query)
@@ -440,6 +450,7 @@ func (s *readStore) searchFTS(ctx context.Context, query string, opts SearchOpti
 		Type: opts.Type, Project: opts.Project, Scope: normalizeOptionalScope(opts.Scope),
 		TopicKey: opts.TopicKey, TagCount: len(tags), TagsJson: jsonStrings(tags),
 		ExtensionFiltersJson:filters, ResultLimit: int64(limit),
+		ProvenanceIdsJson: provenanceIDsJSON,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("search: %w", err)

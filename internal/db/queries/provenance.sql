@@ -82,3 +82,12 @@ JOIN tools t ON t.id = p.tool_id
 JOIN models m ON m.id = p.model_id
 JOIN mcp_clients mc ON mc.id = p.mcp_client_id
 WHERE p.id = ?;
+
+-- name: GetMatchingProvenanceIDs :one
+SELECT CAST(json_group_array(pc.id) AS TEXT) AS provenance_ids_json
+FROM provenance_contexts pc
+WHERE (sqlc.arg('agent_id') = '' OR pc.agent_id = sqlc.arg('agent_id'))
+  AND (sqlc.arg('source_kind_id') = '' OR pc.source_kind_id = sqlc.arg('source_kind_id'))
+  AND (sqlc.arg('tool_id') = '' OR pc.tool_id = sqlc.arg('tool_id'))
+  AND (sqlc.arg('model_id') = '' OR pc.model_id = sqlc.arg('model_id'))
+  AND (sqlc.arg('mcp_client_id') = '' OR pc.mcp_client_id = sqlc.arg('mcp_client_id'));

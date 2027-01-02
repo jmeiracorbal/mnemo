@@ -28,3 +28,14 @@ Administrative project and topic merges accept a dry-run plan and explicit `--ye
 The project ID command reads the canonical `.mnemo` marker without contacting the controller. It requires an existing absolute workspace directory and exits with status 3 if the project is not initialized. Invalid workspaces and malformed markers are errors; it never derives an ID from the directory.
 
 Project pruning is explicit and applies to one active ownership group. Use `--dry-run` to inspect its impact. `--yes` authorizes pruning the current plan; the CLI obtains and submits its token automatically. Open agent sessions or a state change between planning and execution cause the command to fail. The command retires local Mnemo memory, not workspace files or Git repositories.
+
+### Provenance filters
+
+Both search and structured listing accept exact catalog identities using `--agent`, `--source`, `--tool`, `--model` and `--mcp-client`.
+
+```bash
+mnemo memories list --project=PROJECT --agent=cursor --source=mcp --json
+mnemo search "architecture" --project=PROJECT --agent=claudecode
+```
+
+All supplied filters must match. Observations without stored provenance are excluded by an effective filter. An explicit `unknown` matches only that stored identity, not absent metadata. Unrecognized identities return no results.

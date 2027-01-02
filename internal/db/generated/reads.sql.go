@@ -54,13 +54,16 @@ WITH matched AS (
         )
     )
   )
+    AND (?12 = 'null' OR o.provenance_id IN (
+      SELECT value FROM json_each(?12)
+    ))
 ), page AS (
   SELECT id FROM matched
-  WHERE ?12 = ''
-     OR created_at < ?12
-     OR (created_at = ?12 AND sync_id < ?13)
+  WHERE ?13 = ''
+     OR created_at < ?13
+     OR (created_at = ?13 AND sync_id < ?14)
   ORDER BY created_at DESC, sync_id DESC
-  LIMIT ?14
+  LIMIT ?15
 )
 SELECT CAST(json_object(
   'ids', json((SELECT json_group_array(id) FROM page)),
@@ -80,6 +83,7 @@ type ListObservationPageParams struct {
 	TagCount             interface{}    `json:"tag_count"`
 	TagsJson             interface{}    `json:"tags_json"`
 	ExtensionFiltersJson interface{}    `json:"extension_filters_json"`
+	ProvenanceIdsJson    interface{}    `json:"provenance_ids_json"`
 	CursorCreated        interface{}    `json:"cursor_created"`
 	CursorSync           sql.NullString `json:"cursor_sync"`
 	ResultLimit          int64          `json:"result_limit"`
@@ -98,6 +102,7 @@ func (q *Queries) ListObservationPage(ctx context.Context, arg ListObservationPa
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
+		arg.ProvenanceIdsJson,
 		arg.CursorCreated,
 		arg.CursorSync,
 		arg.ResultLimit,
@@ -414,8 +419,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (?9 = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(?9)
+  ))
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
-LIMIT ?9
+LIMIT ?10
 `
 
 type SearchObservationsByFilterParams struct {
@@ -427,6 +435,7 @@ type SearchObservationsByFilterParams struct {
 	TagCount             interface{} `json:"tag_count"`
 	TagsJson             interface{} `json:"tags_json"`
 	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
+	ProvenanceIdsJson    interface{} `json:"provenance_ids_json"`
 	ResultLimit          int64       `json:"result_limit"`
 }
 
@@ -461,6 +470,7 @@ func (q *Queries) SearchObservationsByFilter(ctx context.Context, arg SearchObse
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
+		arg.ProvenanceIdsJson,
 		arg.ResultLimit,
 	)
 	if err != nil {
@@ -548,8 +558,11 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (?10 = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(?10)
+  ))
 ORDER BY relevance
-LIMIT ?10
+LIMIT ?11
 `
 
 type SearchObservationsFTSParams struct {
@@ -562,6 +575,7 @@ type SearchObservationsFTSParams struct {
 	TagCount             interface{} `json:"tag_count"`
 	TagsJson             interface{} `json:"tags_json"`
 	ExtensionFiltersJson interface{} `json:"extension_filters_json"`
+	ProvenanceIdsJson    interface{} `json:"provenance_ids_json"`
 	ResultLimit          int64       `json:"result_limit"`
 }
 
@@ -597,6 +611,7 @@ func (q *Queries) SearchObservationsFTS(ctx context.Context, arg SearchObservati
 		arg.TagCount,
 		arg.TagsJson,
 		arg.ExtensionFiltersJson,
+		arg.ProvenanceIdsJson,
 		arg.ResultLimit,
 	)
 	if err != nil {

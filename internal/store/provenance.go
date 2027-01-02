@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/jmeiracorbal/mnemo/v2/protocol"
 
@@ -211,13 +209,8 @@ func hasProvenanceInput(input ProvenanceInput) bool {
 // explicitly represents missing information as unknown, and an inapplicable
 // MCP client as none. Neither value is a replacement for malformed input.
 func prepareProvenance(input ProvenanceInput) (ProvenanceInput, error) {
-	for _, id := range []string{input.AgentID, input.SourceKindID, input.ToolID, input.ModelID, input.MCPClientID} {
-		if id == "" {
-			continue
-		}
-		if !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-			return ProvenanceInput{}, &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "invalid provenance identity"}
-		}
+	if err := protocol.ValidateProvenanceIdentities(input.AgentID, input.SourceKindID, input.ToolID, input.ModelID, input.MCPClientID); err != nil {
+		return ProvenanceInput{}, err
 	}
 	if input.AgentID == "" {
 		input.AgentID = AgentUnknown
@@ -276,3 +269,16 @@ func agentKind(agentID string) string {
 	return "agent"
 }
 
+
+// matchingProvenanceIDs resolves a filter once in the caller's read snapshot.
+// JSON null denotes an unrestricted query; an empty array denotes no matches.
+// The catalog and the observation query remain entirely in sqlc.
+func matchingProvenanceIDs(ctx context.Context, q readQueries, filter protocol.ProvenanceFilter) (string, error) {
+	if filter == (protocol.ProvenanceFilter{}) {
+		return "null", nil
+	}
+	return q.GetMatchingProvenanceIDs(ctx, dbgen.GetMatchingProvenanceIDsParams{
+		AgentID: filter.AgentID, SourceKindID: filter.SourceKindID, ToolID: filter.ToolID,
+		ModelID: filter.ModelID, McpClientID: filter.MCPClientID,
+	})
+}

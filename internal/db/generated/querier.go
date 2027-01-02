@@ -57,6 +57,7 @@ type Querier interface {
 	GetExtensionSchema(ctx context.Context, arg GetExtensionSchemaParams) (string, error)
 	GetLiveObservation(ctx context.Context, id int64) (GetLiveObservationRow, error)
 	GetLiveObservationBySyncID(ctx context.Context, syncID sql.NullString) (GetLiveObservationBySyncIDRow, error)
+	GetMatchingProvenanceIDs(ctx context.Context, arg GetMatchingProvenanceIDsParams) (string, error)
 	GetObservation(ctx context.Context, id int64) (GetObservationRow, error)
 	GetObservationBySyncIDIncludingDeleted(ctx context.Context, syncID sql.NullString) (GetObservationBySyncIDIncludingDeletedRow, error)
 	GetOpenSessionByMCPInstance(ctx context.Context, arg GetOpenSessionByMCPInstanceParams) (string, error)

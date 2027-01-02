@@ -90,6 +90,9 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (sqlc.arg('provenance_ids_json') = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(sqlc.arg('provenance_ids_json'))
+  ))
 ORDER BY relevance DESC, o.created_at DESC, o.id DESC
 LIMIT sqlc.arg('result_limit');
 
@@ -138,6 +141,9 @@ WHERE o.is_deleted = 0
         )
     )
   )
+  AND (sqlc.arg('provenance_ids_json') = 'null' OR o.provenance_id IN (
+    SELECT value FROM json_each(sqlc.arg('provenance_ids_json'))
+  ))
 ORDER BY relevance
 LIMIT sqlc.arg('result_limit');
 
@@ -206,6 +212,9 @@ WITH matched AS (
         )
     )
   )
+    AND (sqlc.arg('provenance_ids_json') = 'null' OR o.provenance_id IN (
+      SELECT value FROM json_each(sqlc.arg('provenance_ids_json'))
+    ))
 ), page AS (
   SELECT id FROM matched
   WHERE sqlc.arg('cursor_created') = ''
